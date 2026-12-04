@@ -183,9 +183,12 @@ fn resolve_uncached(name: &str) -> Option<PathBuf> {
     let current = theme();
     let roots = theme_roots();
     let mut themes: Vec<PathBuf> = Vec::new();
-    for theme in [Some(current.as_str()), (current != "hicolor").then_some("hicolor")]
-        .into_iter()
-        .flatten()
+    for theme in [
+        Some(current.as_str()),
+        (current != "hicolor").then_some("hicolor"),
+    ]
+    .into_iter()
+    .flatten()
     {
         themes.extend(roots.iter().map(|root| root.join(theme)));
     }
@@ -448,10 +451,7 @@ type ArtworkCache = Mutex<HashMap<String, (Option<Arc<Vec<u8>>>, Instant)>>;
 
 /// Memoize derived artwork bytes under a caller-chosen key. A miss is retried
 /// after `RETRY_AFTER` because files apps fill caches while the shell runs.
-pub(crate) fn cached(
-    key: &str,
-    load: impl FnOnce() -> Option<Vec<u8>>,
-) -> Option<Arc<Vec<u8>>> {
+pub(crate) fn cached(key: &str, load: impl FnOnce() -> Option<Vec<u8>>) -> Option<Arc<Vec<u8>>> {
     static CACHE: OnceLock<ArtworkCache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some((bytes, at)) = cache.lock().unwrap().get(key) {
@@ -500,7 +500,11 @@ pub(crate) fn image(name: &str) -> Option<Arc<Image>> {
 /// that only marks the empty state keeps that mark when full; `None` lets the
 /// caller keep its bundled PNG.
 pub(crate) fn trash(full: bool) -> Option<Arc<Image>> {
-    let name = if full { "user-trash-full" } else { "user-trash" };
+    let name = if full {
+        "user-trash-full"
+    } else {
+        "user-trash"
+    };
     image(name).or_else(|| image("user-trash"))
 }
 
@@ -588,8 +592,8 @@ fn dock_pixels(pixels: u32) -> u32 {
 /// A Dock icon rasterised for its actual physical size and cached as a GPUI
 /// image. Unlike the generic `img(path)` path this does not hand GPUI a fixed
 /// 2x SVG or a 128px PNG to rescale on every magnification frame.
-pub(crate) fn dock_image(path: &Path, physical_px: u32) -> Option<Arc<Image>> {
-    static IMAGES: OnceLock<Mutex<HashMap<String, Arc<Image>>>> = OnceLock::new();
+pub(crate) fn dock_image(path: &Path, physical_px: u32) -> Option<Arc<gpui::RenderImage>> {
+    static IMAGES: OnceLock<Mutex<HashMap<String, Arc<gpui::RenderImage>>>> = OnceLock::new();
     let pixels = dock_pixels(physical_px);
     let key = format!("dock:{}:{pixels}", path.to_string_lossy());
     let images = IMAGES.get_or_init(Default::default);
@@ -604,10 +608,22 @@ pub(crate) fn dock_image(path: &Path, physical_px: u32) -> Option<Arc<Image>> {
             raster_at(&bytes, pixels)
         }
     })?;
-    let image = Arc::new(Image::from_bytes(ImageFormat::Png, png.as_ref().clone()));
+    // Decode here rather than handing GPUI an `Image`: that route parses the
+    // PNG on an asset task, so the first frames after a cold cache draw
+    // nothing and a hovering Dock flickers.
+    let mut rgba = ::image::load_from_memory(png.as_ref()).ok()?.into_rgba8();
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let image = Arc::new(gpui::RenderImage::new(vec![::image::Frame::new(rgba)]));
     let mut images = images.lock().unwrap();
     if images.len() >= CACHE_LIMIT {
-        images.clear();
+        // Drop one entry, never the whole map: clearing it mid-gesture threw
+        // away every other Dock raster and the icons flickered as they were
+        // rebuilt.
+        if let Some(oldest) = images.keys().next().cloned() {
+            images.remove(&oldest);
+        }
     }
     images.insert(key, image.clone());
     Some(image)
@@ -639,14 +655,12 @@ mod tests {
             Arc::ptr_eq(&first, &second),
             "nearby physical sizes share one cache entry"
         );
-        let decoded = ::image::load_from_memory(&first.bytes)
-            .expect("dock_image emits a PNG")
-            .to_rgba8();
+        let size = first.size(0);
         assert!(
-            (decoded.width() as i32 - 104).abs() <= 8,
-            "the raster follows the requested physical bucket: {decoded:?}"
+            (i32::from(size.width) - 104).abs() <= 8,
+            "the raster follows the requested physical bucket: {size:?}"
         );
-        assert_eq!(decoded.width(), decoded.height());
+        assert_eq!(size.width, size.height);
     }
 
     #[test]
@@ -729,7 +743,10 @@ mod tests {
     #[test]
     fn well_known_folders_use_their_place_icons() {
         let home = Path::new("/home/me");
-        assert_eq!(place_name(Path::new("/home/me"), home, &[]), Some("user-home"));
+        assert_eq!(
+            place_name(Path::new("/home/me"), home, &[]),
+            Some("user-home")
+        );
         assert_eq!(
             place_name(Path::new("/home/me/Downloads"), home, &[]),
             Some("folder-download")
@@ -744,10 +761,7 @@ mod tests {
         );
         // `user-dirs.dirs` moves the folder; the default name must not keep
         // answering for the old path.
-        let dirs = vec![(
-            "XDG_DOWNLOAD_DIR".to_owned(),
-            "/mnt/hoard/dl".to_owned(),
-        )];
+        let dirs = vec![("XDG_DOWNLOAD_DIR".to_owned(), "/mnt/hoard/dl".to_owned())];
         assert_eq!(
             place_name(Path::new("/mnt/hoard/dl"), home, &dirs),
             Some("folder-download")

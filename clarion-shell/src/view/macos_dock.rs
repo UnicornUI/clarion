@@ -1082,6 +1082,22 @@ impl DockDrawerMotion {
     }
 }
 
+/// The physical raster a Dock icon is drawn from. Magnification changes the
+/// slot size every frame, so the raster is pinned to the two ends of the
+/// gesture: the resting slot and the fully magnified slot. Anything between
+/// samples one of those two, which keeps each icon on a stable atlas tile
+/// instead of a fresh raster every frame.
+fn dock_raster(size: f32, scale: f32, metrics: &crate::dock_motion::DockMetrics) -> u32 {
+    let visible = (size * scale).round().max(1.);
+    let resting = (metrics.icon_size * scale).round().max(1.);
+    let peak = (metrics.icon_size * metrics.scale * scale).round().max(1.);
+    if visible <= resting + 2. {
+        resting as u32
+    } else {
+        peak as u32
+    }
+}
+
 /// Per-frame Dock geometry and motion state, passed from the layout step to
 /// the paint step. Splitting the former 1400-line render into these phases
 /// keeps the motion math (side effects on `DockViewMotion`) and the element
@@ -2198,7 +2214,7 @@ impl ShellView {
                                     "trash-empty.png"
                                 }),
                                 icon_size,
-                                scale,
+                                dock_raster(icon_size, scale, &metrics),
                                 p,
                             )
                         })
@@ -2210,7 +2226,7 @@ impl ShellView {
                             app.and_then(|app| app.icon.clone())
                         },
                         icon_size,
-                        scale,
+                        dock_raster(icon_size, scale, &metrics),
                         p,
                     )
                 };
@@ -2507,7 +2523,12 @@ impl ShellView {
                         blur_radius: px(14.),
                         spread_radius: px(0.),
                     }]);
-                tile = tile.child(self.dock_icon(app.icon.clone(), icon, scale, p));
+                tile = tile.child(self.dock_icon(
+                    app.icon.clone(),
+                    icon,
+                    dock_raster(icon, scale, &metrics),
+                    p,
+                ));
                 icon_regions.push(Bounds::new(point(px(x), px(y)), size(px(icon), px(icon))));
                 content = content.child(tile);
             }
@@ -2547,6 +2568,46 @@ impl ShellView {
         (content.into_any_element(), icon_regions, extra_active)
     }
 
+    /// Rasterise every Dock icon ahead of the first hover. A cold raster costs
+    /// milliseconds (resvg, then the PNG round trip), and paying that inside
+    /// the frame that first magnifies an icon drops it; the background
+    /// executor pays it while the Dock is still idle instead.
+    fn warm_dock_icons(
+        &self,
+        host: &ViewState,
+        metrics: &crate::dock_motion::DockMetrics,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let resting = (metrics.icon_size * scale).round().max(1.) as u32;
+        let peak = (metrics.icon_size * metrics.scale * scale).round().max(1.) as u32;
+        let mut signature = (resting as u64) << 32 | peak as u64;
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for app in host.dock_apps_ref().iter() {
+            let Some(icon) = app.icon.clone() else {
+                continue;
+            };
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&icon, &mut hasher);
+            signature = signature
+                .wrapping_mul(31)
+                .wrapping_add(std::hash::Hasher::finish(&hasher));
+            paths.push(icon);
+        }
+        if paths.is_empty() || self.dock_warm.get() == signature {
+            return;
+        }
+        self.dock_warm.set(signature);
+        cx.background_executor()
+            .spawn(async move {
+                for path in paths {
+                    crate::icons::dock_image(&path, resting);
+                    crate::icons::dock_image(&path, peak);
+                }
+            })
+            .detach();
+    }
+
     pub(super) fn macos_dock(
         &mut self,
         host: &ViewState,
@@ -2574,6 +2635,7 @@ impl ShellView {
             return div().size_full().into_any_element();
         }
         let mut frame = self.dock_frame(host, window, cx);
+        self.warm_dock_icons(host, &frame.metrics, window.scale_factor(), cx);
         let (content, icon_regions, extra_active) =
             self.dock_slots(host, &frame, window.scale_factor(), p, cx);
         frame.active |= extra_active;

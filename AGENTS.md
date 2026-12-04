@@ -138,9 +138,11 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `set_dark` 切明暗变体）、freedesktop 名称解析（`resolve`，按主题缓存）、随包回退
   （`asset`/`asset_svg`/`symbolic`）、resvg 光栅化与 PNG/Image 缓存
   （`artwork`/`image`/`trash`）以及主题目录探测都在这里；新图标来源应走这套 API。
-  Dock 图标走 `dock_image(path, physical_px)`：按当前槽位 × 输出 scale 选 8px 档位，SVG 用
-  resvg 按目标尺寸重绘、位图用 Lanczos3 预缩放，再以 PNG 缓存；不要退回 `img(path)` 让
-  GPUI 固定 2x 栅格后再逐帧缩放。catalog 的图标解析基准同时提到 256px。
+  Dock 图标走 `dock_image(path, physical_px)`：SVG 用 resvg 按目标尺寸重绘、位图用 Lanczos3
+  预缩放，再以 PNG 缓存；不要退回 `img(path)` 让 GPUI 固定 2x 栅格后再逐帧缩放。调用方的
+  `dock_raster` 把物理尺寸**只钉在「静止槽位」与「最大放大槽位」两端**（8px 档位在
+  `dock_image` 内部再做）：放大动画每帧都变尺寸，若按当前尺寸取档，每帧都会生成新 Image、
+  抢图集并使图标闪烁；两端之间都采样这两张。catalog 的图标解析基准同时提到 256px。
 - `clarion-shell/src/file_icons.rs`：桌面/Dock/文件夹扇形的**按类型匹配**文件图标。
   `FileKind` 由扩展名（回退 `mime_guess`）判定，图标名走 freedesktop 主题
   （`folder`、`text-x-generic`、`application-pdf`…，MIME 名在主题的 `mimes/` 分类，

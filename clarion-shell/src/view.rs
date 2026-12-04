@@ -284,6 +284,9 @@ pub struct ShellView {
     toast_leaving: RefCell<HashMap<u32, std::time::Instant>>,
     /// The banner ids painted last frame, to notice the ones that went away.
     toast_seen: RefCell<Vec<u32>>,
+    /// Signature of the Dock icon set whose rasters were handed to the
+    /// background warmer, so they are rasterised once and off the paint path.
+    dock_warm: std::cell::Cell<u64>,
     /// Set when a drag dismissed a card, so the release is not also a click
     /// that toggles its stack.
     notification_drag_dismissed: std::cell::Cell<bool>,
@@ -813,6 +816,7 @@ impl ShellView {
             notification_arrivals: Default::default(),
             toast_leaving: Default::default(),
             toast_seen: Default::default(),
+            dock_warm: Default::default(),
             notification_drag_dismissed: Default::default(),
             calendar_month: Default::default(),
             calendar_day: Default::default(),
@@ -1365,12 +1369,17 @@ impl ShellView {
     /// samples them. The generic `img(path)` path leaves a 64px SVG or 128px
     /// PNG to the atlas sampler, which has no mipmaps and visibly softens or
     /// aliases the rounded corners during magnification.
-    fn dock_icon(&self, path: Option<PathBuf>, size: f32, scale: f32, p: Palette) -> AnyElement {
+    fn dock_icon(
+        &self,
+        path: Option<PathBuf>,
+        size: f32,
+        raster_px: u32,
+        p: Palette,
+    ) -> AnyElement {
         let Some(path) = path else {
             return self.icon(None, size, p);
         };
-        let physical = (size * scale).round().max(1.) as u32;
-        match crate::icons::dock_image(&path, physical) {
+        match crate::icons::dock_image(&path, raster_px) {
             Some(image) => img(image)
                 .size(px(size))
                 .object_fit(ObjectFit::Contain)
