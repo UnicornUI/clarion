@@ -2,9 +2,9 @@
 mod bus;
 mod clipboard;
 mod history;
-mod polkit;
 #[cfg(test)]
 mod native_tests;
+mod polkit;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -169,12 +169,6 @@ pub enum Command {
         action: String,
     },
     DismissNotification(u32),
-    /// Pin or unpin one notification. Pinned entries stop expiring and sort
-    /// before the live feed.
-    PinNotification {
-        id: u32,
-        pinned: bool,
-    },
     MarkRead,
     Dnd(bool),
     /// Send one PAM answer to the authentication helper.

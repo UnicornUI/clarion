@@ -124,7 +124,7 @@ pub enum Surface {
     /// The modal polkit authentication dialog. It is independent of `Panel`
     /// so a pending permission prompt never discards the user's open panel.
     Auth,
-    Toast(u32),
+    Toast,
     DockEdge,
 }
 /// The palette header's leading mark and the cross-fade between two of them.
@@ -277,9 +277,13 @@ pub struct ShellView {
     /// id. Cards size to their content, so the folded stack reads the real
     /// layout height instead of a table of section sizes.
     notification_heights: std::rc::Rc<RefCell<HashMap<u32, f32>>>,
-    /// How far each arriving group has grown into the column, keyed by its
-    /// newest notification.
+    /// How far each arriving group has taken its slot in the column.
     notification_arrivals: std::rc::Rc<RefCell<HashMap<u32, crate::dock_motion::Elastic>>>,
+    /// Banners that just left the queue, with the instant they started
+    /// folding away: their rows shrink so the ones below slide up.
+    toast_leaving: RefCell<HashMap<u32, std::time::Instant>>,
+    /// The banner ids painted last frame, to notice the ones that went away.
+    toast_seen: RefCell<Vec<u32>>,
     /// Set when a drag dismissed a card, so the release is not also a click
     /// that toggles its stack.
     notification_drag_dismissed: std::cell::Cell<bool>,
@@ -807,6 +811,8 @@ impl ShellView {
             notification_expanded: Default::default(),
             notification_heights: Default::default(),
             notification_arrivals: Default::default(),
+            toast_leaving: Default::default(),
+            toast_seen: Default::default(),
             notification_drag_dismissed: Default::default(),
             calendar_month: Default::default(),
             calendar_day: Default::default(),
@@ -1359,13 +1365,7 @@ impl ShellView {
     /// samples them. The generic `img(path)` path leaves a 64px SVG or 128px
     /// PNG to the atlas sampler, which has no mipmaps and visibly softens or
     /// aliases the rounded corners during magnification.
-    fn dock_icon(
-        &self,
-        path: Option<PathBuf>,
-        size: f32,
-        scale: f32,
-        p: Palette,
-    ) -> AnyElement {
+    fn dock_icon(&self, path: Option<PathBuf>, size: f32, scale: f32, p: Palette) -> AnyElement {
         let Some(path) = path else {
             return self.icon(None, size, p);
         };
@@ -4204,13 +4204,7 @@ impl Render for ShellView {
             Surface::LauncherMenu => self.launcher_menu_surface(host, p, width, height, cx),
             Surface::SpotlightMenu => self.spotlight_menu_surface(host, p, width, height, cx),
             Surface::Auth => polkit::auth_surface(self, host, p, width, height, window, cx),
-            Surface::Toast(id) => {
-                if let Some(item) = host.notifications.iter().find(|n| n.id == id) {
-                    self.macos_toast(item, host, p, window, cx)
-                } else {
-                    div().into_any_element()
-                }
-            }
+            Surface::Toast => self.macos_toasts(host, p, window, cx),
             Surface::DockEdge => {
                 let host = self.host.clone();
                 div()

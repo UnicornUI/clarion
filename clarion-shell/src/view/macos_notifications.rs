@@ -12,13 +12,14 @@ pub(super) const CARD_GAP: f32 = 6.;
 const CARD_RADIUS: f32 = 20.;
 /// How far each folded sheet drops below the one above it, in points.
 const STACK_STEP: f32 = 10.;
-/// The group header above a folded stack: the app/count capsule and its two
-/// round buttons.
-const GROUP_HEADER: f32 = 36.;
+/// The pile has no header bar: a single click on a card folds or unfolds it and
+/// a double click opens the application.
+const GROUP_HEADER: f32 = 0.;
+/// Clearance under the group header: the close control reaches above its card.
+const GROUP_GAP: f32 = 0.;
 
 /// The breathing room under a card's text now that the default action is the
 /// card itself instead of a button row.
-const CARD_BOTTOM: f32 = 6.;
 
 /// The deepest folded stack paints at most this many sheets behind the top
 /// card, so a long run of notifications stays one compact pile.
@@ -132,118 +133,8 @@ impl ShellView {
 
     /// The closed pile's clear button: dismisses every notification of the
     /// group at once.
-    fn notification_group_clear(&self, app: &str, ids: &[String], p: Palette) -> AnyElement {
-        let host = self.host.clone();
-        let ids: Vec<u32> = ids.iter().filter_map(|id| id.parse().ok()).collect();
-        div()
-            .id(SharedString::from(format!(
-                "notification-group-clear-{app}"
-            )))
-            .debug_selector(move || "notification-group-clear".into())
-            .size(px(28.))
-            .rounded_full()
-            .bg(p.panel)
-            .border_1()
-            .border_color(p.rim)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.line))
-            .child(
-                div()
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .overflow_hidden()
-                    .child(self.symbol("x", 13., Palette { fg: p.muted, ..p })),
-            )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                host.update(cx, |host, cx| {
-                    for id in &ids {
-                        host.handle(
-                            Action::Service(services::Command::DismissNotification(*id)),
-                            cx,
-                        );
-                    }
-                })
-            })
-            .into_any_element()
-    }
-
     /// The closed pile's unfold button: the count badge names how many cards
     /// the group is hiding.
-    fn notification_group_expand(
-        &self,
-        app: &str,
-        expanded: bool,
-        p: Palette,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        // There is no `chevron-up` asset; turning the down chevron keeps the
-        // glyph centred instead of falling into the missing-icon placeholder.
-        let angle = if expanded { std::f32::consts::PI } else { 0. };
-        let app = app.to_owned();
-        div()
-            .id("notification-group-expand")
-            .debug_selector(|| "notification-group-expand".into())
-            .size(px(28.))
-            .rounded_full()
-            .bg(p.panel)
-            .border_1()
-            .border_color(p.rim)
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(move |s| s.bg(p.line))
-            .child(
-                div()
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .overflow_hidden()
-                    .child(self.glyph_rotated(
-                        &crate::icons::asset_svg("chevron-down"),
-                        15.,
-                        angle,
-                        Palette { fg: p.muted, ..p },
-                    )),
-            )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                let expanded = {
-                    let mut open = this.notification_expanded.borrow_mut();
-                    if open.contains(&app) {
-                        open.remove(&app);
-                        false
-                    } else {
-                        open.insert(app.clone());
-                        true
-                    }
-                };
-                let target = if expanded { 1. } else { 0. };
-                let now = this.popup_epoch.elapsed();
-                let reduce = this.state.prefs.reduce_motion;
-                let mut stacks = this.notification_stacks.borrow_mut();
-                let motion = stacks
-                    .entry(app.clone())
-                    .or_insert_with(|| crate::dock_motion::Elastic::new(0.));
-                if reduce {
-                    motion.snap(target);
-                } else {
-                    motion.retarget(target, now);
-                }
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
     /// The close control hides until the pointer is over the card, then sits
     /// on the top-left corner with its centre on the corner's arc centre.
     fn notification_close(&self, id: u32, p: Palette) -> AnyElement {
@@ -329,8 +220,9 @@ impl ShellView {
         } else {
             0
         };
-        let collapsed = GROUP_HEADER + first_height + sheets as f32 * STACK_STEP;
+        let collapsed = GROUP_HEADER + GROUP_GAP + first_height + sheets as f32 * STACK_STEP;
         let open_height = GROUP_HEADER
+            + GROUP_GAP
             + heights.iter().sum::<f32>()
             + CARD_GAP * items.len().saturating_sub(1) as f32;
         // The elastic sample may overshoot its endpoint; let the container
@@ -339,7 +231,7 @@ impl ShellView {
 
         // Where each real card sits once the pile is open.
         let mut expanded = Vec::with_capacity(heights.len());
-        let mut offset = GROUP_HEADER;
+        let mut offset = GROUP_HEADER + GROUP_GAP;
         for card_height in &heights {
             expanded.push(offset);
             offset += card_height + CARD_GAP;
@@ -400,7 +292,8 @@ impl ShellView {
         for (index, item) in items.iter().enumerate().rev() {
             let card_height = heights[index];
             let depth = index.min(sheets);
-            let folded_y = GROUP_HEADER + first_height - card_height + depth as f32 * STACK_STEP;
+            let folded_y =
+                GROUP_HEADER + GROUP_GAP + first_height - card_height + depth as f32 * STACK_STEP;
             let folded_inset = if index == 0 {
                 0.
             } else {
@@ -428,63 +321,36 @@ impl ShellView {
                     .child(card),
             );
         }
-        // The group header: the application and its count in a capsule on the
-        // left, then the fold toggle and the clear button. Cards below stay
-        // plain, so a card click always opens its application.
         {
-            let expanded_now = self.notification_expanded.borrow().contains(app);
-            let ids: Vec<u32> = items.iter().map(|item| item.id).collect();
-            let group: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-            let _ = &ids;
-            stack = stack.child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(0.))
-                    .right(px(0.))
-                    .h(px(GROUP_HEADER))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .h(px(GROUP_HEADER - 8.))
-                            .px(px(12.))
-                            .rounded_full()
-                            .bg(p.panel)
-                            .border_1()
-                            .border_color(p.rim)
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .min_w(px(0.))
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .text_size(px(12.5))
-                                    .line_height(px(16.))
-                                    .child(app.to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .line_height(px(14.))
-                                    .text_color(p.muted)
-                                    .child(format!("{}", items.len())),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(self.notification_group_expand(app, expanded_now, p, cx))
-                            .child(self.notification_group_clear(app, &group, p)),
-                    ),
-            );
+            let app = app.to_owned();
+            stack = stack.on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() >= 2 {
+                    return;
+                }
+                let expanded = {
+                    let mut open = this.notification_expanded.borrow_mut();
+                    if open.contains(&app) {
+                        open.remove(&app);
+                        false
+                    } else {
+                        open.insert(app.clone());
+                        true
+                    }
+                };
+                let target = if expanded { 1. } else { 0. };
+                let now = this.popup_epoch.elapsed();
+                let reduce = this.state.prefs.reduce_motion;
+                let mut stacks = this.notification_stacks.borrow_mut();
+                let motion = stacks
+                    .entry(app.clone())
+                    .or_insert_with(|| crate::dock_motion::Elastic::new(0.));
+                if reduce {
+                    motion.snap(target);
+                } else {
+                    motion.retarget(target, now);
+                }
+                cx.notify();
+            }));
         }
         (stack.into_any_element(), active)
     }
@@ -502,9 +368,9 @@ impl ShellView {
         let (drag_dx, drag_dy) = drag.map(|drag| (drag.dx, drag.dy)).unwrap_or((0., 0.));
         // The column clips its contents, so the card only nudges while the
         // pointer travels; the fade carries the rest of the dismissal signal.
-        let dx = drag_dx.clamp(-28., 28.);
-        let dy = drag_dy.clamp(-28., 28.);
-        let fade = 1. - (drag_dx.abs().max(drag_dy.abs()) / 220.).clamp(0., 1.) * 0.6;
+        let dx = rubber_band(drag_dx, 28.);
+        let dy = rubber_band(drag_dy, 28.);
+        let drag_tint = (drag_dx.abs().max(drag_dy.abs()) / 140.).clamp(0., 1.);
 
         let header = div()
             .min_w_0()
@@ -526,10 +392,10 @@ impl ShellView {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(10.))
-                    .line_height(px(12.))
-                    .text_color(p.muted)
-                    .pr(px(4.))
+                    .text_size(px(11.5))
+                    .line_height(px(14.))
+                    .text_color(p.fg)
+                    .pr(px(6.))
                     .child(notification_time(item.created_at)),
             );
 
@@ -573,11 +439,15 @@ impl ShellView {
             .relative()
             .left(px(dx))
             .top(px(dy))
-            .opacity(fade)
+            .opacity(1.)
             .flex_shrink_0()
             .w_full()
             .rounded(px(CARD_RADIUS))
-            .bg(notification_card_fill(p, surface.stacked))
+            .bg(if drag_tint > 0.01 {
+                gpui::Hsla::from(rgba(0xd93a3dcc))
+            } else {
+                notification_card_fill(p, surface.stacked)
+            })
             .border_1()
             .border_color(if surface.toast { p.rim } else { p.card_line })
             .p(px(CARD_PADDING))
@@ -703,17 +573,26 @@ impl ShellView {
             );
         }
 
+        let piling = host
+            .notifications
+            .iter()
+            .filter(|other| other.app == item.app)
+            .count()
+            > 1;
         {
             let host = self.host.clone();
             let app_name = item.app.clone();
             card = card
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     let dragged = this.notification_drag_dismissed.replace(false)
                         || this
                             .notification_drag
                             .as_ref()
                             .is_some_and(|drag| drag.dx.abs().max(drag.dy.abs()) > 4.);
                     if dragged {
+                        return;
+                    }
+                    if piling && event.click_count() < 2 {
                         return;
                     }
                     let host = host.clone();
@@ -891,11 +770,14 @@ impl ShellView {
         let (year, month) = self.calendar_display(today);
         let selected = self.calendar_day.get();
         let calendar = calendar_month(year, month);
-        let date = if host.system.date.trim().is_empty() {
-            format!("{}月{}日", month, today.day())
-        } else {
-            host.system.date.clone()
-        };
+        let date = format!(
+            "{}年{:02}月{:02}日",
+            chrono::Datelike::year(&today),
+            chrono::Datelike::month(&today),
+            chrono::Datelike::day(&today)
+        );
+        let weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            [chrono::Datelike::weekday(&today).num_days_from_monday() as usize];
 
         let year_group = div()
             .flex()
@@ -1100,18 +982,36 @@ impl ShellView {
             .border_color(p.rim)
             .flex()
             .items_center()
-            .justify_center()
             .child(
                 div()
-                    .max_w_full()
-                    .min_w_0()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_center()
-                    .debug_selector(|| "notification-date-text".into())
-                    .text_size(px(28.))
-                    .line_height(px(36.))
-                    .child(menu_text(date, FontWeight::LIGHT, p.fg, cx)),
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .debug_selector(|| "notification-date-text".into())
+                            .text_size(px(26.))
+                            .line_height(px(34.))
+                            .child(menu_text(date, FontWeight::LIGHT, p.fg, cx)),
+                    )
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .debug_selector(|| "notification-date-weekday".into())
+                            .text_size(px(14.))
+                            .line_height(px(18.))
+                            .child(menu_text(
+                                weekday.to_string(),
+                                FontWeight::MEDIUM,
+                                p.muted,
+                                cx,
+                            )),
+                    ),
             )
             .into_any_element();
 
@@ -1258,16 +1158,12 @@ impl ShellView {
         // The service sorts pinned entries first and newest first within each
         // group; the stacks inherit that order so the most important card tops
         // the column.
-        {
-            let mut arrivals = self.notification_arrivals.borrow_mut();
-            arrivals.retain(|id, _| host.notifications.iter().any(|item| item.id == *id));
-        }
+        self.notification_arrivals
+            .borrow_mut()
+            .retain(|id, _| host.notifications.iter().any(|item| item.id == *id));
         for (app, items) in notification_groups(&host.notifications) {
             let (stack, active) = self.notification_stack(host, &app, &items, p, now, cx);
             animating |= active;
-            // A group that just arrived unfolds from the top: the wrapper grows
-            // from zero height, so the reveal and the column's push down share
-            // one elastic curve.
             let newest = items.first().map(|item| item.id).unwrap_or_default();
             let arrive = {
                 let mut arrivals = self.notification_arrivals.borrow_mut();
@@ -1284,20 +1180,11 @@ impl ShellView {
             } else {
                 arrive.value.clamp(0., 1.)
             };
+            // The newcomer fades in where it lands. Animating its slot height
+            // instead put the card inside a box shorter than itself, and the
+            // scrolling column clips that box: the pile froze as a sliver.
             if progress < 0.999 {
-                let height = self
-                    .notification_heights
-                    .borrow()
-                    .get(&newest)
-                    .copied()
-                    .unwrap_or(0.)
-                    .ceil();
-                cards = cards.child(
-                    div()
-                        .overflow_hidden()
-                        .h(px(height * progress))
-                        .child(stack),
-                );
+                cards = cards.child(div().opacity(progress).child(stack));
             } else {
                 cards = cards.child(stack);
             }
@@ -1318,27 +1205,36 @@ impl ShellView {
             // there dismisses the center.
             .max_h(px(ph))
             // No column fill, border or rounding: the date capsule, calendar
-            // cards and notification cards are the visible surfaces.
-            .overflow_hidden()
+            // cards and notification cards are the visible surfaces. Nothing
+            // clips here: the close control hangs half outside its card and a
+            // dragged card travels past the column edge.
             // The placement already keeps the popup eight points from the top
             // bar and the right edge; the cards sit flush inside it so the
             // visible gap matches on both sides.
             .pt(px(0.))
-            .px(px(0.))
             .pb(px(12.))
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(0.))
             // Keep clicks inside the column from also reaching the sibling
             // click-away catcher behind it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(self.notification_calendar(host, p, cx))
+            .child(
+                div()
+                    .px(px(crate::app::panels::NOTIFICATION_MARGIN))
+                    .child(self.notification_calendar(host, p, cx)),
+            )
             .child(
                 div()
                     .id("notifications-scroll")
                     .min_h_0()
                     .max_h(px(ph))
+                    // A scroll box clips all four sides, and a card's close
+                    // control hangs past its top-left corner: the padding is
+                    // the room it needs to stay whole.
+                    .px(px(crate::app::panels::NOTIFICATION_MARGIN))
+                    .pt(px(crate::app::panels::NOTIFICATION_MARGIN))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .child(cards),
@@ -1387,9 +1283,8 @@ impl ShellView {
             .into_any_element()
     }
 
-    pub(super) fn macos_toast(
+    pub(super) fn macos_toasts(
         &self,
-        item: &services::Notification,
         host: &ViewState,
         p: Palette,
         window: &Window,
@@ -1399,15 +1294,97 @@ impl ShellView {
             .display(cx)
             .map(|display| f32::from(display.bounds().size.height))
             .unwrap_or(800.);
+        // The window grows with the queue: a fixed cap silently cut the
+        // fourth banner off, so only the output height limits the column.
         let height_limit =
-            (output_height - host.prefs.bar_height as f32 - 40.).clamp(MIN_TOAST_HEIGHT, 400.);
+            (output_height - host.prefs.bar_height as f32 - 40.).max(MIN_TOAST_HEIGHT);
+        let now = std::time::Instant::now();
+        let fade = crate::app::Host::TOAST_FADE;
+        let lifetime = crate::app::Host::TOAST_LIFETIME.as_secs_f32();
+        let current: Vec<u32> = host.toasts.iter().map(|(id, _)| *id).collect();
+        {
+            let mut seen = self.toast_seen.borrow_mut();
+            let mut leaving = self.toast_leaving.borrow_mut();
+            for id in seen.iter().filter(|id| !current.contains(id)) {
+                leaving.entry(*id).or_insert(now);
+            }
+            leaving.retain(|id, at| !current.contains(id) && now.duration_since(*at) < fade);
+            *seen = current.clone();
+        }
+        // One row per banner: the queue in arrival order, then the rows still
+        // folding away, so a card that timed out keeps its slot while its
+        // height falls and the cards below ride up behind it.
+        let mut rows: Vec<(u64, u32, f32, f32)> = Vec::new();
+        for (id, started) in &host.toasts {
+            if host.notifications.iter().any(|item| item.id == *id) {
+                let elapsed = started.elapsed().as_secs_f32();
+                rows.push((0, *id, 1., (1. - elapsed / lifetime).clamp(0., 1.)));
+            }
+        }
+        for (id, at) in self.toast_leaving.borrow().iter() {
+            let gone = at.elapsed().as_secs_f32() / fade.as_secs_f32();
+            rows.push((1, *id, (1. - gone).clamp(0., 1.), 0.));
+        }
+        let order: Vec<u32> = host.toasts.iter().map(|(id, _)| *id).collect();
+        rows.sort_by_key(|(leaving, id, _, _)| (*leaving, order.iter().position(|x| x == id)));
+        let mut column = div().w_full().flex().flex_col().gap(px(CARD_GAP));
+        for (_, id, progress, remaining) in rows {
+            let Some(item) = host.notifications.iter().find(|item| item.id == id) else {
+                continue;
+            };
+            let mut row = div()
+                .id(("notification-toast-row", id as usize))
+                .debug_selector(move || format!("notification-toast-row-{id}"))
+                .relative()
+                .w_full()
+                .flex_shrink_0();
+            if progress < 0.999 {
+                let height = notification_card_height(item, true);
+                row = row
+                    .h(px(height * progress))
+                    .opacity(progress)
+                    .overflow_hidden();
+            }
+            // The bar rides the card's own bounds: a row that sizes itself to
+            // its content keeps the line on the card's bottom edge.
+            column = column.child(
+                row.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(self.notification_card(host, item, p, CardSurface::TOAST, cx))
+                        .child(
+                            div()
+                                .id(("notification-toast-bar", id as usize))
+                                .debug_selector(move || format!("notification-toast-bar-{id}"))
+                                .absolute()
+                                .left(px(CARD_PADDING))
+                                .right(px(CARD_PADDING))
+                                .bottom(px(1.))
+                                .h(px(2.))
+                                .rounded_full()
+                                .bg(p.line.opacity(0.5))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(remaining))
+                                        .rounded_full()
+                                        .bg(p.accent),
+                                ),
+                        ),
+                ),
+            );
+        }
+        if !host.toasts.is_empty() || !self.toast_leaving.borrow().is_empty() {
+            window.request_animation_frame();
+        }
         div()
             .relative()
             .id("notification-toast-scroll")
             .w_full()
             .max_h(px(height_limit))
             .overflow_y_scroll()
-            .child(self.notification_card(host, item, p, CardSurface::TOAST, cx))
+            .child(column)
             .child(
                 canvas(
                     |bounds, _, _| bounds,
@@ -1486,15 +1463,24 @@ fn action_label(key: &str, label: &str) -> String {
 /// The tallest a card of this kind can become once its title and body reach
 /// their line clamps. Cards normally shrink to their content, so this is only
 /// the pre-measurement fallback for the folded stack's first frame.
-/// The arrival time shown in a card's header: the clock for today, a word or a
-/// date for anything older.
+/// A soft travel limit: the card keeps following the pointer past `limit`, with
+/// ever-growing resistance, so a slow drag reads as elastic instead of pinned.
+fn rubber_band(value: f32, limit: f32) -> f32 {
+    if limit <= 0. {
+        return 0.;
+    }
+    value / (1. + value.abs() / (2. * limit))
+}
+
+/// The arrival time shown in a card's header, from the service's millisecond
+/// stamp.
 fn notification_time(created_at: u64) -> String {
     use chrono::{Local, TimeZone};
 
-    let Some(time) = Local.timestamp_opt(created_at as i64, 0).single() else {
+    let Some(time) = Local.timestamp_millis_opt(created_at as i64).single() else {
         return String::new();
     };
-    time.format("%m-%d %H:%M:%S").to_string()
+    time.format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
 fn notification_card_height(item: &services::Notification, toast: bool) -> f32 {
@@ -1989,7 +1975,7 @@ mod tests {
             .expect("the chat stack is painted");
         assert_eq!(
             folded.size.height,
-            first.size.height + px(STACK_STEP) + px(GROUP_HEADER)
+            first.size.height + px(STACK_STEP) + px(GROUP_HEADER) + px(GROUP_GAP)
         );
         // The second notification is a real card layered behind the first:
         // its bottom edge peeks below the top card and it is narrower.
@@ -2000,14 +1986,11 @@ mod tests {
         assert!(second_folded.bottom() > first.bottom());
         assert!(second_folded.size.width < first.size.width);
 
-        let expand = visual
-            .debug_bounds("notification-group-expand")
-            .expect("a pile carries its unfold button");
         assert!(
-            visual.debug_bounds("notification-group-clear").is_some(),
-            "a pile can be cleared as a group"
+            visual.debug_bounds("notification-group-expand").is_none(),
+            "a pile carries no header bar any more"
         );
-        visual.simulate_click(expand.center(), Modifiers::default());
+        visual.simulate_click(first.center(), Modifiers::default());
         visual.run_until_parked();
 
         let second = visual
@@ -2018,7 +2001,11 @@ mod tests {
             .expect("the expanded stack is painted");
         assert_eq!(
             open.size.height,
-            first.size.height + second.size.height + px(CARD_GAP) + px(GROUP_HEADER)
+            first.size.height
+                + second.size.height
+                + px(CARD_GAP)
+                + px(GROUP_HEADER)
+                + px(GROUP_GAP)
         );
         assert!(
             second.top() >= first.bottom(),
@@ -2029,16 +2016,77 @@ mod tests {
             "an open stack gives every card the full column width"
         );
 
-        // The same button folds the stack again.
-        let collapse = visual
-            .debug_bounds("notification-group-expand")
-            .expect("the open pile keeps its fold button");
-        visual.simulate_click(collapse.center(), Modifiers::default());
+        // A single click on the top card folds the stack again.
+        let top = visual
+            .debug_bounds("notification-card-1")
+            .expect("the open stack still paints its top card");
+        visual.simulate_click(top.center(), Modifiers::default());
         visual.run_until_parked();
         let folded = visual.debug_bounds("notification-stack-Chat").unwrap();
         assert_eq!(
             folded.size.height,
-            first.size.height + px(STACK_STEP) + px(GROUP_HEADER)
+            first.size.height + px(STACK_STEP) + px(GROUP_HEADER) + px(GROUP_GAP)
+        );
+    }
+
+    #[test]
+    fn the_header_time_reads_a_millisecond_stamp() {
+        let text = notification_time(1_765_000_000_000);
+        assert!(
+            text.starts_with("2025-"),
+            "a millisecond stamp stays in this era: {text}"
+        );
+        assert_eq!(text.len(), "2025-12-04 09:11:52".len());
+    }
+
+    #[gpui::test]
+    fn a_double_click_on_a_pile_opens_its_application(cx: &mut TestAppContext) {
+        let (_directory, host) = private_host(cx);
+        host.update(cx, |host, _| {
+            host.notifications = Arc::new(vec![
+                fixture(1, "Chat", false, 30),
+                fixture(2, "Chat", false, 20),
+            ]);
+        });
+        let (_view, mut visual) = open_center(cx, &host);
+        let received = cx.update(|cx| crate::app::testing::capture_service(&host, cx));
+        let folded = visual
+            .debug_bounds("notification-stack-Chat")
+            .expect("the chat stack is painted");
+        let card = visual
+            .debug_bounds("notification-card-1")
+            .expect("the stack's top card");
+
+        visual.simulate_event(MouseDownEvent {
+            position: card.center(),
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_event(MouseUpEvent {
+            position: card.center(),
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count: 2,
+        });
+        visual.run_until_parked();
+
+        let command = received
+            .try_recv()
+            .expect("a double click opens the application");
+        assert!(matches!(
+            command,
+            services::Command::NotificationAction { id: 1, action } if action == "default"
+        ));
+        assert_eq!(
+            visual
+                .debug_bounds("notification-stack-Chat")
+                .expect("the stack is still painted")
+                .size
+                .height,
+            folded.size.height,
+            "a double click opens the pile instead of folding it"
         );
     }
 
@@ -2062,7 +2110,10 @@ mod tests {
             .expect("the chat stack is painted");
         assert_eq!(
             folded.size.height,
-            first.size.height + px(STACK_STEP * STACK_SHEETS as f32) + px(GROUP_HEADER)
+            first.size.height
+                + px(STACK_STEP * STACK_SHEETS as f32)
+                + px(GROUP_HEADER)
+                + px(GROUP_GAP)
         );
     }
 
@@ -2096,7 +2147,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_date_capsule_centres_its_label(cx: &mut TestAppContext) {
+    fn the_date_capsule_splits_the_day_and_the_weekday(cx: &mut TestAppContext) {
         let (_directory, host) = private_host(cx);
         host.update(cx, |host, _| {
             host.notifications = Arc::new(vec![fixture(1, "Chat", false, 10)]);
@@ -2109,8 +2160,19 @@ mod tests {
             .debug_bounds("notification-date-text")
             .expect("the date label is painted");
         assert!(
-            (text.center().x - capsule.center().x).abs() <= px(1.),
-            "the date label is centred in its capsule"
+            text.left() - capsule.left() <= px(30.),
+            "the full date sits against the capsule's left edge"
+        );
+        let weekday = visual
+            .debug_bounds("notification-date-weekday")
+            .expect("the weekday is painted");
+        assert!(
+            capsule.right() - weekday.right() <= px(30.),
+            "the weekday sits against the capsule's right edge"
+        );
+        assert!(
+            text.right() < weekday.left(),
+            "the date and the weekday keep the row between them"
         );
         assert!(
             capsule.size.height >= px(56.),

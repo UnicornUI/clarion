@@ -102,6 +102,9 @@ const SPOTLIGHT_ASPECT: f32 = SPOTLIGHT_HEIGHT / SPOTLIGHT_WIDTH;
 /// layer surface extends through this gap so its hover region reaches the edge.
 pub(crate) const DOCK_EDGE_GAP: f32 = 4.;
 pub(crate) const NOTIFICATION_CENTER_WIDTH: f32 = 420.;
+/// The gap the notification column keeps on both sides, so a card's close
+/// control can hang half outside it without meeting the popup edge.
+pub(crate) const NOTIFICATION_MARGIN: f32 = 12.;
 pub(crate) const NOTIFICATION_CENTER_HEIGHT_SHARE: f32 = 0.94;
 pub(crate) const NOTIFICATION_CENTER_MAX_HEIGHT: f32 = 2000.;
 pub(crate) const FOLDER_LIST_WIDTH: f32 = 300.;

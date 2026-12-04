@@ -36,21 +36,6 @@ struct NotificationsState {
     next_id: u32,
     dnd: bool,
 }
-/// How long an unpinned notification stays before the service expires it.
-const UNPIN_GRACE: Duration = Duration::from_secs(5);
-
-/// Toggle the pin state of one stored notification. A pinned entry stops
-/// expiring entirely; unpinning gives it the usual short grace period.
-fn set_pinned(state: &mut NotificationsState, id: u32, pinned: bool) {
-    if let Some(stored) = state.items.get_mut(&id) {
-        stored.item.pinned = pinned;
-        stored.expires = if pinned {
-            None
-        } else {
-            Some(Instant::now() + UNPIN_GRACE)
-        };
-    }
-}
 #[derive(Clone)]
 struct Notifications {
     state: Arc<Mutex<NotificationsState>>,
@@ -867,10 +852,6 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
                 Command::DismissNotification(id) => {
                     notifications.close(&connection, id, 2, true).await
                 }
-                Command::PinNotification { id, pinned } => {
-                    set_pinned(&mut notifications.state.lock().unwrap(), id, pinned);
-                    notifications.snapshot();
-                }
                 Command::NotificationAction { id, action } => {
                     let owner = notifications
                         .state
@@ -1059,26 +1040,5 @@ mod tests {
         ]);
         notifications.snapshot();
         assert_eq!(snapshot_ids(&receiver), vec![3, 2, 1]);
-    }
-
-    #[test]
-    fn pinning_stops_expiry_and_unpinning_restores_a_grace_period() {
-        let (notifications, _receiver) = notifications(vec![stored(1, false, 10)]);
-        let mut state = notifications.state.lock().unwrap();
-        set_pinned(&mut state, 1, true);
-        let pinned = &state.items[&1];
-        assert!(pinned.item.pinned);
-        assert!(pinned.expires.is_none(), "a pinned entry never expires");
-
-        let before = Instant::now();
-        set_pinned(&mut state, 1, false);
-        let unpinned = &state.items[&1];
-        assert!(!unpinned.item.pinned);
-        let expires = unpinned.expires.expect("unpinning restarts the timer");
-        assert!(expires >= before + UNPIN_GRACE);
-        assert!(expires <= Instant::now() + UNPIN_GRACE);
-
-        // Unknown ids are harmless.
-        set_pinned(&mut state, 99, true);
     }
 }

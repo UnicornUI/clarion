@@ -337,6 +337,8 @@ pub struct ViewState {
     /// Shared with the host, so a snapshot clone never copies clipboard
     /// thumbnails or tray icon bytes.
     pub notifications: Arc<Vec<services::Notification>>,
+    /// The banners on screen, oldest first, each with the instant it appeared.
+    pub toasts: Vec<(u32, std::time::Instant)>,
     pub tray: Arc<Vec<services::TrayItem>>,
     /// Whether the bar shows every tray icon instead of folding the tail.
     pub tray_expanded: bool,
@@ -535,7 +537,9 @@ pub struct Host {
     exiting: Option<WindowHandle<ShellView>>,
     exit_generation: u64,
     toast: Option<WindowHandle<ShellView>>,
-    toast_id: Option<u32>,
+    /// Banners run their own clock: a new one queues below the ones still
+    /// counting down instead of replacing them.
+    toasts: Vec<(u32, std::time::Instant)>,
     options: Options,
     ready: bool,
     preferences_placed: Option<u64>,
@@ -656,7 +660,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 exiting: None,
                 exit_generation: 0,
                 toast: None,
-                toast_id: None,
+                toasts: Vec::new(),
                 options,
                 ready: false,
                 preferences_placed: None,
@@ -815,6 +819,7 @@ impl Host {
             current_wallpaper: self.current_wallpaper.clone(),
             bar_band: self.bar_band,
             notifications: self.notifications.clone(),
+            toasts: self.toasts.clone(),
             tray: self.tray.clone(),
             tray_expanded: self.tray_expanded,
             history: self.history.clone(),
@@ -1378,14 +1383,11 @@ impl Host {
                     })
                     .cloned();
                 self.notifications = Arc::new(items);
-                if self
-                    .toast_id
-                    .is_some_and(|id| !self.notifications.iter().any(|item| item.id == id))
-                {
-                    self.toast_id = None;
-                    if let Some(toast) = self.toast.take() {
-                        let _ = toast.update(cx, |_, window, _| window.remove_window());
-                    }
+                let before = self.toasts.len();
+                self.toasts
+                    .retain(|(id, _)| self.notifications.iter().any(|item| item.id == *id));
+                if self.toasts.len() != before && self.toasts.is_empty() {
+                    self.close_toast_window(cx);
                 }
                 if !self.dnd {
                     if let Some(item) = new {
@@ -2690,10 +2692,8 @@ impl Host {
             self.service.send(services::Command::MarkRead);
             // The persistent column replaces its transient banner; otherwise
             // the banner covers the first notification for its remaining timeout.
-            self.toast_id = None;
-            if let Some(toast) = self.toast.take() {
-                let _ = toast.update(cx, |_, window, _| window.remove_window());
-            }
+            self.toasts.clear();
+            self.close_toast_window(cx);
         }
         let hover_popup = self.dock_hover_popup && matches!(&panel, Panel::Dock(_));
         // The preview flag belongs to the Dock panel that opened; any other
@@ -3060,18 +3060,62 @@ impl Host {
             });
         }
     }
+    pub(crate) const TOAST_LIFETIME: Duration = Duration::from_secs(6);
+    /// How long a banner spends folding away before its row is dropped.
+    pub(crate) const TOAST_FADE: Duration = Duration::from_millis(260);
+
     fn show_toast(&mut self, id: u32, cx: &mut Context<Self>) {
-        if self.panel == Some(Panel::Notifications) || self.toast_id == Some(id) {
+        if self.panel == Some(Panel::Notifications) || self.toasts.iter().any(|(t, _)| *t == id) {
             return;
         }
-        self.toast_id = Some(id);
-        if let Some(old) = self.toast.take() {
-            let _ = old.update(cx, |_, window, _| window.remove_window());
+        self.toasts.push((id, std::time::Instant::now()));
+        if self.toast.is_none() {
+            self.open_toast_window(cx);
         }
+        self.changed(cx);
+        let host = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Self::TOAST_LIFETIME).await;
+            let _ = host.update(cx, |host, cx| host.expire_toast(id, cx));
+        })
+        .detach();
+    }
+
+    /// One banner reached the end of its own clock: drop it and let the view
+    /// fold its row away, which lifts the banners below it.
+    fn expire_toast(&mut self, id: u32, cx: &mut Context<Self>) {
+        if !self.toasts.iter().any(|(t, _)| *t == id) {
+            return;
+        }
+        self.toasts.retain(|(t, _)| *t != id);
+        self.changed(cx);
+        if !self.toasts.is_empty() {
+            return;
+        }
+        let host = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Self::TOAST_FADE).await;
+            let _ = host.update(cx, |host, cx| {
+                if host.toasts.is_empty() {
+                    host.close_toast_window(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_toast_window(&mut self, cx: &mut Context<Self>) {
         let output = self.active_output();
         let display = self.outputs.get(&output).map(|v| v.display);
         let host = cx.entity();
-        let bounds = Bounds::centered(display, size(px(360.), px(124.)), cx);
+        let bounds = Bounds::centered(
+            display,
+            size(
+                px(panels::NOTIFICATION_CENTER_WIDTH - 2. * panels::NOTIFICATION_MARGIN),
+                px(124.),
+            ),
+            cx,
+        );
         let state = Arc::new(self.snapshot());
         self.toast = cx
             .open_window(
@@ -3097,25 +3141,17 @@ impl Host {
                     },
                     LayerShellLayer::Overlay,
                 ),
-                move |_, cx| {
-                    cx.new(|cx| ShellView::new(host, Surface::Toast(id), output, state, cx))
-                },
+                move |_, cx| cx.new(|cx| ShellView::new(host, Surface::Toast, output, state, cx)),
             )
             .ok();
-        let host = cx.entity().downgrade();
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
-            let _ = host.update(cx, |host, cx| {
-                if host.toast_id == Some(id) {
-                    host.toast_id = None;
-                    if let Some(old) = host.toast.take() {
-                        let _ = old.update(cx, |_, window, _| window.remove_window());
-                    }
-                }
-            });
-        })
-        .detach();
     }
+
+    fn close_toast_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(toast) = self.toast.take() {
+            let _ = toast.update(cx, |_, window, _| window.remove_window());
+        }
+    }
+
     pub fn active_output(&self) -> String {
         self.desktop
             .workspaces
@@ -4408,9 +4444,28 @@ mod notification_lifecycle_tests {
         });
         host.read_with(cx, |host, _| {
             assert!(host.toast.is_none());
-            assert!(host.toast_id.is_none());
+            assert!(host.toasts.is_empty());
         });
         cx.update(|cx| assert!(toast.update(cx, |_, _, _| ()).is_err()));
+    }
+
+    #[gpui::test]
+    fn banners_queue_behind_each_other_instead_of_replacing(cx: &mut TestAppContext) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        host.update(cx, |host, cx| {
+            host.service_event(services::Event::Notifications(vec![notification(1)]), cx);
+            host.service_event(
+                services::Event::Notifications(vec![notification(1), notification(2)]),
+                cx,
+            );
+            let ids: Vec<u32> = host.toasts.iter().map(|(id, _)| *id).collect();
+            assert_eq!(
+                ids,
+                vec![1, 2],
+                "a new banner waits below the one running out"
+            );
+            assert!(host.toast.is_some());
+        });
     }
 
     #[gpui::test]
@@ -4421,7 +4476,7 @@ mod notification_lifecycle_tests {
             assert!(host.toast.is_some());
             host.open(Panel::Notifications, cx);
             assert!(host.toast.is_none());
-            assert!(host.toast_id.is_none());
+            assert!(host.toasts.is_empty());
             host.service_event(
                 services::Event::Notifications(vec![notification(1), notification(2)]),
                 cx,

@@ -86,7 +86,7 @@ pub(crate) fn test_host(
         exiting: None,
         exit_generation: 0,
         toast: None,
-        toast_id: None,
+        toasts: Vec::new(),
         options: Options {
             preview: true,
             demo: false,
