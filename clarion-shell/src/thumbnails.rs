@@ -85,23 +85,67 @@ pub enum Event {
 pub struct ThumbnailService {
     commands: Sender<Command>,
     enabled: bool,
+    /// The receiver is parked here until the first real target arrives. This
+    /// keeps the capture IPC connection off the startup path; the Dock only
+    /// needs thumbnails after its first hover.
+    startup: std::sync::Mutex<Option<(Sender<Event>, Receiver<Command>)>>,
 }
 
 impl ThumbnailService {
     pub fn set_targets(&self, generation: u64, ids: Vec<u64>, live: bool) {
-        if self.enabled {
-            let _ = self.commands.try_send(Command::SetTargets {
-                generation,
-                ids,
-                live,
-            });
+        if !self.enabled {
+            return;
         }
+        if ids.is_empty() && !live {
+            let not_started = self
+                .startup
+                .lock()
+                .map(|startup| startup.is_some())
+                .unwrap_or(false);
+            if not_started {
+                return;
+            }
+        }
+        self.ensure_started();
+        let _ = self.commands.try_send(Command::SetTargets {
+            generation,
+            ids,
+            live,
+        });
+    }
+
+    fn ensure_started(&self) {
+        let Ok(mut startup) = self.startup.lock() else {
+            return;
+        };
+        let Some((events, receiver)) = startup.take() else {
+            return;
+        };
+        let _ = std::thread::Builder::new()
+            .name("clarion-thumbnails".into())
+            .spawn(move || {
+                if let Err(error) = run(events.clone(), receiver) {
+                    let _ = events.send_blocking(Event::Unavailable {
+                        reason: format!("{error:#}"),
+                    });
+                }
+            });
     }
 
     pub fn shutdown(&self) {
-        if self.enabled {
-            let _ = self.commands.try_send(Command::Shutdown);
+        if !self.enabled {
+            return;
         }
+        // If the worker never started, dropping its receiver is the shutdown.
+        if self
+            .startup
+            .lock()
+            .map(|mut startup| startup.take().is_some())
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let _ = self.commands.try_send(Command::Shutdown);
     }
 }
 
@@ -113,28 +157,30 @@ impl Drop for ThumbnailService {
 
 /// Start the capture thread. Preview mode opens no IPC connection, so
 /// `--preview` and unit tests never touch the daily session.
+#[cfg(test)]
 pub fn start(events: Sender<Event>, preview: bool) -> ThumbnailService {
+    let service = start_lazy(events, preview);
+    service.ensure_started();
+    service
+}
+
+/// Construct a service whose capture thread starts on the first real target.
+/// The Shell uses this so startup does not open the thumbnail IPC or spawn the
+/// worker before the Dock is hovered.
+pub fn start_lazy(events: Sender<Event>, preview: bool) -> ThumbnailService {
     let (commands, receiver) = async_channel::unbounded();
     if preview {
         return ThumbnailService {
             commands,
             enabled: false,
+            startup: std::sync::Mutex::new(None),
         };
     }
-    let handle = ThumbnailService {
+    ThumbnailService {
         commands,
         enabled: true,
-    };
-    let _ = std::thread::Builder::new()
-        .name("clarion-thumbnails".into())
-        .spawn(move || {
-            if let Err(error) = run(events.clone(), receiver) {
-                let _ = events.send_blocking(Event::Unavailable {
-                    reason: format!("{error:#}"),
-                });
-            }
-        });
-    handle
+        startup: std::sync::Mutex::new(Some((events, receiver))),
+    }
 }
 
 fn run(events: Sender<Event>, commands: Receiver<Command>) -> Result<()> {
@@ -188,8 +234,8 @@ fn run(events: Sender<Event>, commands: Receiver<Command>) -> Result<()> {
                             }
                             let expected =
                                 (thumbnail.width as usize) * (thumbnail.height as usize) * 4;
-                            let Ok(bgra) = base64::engine::general_purpose::STANDARD
-                                .decode(thumbnail.bgra)
+                            let Ok(bgra) =
+                                base64::engine::general_purpose::STANDARD.decode(thumbnail.bgra)
                             else {
                                 continue;
                             };

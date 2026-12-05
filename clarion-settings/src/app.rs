@@ -5,33 +5,32 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use clarion_config::output::OutputName;
 use clarion_config::PresetSize;
+use clarion_ipc::Transform;
 use clarion_preferences::{
-    DockPosition, LauncherPresentation, MinimizeEffect, Preferences, MAX_SURFACE_OPACITY,
-    MIN_SURFACE_OPACITY,
+    DockPosition, LauncherPresentation, MinimizeEffect, Preferences, WallpaperTransition,
+    MAX_SURFACE_OPACITY, MIN_SURFACE_OPACITY,
 };
 use clarion_settings_core::common_settings::{
     parse_preset_sizes, preset_sizes_text, CommonSettings,
 };
 use clarion_settings_core::config_manager::ConfigManager;
 use clarion_settings_core::ipc::Connection;
-use clarion_ipc::Transform;
 use clarion_settings_core::output_settings::{OutputSettings, VrrMode};
 use clarion_theme::families::ThemeFamily;
 use gpui::prelude::*;
 use gpui::{
     div, fill, img, linear_color_stop, linear_gradient, point, px, rgb, rgba, size, AnyElement,
-    App, Background, Image, ImageFormat, ImageSource, ObjectFit, PathPromptOptions,
-    AnyWindowHandle, Bounds, BoxShadow, Context, Entity, FocusHandle, FontWeight, Hsla,
-    LayerShellAnchor, LayerShellKeyboardInteractivity, LayerShellLayer, LayerShellMargins,
-    LayerShellOptions, MouseButton, MouseMoveEvent, Pixels, Point, Render, ScrollHandle,
-    SharedString, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    AnyWindowHandle, App, Background, Bounds, BoxShadow, Context, Entity, FocusHandle, FontWeight,
+    Hsla, Image, ImageFormat, ImageSource, LayerShellAnchor, LayerShellKeyboardInteractivity,
+    LayerShellLayer, LayerShellMargins, LayerShellOptions, MouseButton, MouseMoveEvent, ObjectFit,
+    PathPromptOptions, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
 
 use crate::bridge::ShellBridge;
@@ -48,6 +47,7 @@ enum DropdownId {
     DockSize,
     DockPosition,
     Launcher,
+    WallpaperTransition,
     MinimizeEffect,
     CenterColumn,
     DefaultWidth,
@@ -85,6 +85,7 @@ enum DropdownChoice {
     Position(DockPosition),
     Launcher(LauncherPresentation),
     Effect(MinimizeEffect),
+    WallpaperTransition(WallpaperTransition),
     Center(&'static str),
     Width(Option<PresetSize>),
     OpenEffect(&'static str),
@@ -303,36 +304,25 @@ impl DropdownChoice {
             Self::Position(value) => app.prefs.dock_position == *value,
             Self::Launcher(value) => app.prefs.launcher_presentation == *value,
             Self::Effect(value) => app.prefs.minimize_effect == *value,
+            Self::WallpaperTransition(value) => app.prefs.wallpaper_transition == *value,
             Self::Center(value) => app.commons_draft.center_column == *value,
             Self::Width(value) => app.commons_draft.default_width == *value,
             Self::OpenEffect(value) => app.commons_draft.window_open_effect == *value,
             Self::CloseEffect(value) => app.commons_draft.window_close_effect == *value,
             Self::IdleAction(value) => app.commons_draft.idle_action == *value,
             Self::CursorHide(value) => app.commons_draft.cursor_hide_after_ms == *value,
-            Self::GradientRelative(value) => {
-                app.commons_draft.border_gradient_relative == *value
-            }
+            Self::GradientRelative(value) => app.commons_draft.border_gradient_relative == *value,
             Self::SystemTheme(value) => app.system_theme_family == *value,
             Self::IconTheme(value) => app.icon_theme_family == *value,
             Self::CursorTheme(value) => app.cursor_theme_family == *value,
             Self::CommonText(id, value) => match id {
-                DropdownId::TouchpadClick => {
-                    app.commons_draft.touchpad_click_method == *value
-                }
-                DropdownId::TouchpadTapMap => {
-                    app.commons_draft.touchpad_tap_button_map == *value
-                }
-                DropdownId::TouchpadAccel => {
-                    app.commons_draft.touchpad_accel_profile == *value
-                }
-                DropdownId::TouchpadScroll => {
-                    app.commons_draft.touchpad_scroll_method == *value
-                }
+                DropdownId::TouchpadClick => app.commons_draft.touchpad_click_method == *value,
+                DropdownId::TouchpadTapMap => app.commons_draft.touchpad_tap_button_map == *value,
+                DropdownId::TouchpadAccel => app.commons_draft.touchpad_accel_profile == *value,
+                DropdownId::TouchpadScroll => app.commons_draft.touchpad_scroll_method == *value,
                 DropdownId::MouseAccel => app.commons_draft.mouse_accel_profile == *value,
                 DropdownId::MouseScroll => app.commons_draft.mouse_scroll_method == *value,
-                DropdownId::TrackpointAccel => {
-                    app.commons_draft.trackpoint_accel_profile == *value
-                }
+                DropdownId::TrackpointAccel => app.commons_draft.trackpoint_accel_profile == *value,
                 _ => false,
             },
             Self::OverviewStyle(value) => app.commons_draft.overview_style == *value,
@@ -342,13 +332,10 @@ impl DropdownChoice {
                 "bottom-left" => app.commons_draft.hot_corner_bottom_left_action == *value,
                 _ => app.commons_draft.hot_corner_bottom_right_action == *value,
             },
-            Self::Resolution(size) => app
-                .display
-                .as_ref()
-                .is_some_and(|page| {
-                    !page.draft.custom_modeline
-                        && page.draft.mode.map(|mode| (mode.width, mode.height)) == *size
-                }),
+            Self::Resolution(size) => app.display.as_ref().is_some_and(|page| {
+                !page.draft.custom_modeline
+                    && page.draft.mode.map(|mode| (mode.width, mode.height)) == *size
+            }),
             Self::Refresh(rate) => app.display.as_ref().is_some_and(|page| {
                 !page.draft.custom_modeline
                     && match (page.draft.mode.and_then(|mode| mode.refresh), rate) {
@@ -392,6 +379,10 @@ impl DropdownChoice {
             }
             Self::Effect(value) => {
                 app.prefs.minimize_effect = *value;
+                return ChoiceTarget::Shell;
+            }
+            Self::WallpaperTransition(value) => {
+                app.prefs.wallpaper_transition = *value;
                 return ChoiceTarget::Shell;
             }
             Self::Center(value) => app.commons_draft.center_column = (*value).to_owned(),
@@ -518,7 +509,11 @@ impl DropdownChoice {
         }
         if matches!(
             self,
-            Self::Size(_) | Self::Position(_) | Self::Launcher(_) | Self::Effect(_)
+            Self::Size(_)
+                | Self::Position(_)
+                | Self::Launcher(_)
+                | Self::Effect(_)
+                | Self::WallpaperTransition(_)
         ) {
             ChoiceTarget::Shell
         } else if matches!(
@@ -547,7 +542,10 @@ impl SettingsApp {
             ],
             DropdownId::DockPosition => vec![
                 (DropdownChoice::Position(DockPosition::Left), "左侧".into()),
-                (DropdownChoice::Position(DockPosition::Bottom), "底部".into()),
+                (
+                    DropdownChoice::Position(DockPosition::Bottom),
+                    "底部".into(),
+                ),
                 (DropdownChoice::Position(DockPosition::Right), "右侧".into()),
             ],
             DropdownId::Launcher => vec![
@@ -563,6 +561,44 @@ impl SettingsApp {
             DropdownId::MinimizeEffect => vec![
                 (DropdownChoice::Effect(MinimizeEffect::Genie), "精灵".into()),
                 (DropdownChoice::Effect(MinimizeEffect::Scale), "缩放".into()),
+            ],
+            DropdownId::WallpaperTransition => vec![
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::None),
+                    "无".into(),
+                ),
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::Fade),
+                    "淡入淡出".into(),
+                ),
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::Left),
+                    "向左展开".into(),
+                ),
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::Right),
+                    "向右展开".into(),
+                ),
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::Top),
+                    "向上展开".into(),
+                ),
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::Bottom),
+                    "向下展开".into(),
+                ),
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::Wipe),
+                    "擦除".into(),
+                ),
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::Grow),
+                    "中心放大".into(),
+                ),
+                (
+                    DropdownChoice::WallpaperTransition(WallpaperTransition::Random),
+                    "随机".into(),
+                ),
             ],
             DropdownId::CenterColumn => vec![
                 (DropdownChoice::Center("never"), "从不".into()),
@@ -618,7 +654,10 @@ impl SettingsApp {
                 (DropdownChoice::CursorHide(Some(120_000)), "2 分钟".into()),
                 (DropdownChoice::CursorHide(Some(300_000)), "5 分钟".into()),
                 (DropdownChoice::CursorHide(Some(600_000)), "10 分钟".into()),
-                (DropdownChoice::CursorHide(Some(1_800_000)), "30 分钟".into()),
+                (
+                    DropdownChoice::CursorHide(Some(1_800_000)),
+                    "30 分钟".into(),
+                ),
             ],
             DropdownId::GradientRelative => vec![
                 (DropdownChoice::GradientRelative("window"), "窗口".into()),
@@ -628,7 +667,10 @@ impl SettingsApp {
                 ),
             ],
             DropdownId::TouchpadClick => vec![
-                (DropdownChoice::CommonText(DropdownId::TouchpadClick, ""), "默认".into()),
+                (
+                    DropdownChoice::CommonText(DropdownId::TouchpadClick, ""),
+                    "默认".into(),
+                ),
                 (
                     DropdownChoice::CommonText(DropdownId::TouchpadClick, "clickfinger"),
                     "两指点击".into(),
@@ -652,9 +694,7 @@ impl SettingsApp {
                     "左 · 中 · 右".into(),
                 ),
             ],
-            DropdownId::TouchpadAccel
-            | DropdownId::MouseAccel
-            | DropdownId::TrackpointAccel => {
+            DropdownId::TouchpadAccel | DropdownId::MouseAccel | DropdownId::TrackpointAccel => {
                 let id = match id {
                     DropdownId::MouseAccel => DropdownId::MouseAccel,
                     DropdownId::TrackpointAccel => DropdownId::TrackpointAccel,
@@ -766,10 +806,9 @@ impl SettingsApp {
                 let mut choices: Vec<(DropdownChoice, SharedString)> =
                     vec![(DropdownChoice::Resolution(None), "自动（推荐）".into())];
                 for (width, height) in sizes {
-                    let preferred = output
-                        .modes
-                        .iter()
-                        .any(|mode| mode.width == width && mode.height == height && mode.is_preferred);
+                    let preferred = output.modes.iter().any(|mode| {
+                        mode.width == width && mode.height == height && mode.is_preferred
+                    });
                     choices.push((
                         DropdownChoice::Resolution(Some((width, height))),
                         SharedString::from(format!(
@@ -834,9 +873,15 @@ impl SettingsApp {
                 (DropdownChoice::Transform("180"), "倒转 180°".into()),
                 (DropdownChoice::Transform("270"), "向右旋转 90°".into()),
                 (DropdownChoice::Transform("flipped"), "水平镜像".into()),
-                (DropdownChoice::Transform("flipped-90"), "左转 90° / 镜像".into()),
+                (
+                    DropdownChoice::Transform("flipped-90"),
+                    "左转 90° / 镜像".into(),
+                ),
                 (DropdownChoice::Transform("flipped-180"), "垂直镜像".into()),
-                (DropdownChoice::Transform("flipped-270"), "右转 90° / 镜像".into()),
+                (
+                    DropdownChoice::Transform("flipped-270"),
+                    "右转 90° / 镜像".into(),
+                ),
             ],
             DropdownId::DisplayVrr => vec![
                 (DropdownChoice::Vrr("off"), "关闭".into()),
@@ -962,15 +1007,14 @@ impl SettingsApp {
         // Compositor-owned settings live in config.kdl; load a snapshot so the
         // window/layout/input pages start from what is really running.
         let facts = crate::system_info::SystemFacts::collect_with_probes(&environment);
-        let (commons, commons_error) = match ConfigManager::new()
-            .and_then(|manager| CommonSettings::read(&manager))
-        {
-            Ok(commons) => (commons, None),
-            Err(error) => (
-                CommonSettings::default(),
-                Some(format!("读取桌面配置失败：{error:#}")),
-            ),
-        };
+        let (commons, commons_error) =
+            match ConfigManager::new().and_then(|manager| CommonSettings::read(&manager)) {
+                Ok(commons) => (commons, None),
+                Err(error) => (
+                    CommonSettings::default(),
+                    Some(format!("读取桌面配置失败：{error:#}")),
+                ),
+            };
         let commons_draft = commons.clone();
         let mut text_inputs = HashMap::new();
         for key in TextKey::ALL {
@@ -986,21 +1030,24 @@ impl SettingsApp {
         }
         let (wallpaper_current, wallpaper_history) = wallpaper_state(&environment);
         let system_theme = read_gtk_setting(&environment, "gtk-theme-name").unwrap_or_default();
-        let icon_theme =
-            read_gtk_setting(&environment, "gtk-icon-theme-name").unwrap_or_default();
+        let icon_theme = read_gtk_setting(&environment, "gtk-icon-theme-name").unwrap_or_default();
         let system_themes = clarion_theme::families::families(
             clarion_theme::families::system_themes(&environment, &system_theme),
             true,
         );
-        let icon_themes =
-            clarion_theme::families::families(clarion_theme::families::icon_themes(&environment, &icon_theme), true);
+        let icon_themes = clarion_theme::families::families(
+            clarion_theme::families::icon_themes(&environment, &icon_theme),
+            true,
+        );
         let cursor_themes = clarion_theme::families::families(
             clarion_theme::families::cursor_themes(&environment, &commons.cursor_theme),
             false,
         );
-        let system_theme_family = clarion_theme::families::family_for(&system_theme, &system_themes);
+        let system_theme_family =
+            clarion_theme::families::family_for(&system_theme, &system_themes);
         let icon_theme_family = clarion_theme::families::family_for(&icon_theme, &icon_themes);
-        let cursor_theme_family = clarion_theme::families::family_for(&commons.cursor_theme, &cursor_themes);
+        let cursor_theme_family =
+            clarion_theme::families::family_for(&commons.cursor_theme, &cursor_themes);
         let app = Self {
             pane: Pane::Overview,
             committed: prefs.clone(),
@@ -1086,9 +1133,7 @@ impl SettingsApp {
         // Keep the sheet in step with Shell-side changes (theme, Dock pinning,
         // another settings window) without fighting an in-flight local edit.
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_secs(2))
-                .await;
+            cx.background_executor().timer(Duration::from_secs(2)).await;
             if this.update(cx, |this, cx| this.sync(cx)).is_err() {
                 break;
             }
@@ -1210,21 +1255,14 @@ impl SettingsApp {
     }
 }
 
-fn apply_common_settings(
-    before: &CommonSettings,
-    after: &CommonSettings,
-) -> anyhow::Result<()> {
+fn apply_common_settings(before: &CommonSettings, after: &CommonSettings) -> anyhow::Result<()> {
     let mut manager = ConfigManager::new()?;
     CommonSettings::apply(&mut manager, before, after)?;
     let ipc = Connection::new();
     manager.save_automatic_with(|action| ipc.perform_action(action))
 }
 
-fn change(
-    entity: &Entity<SettingsApp>,
-    cx: &mut App,
-    update: impl FnOnce(&mut Preferences),
-) {
+fn change(entity: &Entity<SettingsApp>, cx: &mut App, update: impl FnOnce(&mut Preferences)) {
     entity.update(cx, |this, cx| {
         update(&mut this.prefs);
         this.apply(cx);
@@ -1277,15 +1315,13 @@ impl Render for SettingsApp {
             }
         }
         if searched && nav_items.is_empty() {
-            nav_list = nav_list.child(
-                div().p(px(8.)).child(widgets::label(
-                    "没有匹配的设置",
-                    12.,
-                    FontWeight::NORMAL,
-                    p.muted,
-                    cx,
-                )),
-            );
+            nav_list = nav_list.child(div().p(px(8.)).child(widgets::label(
+                "没有匹配的设置",
+                12.,
+                FontWeight::NORMAL,
+                p.muted,
+                cx,
+            )));
         }
 
         let sidebar = div()
@@ -1315,45 +1351,43 @@ impl Render for SettingsApp {
                     .items_center()
                     .gap(px(4.))
                     .px(px(16.))
-                    .child(traffic_light("traffic-close", rgb(0xff5f57).into(), |window| {
-                        window.remove_window()
-                    }))
-                    .child(traffic_light("traffic-minimize", rgb(0xfebc2e).into(), |window| {
-                        window.minimize_window()
-                    }))
-                    .child(traffic_light("traffic-zoom", rgb(0x28c840).into(), |window| {
-                        window.zoom_window()
-                    })),
+                    .child(traffic_light(
+                        "traffic-close",
+                        rgb(0xff5f57).into(),
+                        |window| window.remove_window(),
+                    ))
+                    .child(traffic_light(
+                        "traffic-minimize",
+                        rgb(0xfebc2e).into(),
+                        |window| window.minimize_window(),
+                    ))
+                    .child(traffic_light(
+                        "traffic-zoom",
+                        rgb(0x28c840).into(),
+                        |window| window.zoom_window(),
+                    )),
             )
             .child(
-                div()
-                    .px(px(16.))
-                    .pb(px(14.))
-                    .child(
-                        div()
-                            .h(px(42.))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(p.search_border)
-                            .bg(p.search_bg)
-                            .shadow(vec![BoxShadow {
-                                color: p.shadow.opacity(0.5),
-                                offset: point(px(0.), px(1.)),
-                                blur_radius: px(3.),
-                                spread_radius: px(0.),
-                            }])
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .px(px(8.))
-                            .child(widgets::magnifier(p, 20.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(self.search.clone()),
-                            ),
-                    ),
+                div().px(px(16.)).pb(px(14.)).child(
+                    div()
+                        .h(px(42.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(p.search_border)
+                        .bg(p.search_bg)
+                        .shadow(vec![BoxShadow {
+                            color: p.shadow.opacity(0.5),
+                            offset: point(px(0.), px(1.)),
+                            blur_radius: px(3.),
+                            spread_radius: px(0.),
+                        }])
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .child(widgets::magnifier(p, 20.))
+                        .child(div().flex_1().min_w_0().child(self.search.clone())),
+                ),
             )
             .child(
                 div()
@@ -1400,25 +1434,13 @@ impl Render for SettingsApp {
                         blur_radius: px(6.),
                         spread_radius: px(0.),
                     }])
-                    .child(header_button(
-                        "settings-back",
-                        false,
-                        can_back,
-                        p,
-                        cx,
-                        {
-                            let entity = header_entity.clone();
-                            move |cx| {
-                                entity.update(cx, |this, cx| this.back(cx));
-                            }
-                        },
-                    ))
-                    .child(
-                        div()
-                            .w(px(1.))
-                            .h(px(22.))
-                            .bg(p.separator.opacity(0.8)),
-                    )
+                    .child(header_button("settings-back", false, can_back, p, cx, {
+                        let entity = header_entity.clone();
+                        move |cx| {
+                            entity.update(cx, |this, cx| this.back(cx));
+                        }
+                    }))
+                    .child(div().w(px(1.)).h(px(22.)).bg(p.separator.opacity(0.8)))
                     .child(header_button(
                         "settings-forward",
                         true,
@@ -1443,8 +1465,8 @@ impl Render for SettingsApp {
                     .child(widgets::label(title, 18., FontWeight::SEMIBOLD, p.text, cx)),
             );
 
-        let preview_panel = (self.pane == Pane::WindowEffects)
-            .then(|| self.window_preview_panel(p, cx));
+        let preview_panel =
+            (self.pane == Pane::WindowEffects).then(|| self.window_preview_panel(p, cx));
         let preview_height = if preview_panel.is_some() {
             WINDOW_PREVIEW_HEIGHT
         } else {
@@ -1502,10 +1524,7 @@ impl Render for SettingsApp {
                     .h(px(8.))
                     .bg(linear_gradient(
                         180.,
-                        linear_color_stop(
-                            p.shadow.opacity(if scrolled { 0.22 } else { 0.08 }),
-                            0.,
-                        ),
+                        linear_color_stop(p.shadow.opacity(if scrolled { 0.22 } else { 0.08 }), 0.),
                         linear_color_stop(Hsla::transparent_black(), 1.),
                     )),
             )
@@ -1713,150 +1732,143 @@ impl Render for SettingsApp {
             let cancel = entity.clone();
             let close = entity.clone();
             div()
-                    .id("edit-chooser-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(rgba(0x00000055))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                .id("edit-chooser-backdrop")
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x00000055))
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
                         this.close_edit_chooser(cx);
-                    }))
-                    .child(
-                        div()
-                            .id("edit-chooser-card")
-                            .debug_selector(|| "edit-chooser-card".into())
-                            .w(px(440.))
-                            .rounded(px(16.))
-                            .border_1()
-                            .border_color(p.control_border)
-                            .bg(p.control)
-                            .shadow(vec![BoxShadow {
-                                color: p.shadow.opacity(0.7),
-                                offset: point(px(0.), px(10.)),
-                                blur_radius: px(28.),
-                                spread_radius: px(0.),
-                            }])
-                            .p(px(14.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(
-                                div()
-                                    .id("edit-chooser-title-bar")
-                                    .debug_selector(|| "edit-chooser-title-bar".into())
-                                    .relative()
-                                    .w_full()
-                                    .h(px(28.))
-                                    .child(
-                                        div()
-                                            .id("edit-chooser-close")
-                                            .debug_selector(|| "edit-chooser-close".into())
-                                            .absolute()
-                                            // Its centre sits on the same diagonal
-                                            // as the top-left rounded corner; the
-                                            // trailing link button mirrors this on
-                                            // the top-right corner.
-                                            .left(px(7.))
-                                            .top(px(7.))
-                                            .size(px(16.))
-                                            .rounded_full()
-                                            .bg(rgb(0xff5f57))
-                                            .cursor_pointer()
-                                            .on_click(move |_, _, cx| {
-                                                close.update(cx, |this, cx| {
-                                                    this.close_edit_chooser(cx)
-                                                })
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("edit-chooser-title")
-                                            .debug_selector(|| "edit-chooser-title".into())
-                                            .absolute()
-                                            .left(px(0.))
-                                            .right(px(0.))
-                                            .top(px(5.))
-                                            .flex()
-                                            .justify_center()
-                                            .child(widgets::label(
-                                                "选择应用打开",
-                                                13.,
-                                                FontWeight::SEMIBOLD,
+                    }),
+                )
+                .child(
+                    div()
+                        .id("edit-chooser-card")
+                        .debug_selector(|| "edit-chooser-card".into())
+                        .w(px(440.))
+                        .rounded(px(16.))
+                        .border_1()
+                        .border_color(p.control_border)
+                        .bg(p.control)
+                        .shadow(vec![BoxShadow {
+                            color: p.shadow.opacity(0.7),
+                            offset: point(px(0.), px(10.)),
+                            blur_radius: px(28.),
+                            spread_radius: px(0.),
+                        }])
+                        .p(px(14.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .id("edit-chooser-title-bar")
+                                .debug_selector(|| "edit-chooser-title-bar".into())
+                                .relative()
+                                .w_full()
+                                .h(px(28.))
+                                .child(
+                                    div()
+                                        .id("edit-chooser-close")
+                                        .debug_selector(|| "edit-chooser-close".into())
+                                        .absolute()
+                                        // Its centre sits on the same diagonal
+                                        // as the top-left rounded corner; the
+                                        // trailing link button mirrors this on
+                                        // the top-right corner.
+                                        .left(px(7.))
+                                        .top(px(7.))
+                                        .size(px(16.))
+                                        .rounded_full()
+                                        .bg(rgb(0xff5f57))
+                                        .cursor_pointer()
+                                        .on_click(move |_, _, cx| {
+                                            close.update(cx, |this, cx| this.close_edit_chooser(cx))
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .id("edit-chooser-title")
+                                        .debug_selector(|| "edit-chooser-title".into())
+                                        .absolute()
+                                        .left(px(0.))
+                                        .right(px(0.))
+                                        .top(px(5.))
+                                        .flex()
+                                        .justify_center()
+                                        .child(widgets::label(
+                                            "选择应用打开",
+                                            13.,
+                                            FontWeight::SEMIBOLD,
+                                            p.text,
+                                            cx,
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("edit-chooser-link")
+                                        .debug_selector(|| "edit-chooser-link".into())
+                                        .absolute()
+                                        // The card's 16px corner arc ends one
+                                        // pixel outside the 14px padded content
+                                        // box (the border contributes the rest).
+                                        // Starting the circle exactly there keeps
+                                        // its edge parallel to the rounded edge
+                                        // instead of intruding into the corner.
+                                        .right(px(1.))
+                                        .top(px(1.))
+                                        .size(px(28.))
+                                        .rounded_full()
+                                        .bg(rgba(0x00000022))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            match crate::icons::symbolic(
+                                                "external-link",
+                                                14.,
                                                 p.text,
-                                                cx,
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("edit-chooser-link")
-                                            .debug_selector(|| "edit-chooser-link".into())
-                                            .absolute()
-                                            // The card's 16px corner arc ends one
-                                            // pixel outside the 14px padded content
-                                            // box (the border contributes the rest).
-                                            // Starting the circle exactly there keeps
-                                            // its edge parallel to the rounded edge
-                                            // instead of intruding into the corner.
-                                            .right(px(1.))
-                                            .top(px(1.))
-                                            .size(px(28.))
-                                            .rounded_full()
-                                            .bg(rgba(0x00000022))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                match crate::icons::symbolic(
-                                                    "external-link",
-                                                    14.,
-                                                    p.text,
-                                                ) {
-                                                    Some(image) => img(image)
-                                                        .size(px(14.))
-                                                        .object_fit(ObjectFit::Contain)
-                                                        .into_any_element(),
-                                                    None => div()
-                                                        .size(px(14.))
-                                                        .into_any_element(),
-                                                },
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("edit-chooser-path")
-                                    .debug_selector(|| "edit-chooser-path".into())
-                                    .w_full()
-                                    .text_center()
-                                    .child(widgets::label(
-                                        short_path(&path.display().to_string()),
-                                        11.,
-                                        FontWeight::NORMAL,
-                                        p.muted,
-                                        cx,
-                                    )),
-                            )
-                            .children(rows)
-                            .child(default_row)
-                            .child(
-                                div().flex().justify_end().pt(px(4.)).child(
-                                    widgets::button(
-                                        "edit-chooser-cancel",
-                                        "取消",
-                                        p,
-                                        cx,
-                                        move |_, cx| {
-                                            cancel.update(cx, |this, cx| {
-                                                this.close_edit_chooser(cx)
-                                            });
-                                        },
-                                    ),
+                                            ) {
+                                                Some(image) => img(image)
+                                                    .size(px(14.))
+                                                    .object_fit(ObjectFit::Contain)
+                                                    .into_any_element(),
+                                                None => div().size(px(14.)).into_any_element(),
+                                            },
+                                        ),
                                 ),
-                            ),
-                    )
+                        )
+                        .child(
+                            div()
+                                .id("edit-chooser-path")
+                                .debug_selector(|| "edit-chooser-path".into())
+                                .w_full()
+                                .text_center()
+                                .child(widgets::label(
+                                    short_path(&path.display().to_string()),
+                                    11.,
+                                    FontWeight::NORMAL,
+                                    p.muted,
+                                    cx,
+                                )),
+                        )
+                        .children(rows)
+                        .child(default_row)
+                        .child(div().flex().justify_end().pt(px(4.)).child(widgets::button(
+                            "edit-chooser-cancel",
+                            "取消",
+                            p,
+                            cx,
+                            move |_, cx| {
+                                cancel.update(cx, |this, cx| this.close_edit_chooser(cx));
+                            },
+                        ))),
+                )
         });
 
         let color_picker = self.color_picker.as_ref().map(|state| {
@@ -2252,9 +2264,12 @@ impl Render for SettingsApp {
                     cx.stop_propagation();
                 }
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.close_menu(cx);
-            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.close_menu(cx);
+                }),
+            )
             .child(sidebar)
             .child(detail);
         if let Some(modal) = display_modal {
@@ -2295,13 +2310,7 @@ impl Render for SettingsApp {
                     }])
                     .px(px(10.))
                     .py(px(8.))
-                    .child(widgets::label(
-                        text,
-                        11.,
-                        FontWeight::NORMAL,
-                        p.text,
-                        cx,
-                    )),
+                    .child(widgets::label(text, 11., FontWeight::NORMAL, p.text, cx)),
             );
         }
         root
@@ -2342,13 +2351,14 @@ fn open_dropdown_menu(
     // `Window::bounds` keeps the bounds this client asked for; Wayland never
     // reports where the compositor really placed the toplevel. Ask the
     // compositor so the overlay can anchor to the actual button position.
-    let placement = crate::compositor::own_window_placement()
-        .ok()
-        .flatten();
+    let placement = crate::compositor::own_window_placement().ok().flatten();
     let (window_origin, output_size) = match &placement {
         Some(placement) => (
             placement.position,
-            (placement.output.width as f64, placement.output.height as f64),
+            (
+                placement.output.width as f64,
+                placement.output.height as f64,
+            ),
         ),
         None => {
             let bounds = main_window.bounds();
@@ -2573,19 +2583,13 @@ impl Render for MenuView {
                                 cx,
                             )),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(widgets::label(
-                                title.to_string(),
-                                14.,
-                                FontWeight::MEDIUM,
-                                color,
-                                cx,
-                            )),
-                    )
+                    .child(div().flex_1().min_w_0().truncate().child(widgets::label(
+                        title.to_string(),
+                        14.,
+                        FontWeight::MEDIUM,
+                        color,
+                        cx,
+                    )))
                     .on_click(move |_, window, cx| {
                         let _ = app.update(cx, |this, cx| {
                             let target = choice.apply(this);
@@ -2739,8 +2743,14 @@ fn arrangement_layout(
     if rects.is_empty() {
         return (Vec::new(), 0.03, 0., 0.);
     }
-    let min_x = rects.iter().map(|rect| rect.1).fold(f64::INFINITY, f64::min);
-    let min_y = rects.iter().map(|rect| rect.2).fold(f64::INFINITY, f64::min);
+    let min_x = rects
+        .iter()
+        .map(|rect| rect.1)
+        .fold(f64::INFINITY, f64::min);
+    let min_y = rects
+        .iter()
+        .map(|rect| rect.2)
+        .fold(f64::INFINITY, f64::min);
     let max_x = rects
         .iter()
         .map(|rect| rect.1 + rect.3)
@@ -2827,11 +2837,17 @@ fn header_button(
         .items_center()
         .justify_center()
         .rounded_full()
-        .when(enabled, |div| div.cursor_pointer().hover(move |div| div.bg(p.hover)))
+        .when(enabled, |div| {
+            div.cursor_pointer().hover(move |div| div.bg(p.hover))
+        })
         .child(widgets::chevron(
             right,
             24.,
-            if enabled { p.text } else { p.muted.opacity(0.4) },
+            if enabled {
+                p.text
+            } else {
+                p.muted.opacity(0.4)
+            },
         ))
         .on_click(move |_, _, cx| {
             if enabled {
@@ -2861,6 +2877,17 @@ impl SettingsApp {
             DropdownId::MinimizeEffect => match self.prefs.minimize_effect {
                 MinimizeEffect::Genie => "精灵".into(),
                 MinimizeEffect::Scale => "缩放".into(),
+            },
+            DropdownId::WallpaperTransition => match self.prefs.wallpaper_transition {
+                WallpaperTransition::None => "无".into(),
+                WallpaperTransition::Fade => "淡入淡出".into(),
+                WallpaperTransition::Left => "向左展开".into(),
+                WallpaperTransition::Right => "向右展开".into(),
+                WallpaperTransition::Top => "向上展开".into(),
+                WallpaperTransition::Bottom => "向下展开".into(),
+                WallpaperTransition::Wipe => "擦除".into(),
+                WallpaperTransition::Grow => "中心放大".into(),
+                WallpaperTransition::Random => "随机".into(),
             },
             DropdownId::CenterColumn => match self.commons_draft.center_column.as_str() {
                 "always" => "始终".into(),
@@ -3081,7 +3108,13 @@ impl SettingsApp {
                 .items_center()
                 .gap(px(10.))
                 .opacity(0.45)
-                .child(widgets::label(selected, 14., FontWeight::MEDIUM, p.text, cx))
+                .child(widgets::label(
+                    selected,
+                    14.,
+                    FontWeight::MEDIUM,
+                    p.text,
+                    cx,
+                ))
                 .child(
                     div()
                         .size(px(34.))
@@ -3171,14 +3204,7 @@ impl SettingsApp {
                         });
                         if let (true, Some(p)) = (open, p) {
                             open_dropdown_menu(
-                                &entity,
-                                id,
-                                choices,
-                                selected,
-                                p,
-                                trigger,
-                                window,
-                                cx,
+                                &entity, id, choices, selected, p, trigger, window, cx,
                             );
                         }
                         cx.stop_propagation();
@@ -3271,11 +3297,7 @@ impl SettingsApp {
                 self.status = Some(("桌面设置已应用".into(), false, Instant::now()));
             }
             Err(error) => {
-                self.status = Some((
-                    format!("桌面设置未应用：{error:#}"),
-                    true,
-                    Instant::now(),
-                ));
+                self.status = Some((format!("桌面设置未应用：{error:#}"), true, Instant::now()));
                 // The file may have changed externally; show what is on disk.
                 if let Ok(manager) = ConfigManager::new() {
                     if let Ok(fresh) = CommonSettings::read(&manager) {
@@ -3375,11 +3397,7 @@ impl SettingsApp {
                 ));
             }
             Err(error) => {
-                self.status = Some((
-                    format!("无法启动编辑器：{error}"),
-                    true,
-                    Instant::now(),
-                ));
+                self.status = Some((format!("无法启动编辑器：{error}"), true, Instant::now()));
             }
         }
         cx.notify();
@@ -3416,11 +3434,7 @@ impl SettingsApp {
                 ));
             }
             Err(error) => {
-                self.status = Some((
-                    format!("无法打开文件：{error}"),
-                    true,
-                    Instant::now(),
-                ));
+                self.status = Some((format!("无法打开文件：{error}"), true, Instant::now()));
             }
         }
         cx.notify();
@@ -3484,8 +3498,7 @@ impl SettingsApp {
                     }
                     Ok(_) => {
                         this.display = None;
-                        this.display_message =
-                            Some(("当前没有可用的显示器。".into(), false));
+                        this.display_message = Some(("当前没有可用的显示器。".into(), false));
                     }
                     Err(error) => {
                         this.display_message =
@@ -3589,8 +3602,7 @@ impl SettingsApp {
                         this.start_display_poll(cx);
                     }
                     Err(error) => {
-                        this.display_message =
-                            Some((format!("无法预览显示设置：{error:#}"), true));
+                        this.display_message = Some((format!("无法预览显示设置：{error:#}"), true));
                         this.display_restart = false;
                         this.pending_positions = None;
                         this.arrangement_positions = None;
@@ -3730,8 +3742,7 @@ impl SettingsApp {
             .borrow()
             .map(|bounds| bounds.size)
             .unwrap_or_else(|| size(px(758.), px(250.)));
-        let (_, scale, offset_x, offset_y) =
-            arrangement_layout(&outputs, None, canvas_size, None);
+        let (_, scale, offset_x, offset_y) = arrangement_layout(&outputs, None, canvas_size, None);
         self.arrangement_positions = Some(positions.clone());
         self.arrangement_drag = Some(ArrangementDrag {
             name,
@@ -3774,11 +3785,7 @@ impl SettingsApp {
                 others.push((*x, *y, logical.width, logical.height));
             }
         }
-        let (x, y) = resolve_output_position(
-            (start.0 + dx, start.1 + dy),
-            size,
-            &others,
-        );
+        let (x, y) = resolve_output_position((start.0 + dx, start.1 + dy), size, &others);
         if let Some((_, output)) = positions
             .iter_mut()
             .find(|(output, _)| output == &drag.name)
@@ -3804,11 +3811,7 @@ impl SettingsApp {
         self.commit_arrangement(positions, cx);
     }
 
-    fn commit_arrangement(
-        &mut self,
-        positions: Vec<(String, (i32, i32))>,
-        cx: &mut Context<Self>,
-    ) {
+    fn commit_arrangement(&mut self, positions: Vec<(String, (i32, i32))>, cx: &mut Context<Self>) {
         let Some(page) = &self.display else {
             return;
         };
@@ -3911,8 +3914,7 @@ impl SettingsApp {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let preferences_path =
-            clarion_preferences::preferences_path(&self.environment).ok();
+        let preferences_path = clarion_preferences::preferences_path(&self.environment).ok();
         let config_path = self.config_file_path();
         let theme = if self.prefs.theme == "light" {
             "浅色"
@@ -3933,35 +3935,23 @@ impl SettingsApp {
 
         let mut about = Vec::new();
         if !facts.model.is_empty() {
-            about.push(
-                widgets::value_row("型号", facts.model.clone(), p, cx).into_any_element(),
-            );
+            about.push(widgets::value_row("型号", facts.model.clone(), p, cx).into_any_element());
         }
         if !facts.hostname.is_empty() && facts.hostname != facts.model {
             about.push(
-                widgets::value_row("设备名称", facts.hostname.clone(), p, cx)
-                    .into_any_element(),
+                widgets::value_row("设备名称", facts.hostname.clone(), p, cx).into_any_element(),
             );
         }
         if !facts.cpu.is_empty() {
-            about.push(
-                widgets::value_row("芯片", facts.cpu.clone(), p, cx).into_any_element(),
-            );
+            about.push(widgets::value_row("芯片", facts.cpu.clone(), p, cx).into_any_element());
         }
         if !facts.gpu.is_empty() {
-            about.push(
-                widgets::value_row("显卡", facts.gpu.clone(), p, cx).into_any_element(),
-            );
+            about.push(widgets::value_row("显卡", facts.gpu.clone(), p, cx).into_any_element());
         }
         if let Some(bytes) = facts.memory_total {
             about.push(
-                widgets::value_row(
-                    "内存",
-                    crate::system_info::format_gib(bytes),
-                    p,
-                    cx,
-                )
-                .into_any_element(),
+                widgets::value_row("内存", crate::system_info::format_gib(bytes), p, cx)
+                    .into_any_element(),
             );
         }
         let disk = match (facts.disk_free, facts.disk_total) {
@@ -3974,37 +3964,22 @@ impl SettingsApp {
             _ => String::new(),
         };
         if !disk.is_empty() {
-            about.push(
-                widgets::value_row("启动磁盘", disk, p, cx).into_any_element(),
-            );
+            about.push(widgets::value_row("启动磁盘", disk, p, cx).into_any_element());
         }
         if !facts.serial.is_empty() {
-            about.push(
-                widgets::value_row("序列号", facts.serial.clone(), p, cx)
-                    .into_any_element(),
-            );
+            about
+                .push(widgets::value_row("序列号", facts.serial.clone(), p, cx).into_any_element());
         }
         if !facts.os_name.is_empty() {
-            about.push(
-                widgets::value_row("系统", facts.os_name.clone(), p, cx).into_any_element(),
-            );
+            about.push(widgets::value_row("系统", facts.os_name.clone(), p, cx).into_any_element());
         }
         if !facts.kernel.is_empty() {
-            about.push(
-                widgets::value_row("内核", facts.kernel.clone(), p, cx)
-                    .into_any_element(),
-            );
+            about.push(widgets::value_row("内核", facts.kernel.clone(), p, cx).into_any_element());
         }
         if about.is_empty() {
             about.push(
-                widgets::label(
-                    "无法读取设备信息。",
-                    11.,
-                    FontWeight::NORMAL,
-                    p.muted,
-                    cx,
-                )
-                .into_any_element(),
+                widgets::label("无法读取设备信息。", 11., FontWeight::NORMAL, p.muted, cx)
+                    .into_any_element(),
             );
         }
 
@@ -4035,9 +4010,7 @@ impl SettingsApp {
                         p,
                         cx,
                         move |_, cx| {
-                            open.update(cx, |this, cx| {
-                                this.open_editor_chooser(path.clone(), cx)
-                            });
+                            open.update(cx, |this, cx| this.open_editor_chooser(path.clone(), cx));
                         },
                     ))
                 })
@@ -4056,11 +4029,15 @@ impl SettingsApp {
                     p.muted,
                     cx,
                 ))
-                .child(widgets::button("edit-config", "编辑", p, cx, move |_, cx| {
-                    open.update(cx, |this, cx| {
-                        this.open_editor_chooser(path.clone(), cx)
-                    });
-                }))
+                .child(widgets::button(
+                    "edit-config",
+                    "编辑",
+                    p,
+                    cx,
+                    move |_, cx| {
+                        open.update(cx, |this, cx| this.open_editor_chooser(path.clone(), cx));
+                    },
+                ))
         };
 
         div()
@@ -4116,8 +4093,7 @@ impl SettingsApp {
                 cx,
                 widgets::stack(
                     vec![
-                        widgets::row("偏好文件", preferences_control, p, cx)
-                            .into_any_element(),
+                        widgets::row("偏好文件", preferences_control, p, cx).into_any_element(),
                         widgets::row("配置文件", config_control, p, cx).into_any_element(),
                     ],
                     p,
@@ -4134,10 +4110,14 @@ impl SettingsApp {
     ) -> AnyElement {
         let light_entity = entity.clone();
         let dark_entity = entity.clone();
-        let mut accents = div().flex().items_center().gap(px(8.)).py(px(8.)).px(px(10.));
+        let mut accents = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .py(px(8.))
+            .px(px(10.));
         for color in [
-            "#0a84ff", "#bf5af2", "#ff375f", "#ff453a", "#ff9f0a", "#ffd60a",
-            "#30d158", "#8e8e93",
+            "#0a84ff", "#bf5af2", "#ff375f", "#ff453a", "#ff9f0a", "#ffd60a", "#30d158", "#8e8e93",
         ] {
             let swatch_entity = entity.clone();
             accents = accents.child(widgets::swatch(
@@ -4231,6 +4211,7 @@ impl SettingsApp {
                             dir_entity.update(cx, |app, cx| app.choose_wallpaper_dir(cx));
                         },
                     ));
+                let duration_entity = entity.clone();
                 let mut theme_rows = vec![accents.into_any_element()];
                 theme_rows.push(
                     widgets::row_with_help(
@@ -4274,6 +4255,45 @@ impl SettingsApp {
                     )
                     .into_any_element(),
                 );
+                theme_rows.push(self.wallpaper_history_block(p, cx));
+                theme_rows.push(
+                    widgets::row_with_help(
+                        "壁纸切换",
+                        Some(self.help_hint(
+                            "help-wallpaper-transition",
+                            "首次启动和更换壁纸时使用的过渡效果；不支持的特殊效果会回退为淡入淡出。",
+                            p,
+                            cx,
+                        )),
+                        self.dropdown_control(
+                            entity,
+                            "wallpaper-transition",
+                            DropdownId::WallpaperTransition,
+                            p,
+                            cx,
+                        ),
+                        p,
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+                theme_rows.push(
+                    widgets::slider_row(
+                        "壁纸过渡时长",
+                        "wallpaper-transition-duration",
+                        self.prefs.wallpaper_transition_duration,
+                        (0.1, 2.),
+                        format!("{:.2} 秒", self.prefs.wallpaper_transition_duration),
+                        p,
+                        cx,
+                        move |value, _, cx| {
+                            change(&duration_entity, cx, |prefs| {
+                                prefs.wallpaper_transition_duration = value.clamp(0.1, 2.)
+                            });
+                        },
+                    )
+                    .into_any_element(),
+                );
                 theme_rows.push(
                     widgets::row_with_help(
                         "壁纸目录",
@@ -4289,7 +4309,6 @@ impl SettingsApp {
                     )
                     .into_any_element(),
                 );
-                theme_rows.push(self.wallpaper_history_block(p, cx));
                 widgets::section("主题", p, cx, widgets::stack(theme_rows, p))
             })
             .child(widgets::section(
@@ -4450,9 +4469,7 @@ impl SettingsApp {
                     "dock-magnification",
                     self.prefs.magnification,
                     p,
-                    move |value, _, cx| {
-                        change(&magnify, cx, |prefs| prefs.magnification = value)
-                    },
+                    move |value, _, cx| change(&magnify, cx, |prefs| prefs.magnification = value),
                 ),
                 p,
                 cx,
@@ -4593,13 +4610,7 @@ impl SettingsApp {
                 ),
                 widgets::row(
                     "最小化效果",
-                    self.dropdown_control(
-                        entity,
-                        "dock-effect",
-                        DropdownId::MinimizeEffect,
-                        p,
-                        cx,
-                    ),
+                    self.dropdown_control(entity, "dock-effect", DropdownId::MinimizeEffect, p, cx),
                     p,
                     cx,
                 )
@@ -4676,23 +4687,19 @@ impl SettingsApp {
                         cx,
                     )),
             ))
-            .child(
-                div()
-                    .mb(px(24.))
-                    .child(widgets::card(
-                        widgets::row(
-                            if loading {
-                                "正在读取显示器…"
-                            } else {
-                                "没有可用的显示器"
-                            },
-                            widgets::label("—", 11., FontWeight::NORMAL, p.muted, cx),
-                            p,
-                            cx,
-                        ),
-                        p,
-                    )),
-            )
+            .child(div().mb(px(24.)).child(widgets::card(
+                widgets::row(
+                    if loading {
+                        "正在读取显示器…"
+                    } else {
+                        "没有可用的显示器"
+                    },
+                    widgets::label("—", 11., FontWeight::NORMAL, p.muted, cx),
+                    p,
+                    cx,
+                ),
+                p,
+            )))
             .child(widgets::section(
                 "分辨率与缩放",
                 p,
@@ -4712,10 +4719,7 @@ impl SettingsApp {
                 p,
                 cx,
                 widgets::stack(
-                    vec![
-                        placeholder("高动态范围（HDR）"),
-                        placeholder("可变刷新率"),
-                    ],
+                    vec![placeholder("高动态范围（HDR）"), placeholder("可变刷新率")],
                     p,
                 ),
             ))
@@ -4756,8 +4760,8 @@ impl SettingsApp {
             .iter()
             .filter(|output| output.logical.is_some())
             .count();
-        let only_active = output.is_some_and(|output| output.logical.is_some())
-            && active_outputs <= 1;
+        let only_active =
+            output.is_some_and(|output| output.logical.is_some()) && active_outputs <= 1;
         let hdr_supported = output.is_some_and(|output| output.hdr_supported);
         let vrr_supported = output.is_some_and(|output| output.vrr_supported);
 
@@ -4847,11 +4851,7 @@ impl SettingsApp {
                         .hover(move |div| div.bg(p.chip_hover))
                         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                             drag_entity.update(cx, |this, cx| {
-                                this.begin_arrangement_drag(
-                                    drag_name.clone(),
-                                    event.position,
-                                    cx,
-                                )
+                                this.begin_arrangement_drag(drag_name.clone(), event.position, cx)
                             });
                             cx.stop_propagation();
                         })
@@ -4894,42 +4894,25 @@ impl SettingsApp {
         }
 
         let full_name = output
-            .map(|output| {
-                format!(
-                    "{} · {} {}",
-                    output.name, output.make, output.model
-                )
-            })
+            .map(|output| format!("{} · {} {}", output.name, output.make, output.model))
             .unwrap_or_else(|| "选择显示器".into());
         let enabled_control = if only_active {
-            widgets::label(
-                "唯一的活动显示器",
-                11.,
-                FontWeight::NORMAL,
-                p.muted,
-                cx,
-            )
-            .into_any_element()
+            widgets::label("唯一的活动显示器", 11., FontWeight::NORMAL, p.muted, cx)
+                .into_any_element()
         } else {
             let change = entity.clone();
             widgets::toggle(
                 "display-enabled",
                 page.draft.enabled,
                 p,
-                move |value, _, cx| {
-                    display_change(&change, cx, |draft| draft.enabled = value)
-                },
+                move |value, _, cx| display_change(&change, cx, |draft| draft.enabled = value),
             )
             .into_any_element()
         };
-        root = root.child(
-            div()
-                .mb(px(24.))
-                .child(widgets::card(
-                    widgets::row(full_name, enabled_control, p, cx),
-                    p,
-                )),
-        );
+        root = root.child(div().mb(px(24.)).child(widgets::card(
+            widgets::row(full_name, enabled_control, p, cx),
+            p,
+        )));
 
         let geometry = widgets::stack(
             vec![
@@ -4961,13 +4944,7 @@ impl SettingsApp {
                 .into_any_element(),
                 widgets::row(
                     "界面缩放",
-                    self.dropdown_control(
-                        entity,
-                        "display-scale",
-                        DropdownId::DisplayScale,
-                        p,
-                        cx,
-                    ),
+                    self.dropdown_control(entity, "display-scale", DropdownId::DisplayScale, p, cx),
                     p,
                     cx,
                 )
@@ -5003,9 +4980,7 @@ impl SettingsApp {
                         page.draft.hdr,
                         hdr_available,
                         p,
-                        move |value, _, cx| {
-                            display_change(&change, cx, |draft| draft.hdr = value)
-                        },
+                        move |value, _, cx| display_change(&change, cx, |draft| draft.hdr = value),
                     ),
                     p,
                     cx,
@@ -5015,19 +4990,20 @@ impl SettingsApp {
         }
         if let Some(status) = output
             .and_then(|output| output.hdr_status.as_deref())
-            .filter(|status| {
-                !status.is_empty() && *status != "disabled" && *status != "enabled"
-            })
+            .filter(|status| !status.is_empty() && *status != "disabled" && *status != "enabled")
         {
             colour.push(
-                div().px(px(12.)).pb(px(4.)).child(widgets::label(
-                    status.to_owned(),
-                    11.,
-                    FontWeight::NORMAL,
-                    p.muted,
-                    cx,
-                ))
-                .into_any_element(),
+                div()
+                    .px(px(12.))
+                    .pb(px(4.))
+                    .child(widgets::label(
+                        status.to_owned(),
+                        11.,
+                        FontWeight::NORMAL,
+                        p.muted,
+                        cx,
+                    ))
+                    .into_any_element(),
             );
         }
         {
@@ -5077,13 +5053,7 @@ impl SettingsApp {
         colour.push(
             widgets::row(
                 "色深",
-                self.dropdown_control(
-                    entity,
-                    "display-max-bpc",
-                    DropdownId::DisplayMaxBpc,
-                    p,
-                    cx,
-                ),
+                self.dropdown_control(entity, "display-max-bpc", DropdownId::DisplayMaxBpc, p, cx),
                 p,
                 cx,
             )
@@ -5122,21 +5092,14 @@ impl SettingsApp {
             self.display_preview.is_none(),
             p,
             move |value, _, cx| {
-                display_config_only(&focus_entity, cx, |draft| {
-                    draft.focus_at_startup = value
-                })
+                display_config_only(&focus_entity, cx, |draft| draft.focus_at_startup = value)
             },
         );
         root = root.child(widgets::section(
             "启动",
             p,
             cx,
-            widgets::row(
-                "登录时聚焦此显示器",
-                focus_toggle,
-                p,
-                cx,
-            ),
+            widgets::row("登录时聚焦此显示器", focus_toggle, p, cx),
         ));
 
         if self.display_preview.is_none() {
@@ -5145,7 +5108,11 @@ impl SettingsApp {
                     message.clone(),
                     11.,
                     FontWeight::NORMAL,
-                    if *error { rgb(0xff453a).into() } else { p.muted },
+                    if *error {
+                        rgb(0xff453a).into()
+                    } else {
+                        p.muted
+                    },
                     cx,
                 ));
             }
@@ -5157,9 +5124,15 @@ impl SettingsApp {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(widgets::button("display-refresh", "刷新", p, cx, move |_, cx| {
-                    refresh.update(cx, |this, cx| this.refresh_displays(cx));
-                }))
+                .child(widgets::button(
+                    "display-refresh",
+                    "刷新",
+                    p,
+                    cx,
+                    move |_, cx| {
+                        refresh.update(cx, |this, cx| this.refresh_displays(cx));
+                    },
+                ))
                 .child(self.help_hint(
                     "help-display-preview",
                     "修改会自动预览；15 秒内未确认会恢复。屏幕排列仍在旧版设置中调整。",
@@ -5270,12 +5243,7 @@ impl SettingsApp {
                 .into_any_element(),
             );
         }
-        overview_rows.push(self.color_row(
-            ColorKey::OverviewBackdrop,
-            "概览背景色",
-            p,
-            cx,
-        ));
+        overview_rows.push(self.color_row(ColorKey::OverviewBackdrop, "概览背景色", p, cx));
         overview_rows.push(common_toggle_row(
             "工作区阴影",
             "overview-shadow",
@@ -5326,22 +5294,15 @@ impl SettingsApp {
                     format!("{value:.0} px"),
                     p,
                     cx,
-                    move |value, _, cx| {
-                        common_change(&change, cx, |commons| set(commons, value))
-                    },
+                    move |value, _, cx| common_change(&change, cx, |commons| set(commons, value)),
                 )
                 .into_any_element(),
             );
         }
-        overview_rows.push(self.color_row(
-            ColorKey::OverviewShadow,
-            "工作区阴影颜色",
-            p,
-            cx,
-        ));
+        overview_rows.push(self.color_row(ColorKey::OverviewShadow, "工作区阴影颜色", p, cx));
         let overview = widgets::stack(overview_rows, p);
 
-                let enhancement = widgets::stack(
+        let enhancement = widgets::stack(
             vec![
                 common_toggle_row(
                     "弹性窗口",
@@ -5563,24 +5524,9 @@ impl SettingsApp {
                 .into_any_element(),
             );
         }
-        border_rows.push(self.color_row(
-            ColorKey::BorderActive,
-            "活动边框颜色",
-            p,
-            cx,
-        ));
-        border_rows.push(self.color_row(
-            ColorKey::BorderInactive,
-            "非活动边框颜色",
-            p,
-            cx,
-        ));
-        border_rows.push(self.color_row(
-            ColorKey::BorderUrgent,
-            "紧急边框颜色",
-            p,
-            cx,
-        ));
+        border_rows.push(self.color_row(ColorKey::BorderActive, "活动边框颜色", p, cx));
+        border_rows.push(self.color_row(ColorKey::BorderInactive, "非活动边框颜色", p, cx));
+        border_rows.push(self.color_row(ColorKey::BorderUrgent, "紧急边框颜色", p, cx));
         {
             let change = entity.clone();
             border_rows.push(
@@ -5623,11 +5569,7 @@ impl SettingsApp {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(self.color_swatch_element(
-                            ColorKey::BorderGradientFrom,
-                            p,
-                            cx,
-                        ))
+                        .child(self.color_swatch_element(ColorKey::BorderGradientFrom, p, cx))
                         .child(
                             div()
                                 .w(px(104.))
@@ -5641,11 +5583,7 @@ impl SettingsApp {
                                     linear_color_stop(to_color, 1.),
                                 )),
                         )
-                        .child(self.color_swatch_element(
-                            ColorKey::BorderGradientTo,
-                            p,
-                            cx,
-                        )),
+                        .child(self.color_swatch_element(ColorKey::BorderGradientTo, p, cx)),
                     p,
                     cx,
                 )
@@ -5678,8 +5616,7 @@ impl SettingsApp {
                 cx,
                 move |fraction, _, cx| {
                     common_change(&speed_change, cx, |commons| {
-                        commons.border_gradient_speed =
-                            (fraction * 360.).abs().copysign(speed)
+                        commons.border_gradient_speed = (fraction * 360.).abs().copysign(speed)
                     })
                 },
             );
@@ -5775,24 +5712,9 @@ impl SettingsApp {
                 .into_any_element(),
             );
         }
-        ring_rows.push(self.color_row(
-            ColorKey::FocusActive,
-            "活动光环颜色",
-            p,
-            cx,
-        ));
-        ring_rows.push(self.color_row(
-            ColorKey::FocusInactive,
-            "非活动光环颜色",
-            p,
-            cx,
-        ));
-        ring_rows.push(self.color_row(
-            ColorKey::FocusUrgent,
-            "紧急光环颜色",
-            p,
-            cx,
-        ));
+        ring_rows.push(self.color_row(ColorKey::FocusActive, "活动光环颜色", p, cx));
+        ring_rows.push(self.color_row(ColorKey::FocusInactive, "非活动光环颜色", p, cx));
+        ring_rows.push(self.color_row(ColorKey::FocusUrgent, "紧急光环颜色", p, cx));
         let ring = widgets::stack(ring_rows, p);
 
         let mut shadow_rows = Vec::new();
@@ -5806,12 +5728,7 @@ impl SettingsApp {
             |commons, value| commons.shadow_enabled = value,
         ));
         shadow_rows.push(self.color_row(ColorKey::Shadow, "阴影颜色", p, cx));
-        shadow_rows.push(self.color_row(
-            ColorKey::ShadowInactive,
-            "非活动阴影颜色",
-            p,
-            cx,
-        ));
+        shadow_rows.push(self.color_row(ColorKey::ShadowInactive, "非活动阴影颜色", p, cx));
         for (title, id, value, range, set) in [
             (
                 "阴影水平偏移",
@@ -5853,9 +5770,7 @@ impl SettingsApp {
                     format!("{value:.0} px"),
                     p,
                     cx,
-                    move |value, _, cx| {
-                        common_change(&change, cx, |commons| set(commons, value))
-                    },
+                    move |value, _, cx| common_change(&change, cx, |commons| set(commons, value)),
                 )
                 .into_any_element(),
             );
@@ -5924,31 +5839,14 @@ impl SettingsApp {
                     format!("{value:.0} px"),
                     p,
                     cx,
-                    move |value, _, cx| {
-                        common_change(&change, cx, |commons| set(commons, value))
-                    },
+                    move |value, _, cx| common_change(&change, cx, |commons| set(commons, value)),
                 )
                 .into_any_element(),
             );
         }
-        tabs.push(self.color_row(
-            ColorKey::TabActive,
-            "活动标签颜色",
-            p,
-            cx,
-        ));
-        tabs.push(self.color_row(
-            ColorKey::TabInactive,
-            "非活动标签颜色",
-            p,
-            cx,
-        ));
-        tabs.push(self.color_row(
-            ColorKey::TabUrgent,
-            "紧急标签颜色",
-            p,
-            cx,
-        ));
+        tabs.push(self.color_row(ColorKey::TabActive, "活动标签颜色", p, cx));
+        tabs.push(self.color_row(ColorKey::TabInactive, "非活动标签颜色", p, cx));
+        tabs.push(self.color_row(ColorKey::TabUrgent, "紧急标签颜色", p, cx));
         let tabs = widgets::stack(tabs, p);
 
         let insert = widgets::stack(
@@ -6146,9 +6044,7 @@ impl SettingsApp {
                     p,
                     cx,
                     move |value, _, cx| {
-                        common_change(&change, cx, |commons| {
-                            commons.gaps = value.clamp(0., 40.)
-                        })
+                        common_change(&change, cx, |commons| commons.gaps = value.clamp(0., 40.))
                     },
                 )
                 .into_any_element(),
@@ -6160,13 +6056,7 @@ impl SettingsApp {
             vec![
                 widgets::row(
                     "聚焦列居中",
-                    self.dropdown_control(
-                        entity,
-                        "layout-center",
-                        DropdownId::CenterColumn,
-                        p,
-                        cx,
-                    ),
+                    self.dropdown_control(entity, "layout-center", DropdownId::CenterColumn, p, cx),
                     p,
                     cx,
                 )
@@ -6230,20 +6120,12 @@ impl SettingsApp {
                 "hot-corner-top-left-action" => {
                     self.dropdown_control(entity, action_id, DropdownId::HotCornerTopLeft, p, cx)
                 }
-                "hot-corner-top-right-action" => self.dropdown_control(
-                    entity,
-                    action_id,
-                    DropdownId::HotCornerTopRight,
-                    p,
-                    cx,
-                ),
-                "hot-corner-bottom-left-action" => self.dropdown_control(
-                    entity,
-                    action_id,
-                    DropdownId::HotCornerBottomLeft,
-                    p,
-                    cx,
-                ),
+                "hot-corner-top-right-action" => {
+                    self.dropdown_control(entity, action_id, DropdownId::HotCornerTopRight, p, cx)
+                }
+                "hot-corner-bottom-left-action" => {
+                    self.dropdown_control(entity, action_id, DropdownId::HotCornerBottomLeft, p, cx)
+                }
                 _ => self.dropdown_control(
                     entity,
                     action_id,
@@ -6309,9 +6191,7 @@ impl SettingsApp {
                     format!("{value:.0} px"),
                     p,
                     cx,
-                    move |value, _, cx| {
-                        common_change(&change, cx, |commons| set(commons, value))
-                    },
+                    move |value, _, cx| common_change(&change, cx, |commons| set(commons, value)),
                 )
                 .into_any_element(),
             );
@@ -6346,18 +6226,8 @@ impl SettingsApp {
                 .into_any_element(),
             );
         }
-        surface.push(self.color_row(
-            ColorKey::Background,
-            "工作区背景色",
-            p,
-            cx,
-        ));
-        surface.push(self.color_row(
-            ColorKey::FullscreenBackdrop,
-            "全屏窗口背景色",
-            p,
-            cx,
-        ));
+        surface.push(self.color_row(ColorKey::Background, "工作区背景色", p, cx));
+        surface.push(self.color_row(ColorKey::FullscreenBackdrop, "全屏窗口背景色", p, cx));
         {
             let change = entity.clone();
             surface.push(
@@ -6453,11 +6323,7 @@ impl SettingsApp {
             Ok(()) => {
                 self.system_theme = variant.clone();
                 self.system_theme_family = family.name;
-                self.status = Some((
-                    format!("系统主题已切换为 {variant}"),
-                    false,
-                    Instant::now(),
-                ));
+                self.status = Some((format!("系统主题已切换为 {variant}"), false, Instant::now()));
             }
             Err(error) => {
                 self.status = Some((
@@ -6641,11 +6507,7 @@ impl SettingsApp {
                 .is_some_and(|extension| matches!(extension.as_str(), "png" | "jpg" | "jpeg"));
             if !supported {
                 let _ = this.update(cx, |app, cx| {
-                    app.status = Some((
-                        "请选择 PNG 或 JPEG 图片".into(),
-                        true,
-                        Instant::now(),
-                    ));
+                    app.status = Some(("请选择 PNG 或 JPEG 图片".into(), true, Instant::now()));
                     cx.notify();
                 });
                 return;
@@ -6724,9 +6586,7 @@ impl SettingsApp {
                     .bg(p.control)
                     .cursor_pointer()
                     .on_click(move |_, _, cx| {
-                        entity.update(cx, |app, cx| {
-                            app.apply_wallpaper(apply_path.clone(), cx)
-                        });
+                        entity.update(cx, |app, cx| app.apply_wallpaper(apply_path.clone(), cx));
                     });
                 if let Some(thumbs) = self.wallpaper_thumbs.get(&path) {
                     tile = tile.child(
@@ -6772,13 +6632,7 @@ impl SettingsApp {
                 .gap(px(1.))
                 .cursor_pointer()
                 .hover(move |tile| tile.bg(p.hover))
-                .child(widgets::label(
-                    "+",
-                    19.,
-                    FontWeight::MEDIUM,
-                    p.muted,
-                    cx,
-                ))
+                .child(widgets::label("+", 19., FontWeight::MEDIUM, p.muted, cx))
                 .child(widgets::label(
                     "更换壁纸",
                     10.5,
@@ -6820,10 +6674,7 @@ impl SettingsApp {
             entity.update(cx, |app, cx| {
                 if hovered {
                     app.help_hover = Some((id, text, window.mouse_position()));
-                } else if app
-                    .help_hover
-                    .is_some_and(|(current, _, _)| current == id)
-                {
+                } else if app.help_hover.is_some_and(|(current, _, _)| current == id) {
                     app.help_hover = None;
                 }
                 cx.notify();
@@ -6944,22 +6795,21 @@ impl SettingsApp {
                     .border_color(p.separator),
             );
         if border_enabled {
-            let background: Background =
-                if active && self.commons_draft.border_gradient_enabled {
-                    let from = parse_color_text(&self.commons_draft.border_gradient_from)
-                        .map(color_to_hsla)
-                        .unwrap_or(border_color);
-                    let to = parse_color_text(&self.commons_draft.border_gradient_to)
-                        .map(color_to_hsla)
-                        .unwrap_or(border_color);
-                    linear_gradient(
-                        self.commons_draft.border_gradient_angle.clamp(0., 360.) as f32,
-                        linear_color_stop(from, 0.),
-                        linear_color_stop(to, 1.),
-                    )
-                } else {
-                    border_color.into()
-                };
+            let background: Background = if active && self.commons_draft.border_gradient_enabled {
+                let from = parse_color_text(&self.commons_draft.border_gradient_from)
+                    .map(color_to_hsla)
+                    .unwrap_or(border_color);
+                let to = parse_color_text(&self.commons_draft.border_gradient_to)
+                    .map(color_to_hsla)
+                    .unwrap_or(border_color);
+                linear_gradient(
+                    self.commons_draft.border_gradient_angle.clamp(0., 360.) as f32,
+                    linear_color_stop(from, 0.),
+                    linear_color_stop(to, 1.),
+                )
+            } else {
+                border_color.into()
+            };
             sample = div()
                 .rounded(px(radius + border_width))
                 .bg(background)
@@ -7041,15 +6891,12 @@ impl SettingsApp {
         self.set_preset_values(selection.list, values, cx);
     }
 
-    fn preset_editor(
-        &self,
-        list: PresetList,
-        p: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn preset_editor(&self, list: PresetList, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let values = self.preset_values(list);
         let entity = cx.entity();
-        let selected = self.preset_selection.filter(|selection| selection.list == list);
+        let selected = self
+            .preset_selection
+            .filter(|selection| selection.list == list);
         let reference = match list {
             PresetList::ColumnWidths => 1920.,
             PresetList::WindowHeights => 1080.,
@@ -7058,11 +6905,7 @@ impl SettingsApp {
             PresetSize::Proportion(value) => *value as f32,
             PresetSize::Fixed(value) => (f64::from(*value) / reference) as f32,
         };
-        let max_ratio = values
-            .iter()
-            .map(ratio)
-            .fold(0.01_f32, f32::max)
-            .max(0.01);
+        let max_ratio = values.iter().map(ratio).fold(0.01_f32, f32::max).max(0.01);
         let mut tiles = div()
             .id(if list == PresetList::ColumnWidths {
                 "preset-width-row"
@@ -7080,13 +6923,10 @@ impl SettingsApp {
         for (index, size) in values.iter().enumerate() {
             let is_selected = selected.is_some_and(|selection| selection.index == index);
             let (label, value_ratio) = match size {
-                PresetSize::Proportion(value) => {
-                    (format!("{:.0}%", value * 100.), *value as f32)
+                PresetSize::Proportion(value) => (format!("{:.0}%", value * 100.), *value as f32),
+                PresetSize::Fixed(value) => {
+                    (format!("{value}px"), (f64::from(*value) / reference) as f32)
                 }
-                PresetSize::Fixed(value) => (
-                    format!("{value}px"),
-                    (f64::from(*value) / reference) as f32,
-                ),
             };
             let scale = (value_ratio / max_ratio).clamp(0.12, 1.);
             let (width, height) = match list {
@@ -7143,8 +6983,16 @@ impl SettingsApp {
             div()
                 .id(add_id)
                 .debug_selector(move || add_id.into())
-                .w(px(if list == PresetList::ColumnWidths { 44. } else { 58. }))
-                .h(px(if list == PresetList::ColumnWidths { 58. } else { 44. }))
+                .w(px(if list == PresetList::ColumnWidths {
+                    44.
+                } else {
+                    58.
+                }))
+                .h(px(if list == PresetList::ColumnWidths {
+                    58.
+                } else {
+                    44.
+                }))
                 .flex_shrink_0()
                 .rounded(px(10.))
                 .border_1()
@@ -7158,13 +7006,7 @@ impl SettingsApp {
                 .on_click(move |_, _, cx| {
                     add.update(cx, |this, cx| this.add_preset(list, cx));
                 })
-                .child(widgets::label(
-                    "+",
-                    18.,
-                    FontWeight::MEDIUM,
-                    p.muted,
-                    cx,
-                )),
+                .child(widgets::label("+", 18., FontWeight::MEDIUM, p.muted, cx)),
         );
         let mut rows = vec![tiles.into_any_element()];
         if let Some(selection) = selected.filter(|selection| selection.index < values.len()) {
@@ -7297,8 +7139,7 @@ impl SettingsApp {
                 cx.notify();
             }
             ColorPickerTarget::Accent => {
-                self.prefs.accent =
-                    color_hex(state.hue, state.saturation, state.value, 1.);
+                self.prefs.accent = color_hex(state.hue, state.saturation, state.value, 1.);
                 self.apply(cx);
             }
         }
@@ -7733,7 +7574,11 @@ impl SettingsApp {
         }
         for (title, id, dropdown) in [
             ("点击方式", "touchpad-click", DropdownId::TouchpadClick),
-            ("轻点按钮映射", "touchpad-tap-map", DropdownId::TouchpadTapMap),
+            (
+                "轻点按钮映射",
+                "touchpad-tap-map",
+                DropdownId::TouchpadTapMap,
+            ),
             ("加速配置", "touchpad-accel", DropdownId::TouchpadAccel),
             ("滚动方式", "touchpad-scroll", DropdownId::TouchpadScroll),
         ] {
@@ -7831,13 +7676,7 @@ impl SettingsApp {
         mouse.push(
             widgets::row(
                 "加速配置",
-                self.dropdown_control(
-                    entity,
-                    "mouse-accel",
-                    DropdownId::MouseAccel,
-                    p,
-                    cx,
-                ),
+                self.dropdown_control(entity, "mouse-accel", DropdownId::MouseAccel, p, cx),
                 p,
                 cx,
             )
@@ -7846,13 +7685,7 @@ impl SettingsApp {
         mouse.push(
             widgets::row(
                 "滚动方式",
-                self.dropdown_control(
-                    entity,
-                    "mouse-scroll",
-                    DropdownId::MouseScroll,
-                    p,
-                    cx,
-                ),
+                self.dropdown_control(entity, "mouse-scroll", DropdownId::MouseScroll, p, cx),
                 p,
                 cx,
             )
@@ -8086,13 +7919,9 @@ impl SettingsApp {
             ))
             .into_any_element()
     }
-
-
 }
 
-fn hot_corner_action_choices(
-    corner: &'static str,
-) -> Vec<(DropdownChoice, SharedString)> {
+fn hot_corner_action_choices(corner: &'static str) -> Vec<(DropdownChoice, SharedString)> {
     [
         ("overview", "概览"),
         ("expo", "Expo 网格"),
@@ -8103,12 +7932,7 @@ fn hot_corner_action_choices(
         ("none", "不执行"),
     ]
     .into_iter()
-    .map(|(key, label)| {
-        (
-            DropdownChoice::HotCornerAction(corner, key),
-            label.into(),
-        )
-    })
+    .map(|(key, label)| (DropdownChoice::HotCornerAction(corner, key), label.into()))
     .collect()
 }
 
@@ -8143,22 +7967,14 @@ fn color_to_hsla(color: clarion_config::Color) -> gpui::Hsla {
 fn hsla_from_hsv(hue: f32, saturation: f32, value: f32, alpha: f32) -> gpui::Hsla {
     let (r, g, b) = hsv_to_rgb(hue, saturation, value);
     let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u32;
-    gpui::rgba(
-        (channel(r) << 24) | (channel(g) << 16) | (channel(b) << 8) | channel(alpha),
-    )
-    .into()
+    gpui::rgba((channel(r) << 24) | (channel(g) << 16) | (channel(b) << 8) | channel(alpha)).into()
 }
 
 fn color_hex(hue: f32, saturation: f32, value: f32, alpha: f32) -> String {
     let (r, g, b) = hsv_to_rgb(hue, saturation, value);
     let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
     if alpha >= 0.999 {
-        format!(
-            "#{:02x}{:02x}{:02x}",
-            channel(r),
-            channel(g),
-            channel(b)
-        )
+        format!("#{:02x}{:02x}{:02x}", channel(r), channel(g), channel(b))
     } else {
         format!(
             "#{:02x}{:02x}{:02x}{:02x}",
@@ -8248,9 +8064,7 @@ fn rounded_thumbnail(
         .to_rgba8();
     round_thumbnail_corners(&mut pixels, radius);
     let mut bytes = std::io::Cursor::new(Vec::new());
-    pixels
-        .write_to(&mut bytes, image::ImageFormat::Png)
-        .ok()?;
+    pixels.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
     Some(Arc::new(Image::from_bytes(
         ImageFormat::Png,
         bytes.into_inner(),
@@ -8479,18 +8293,16 @@ fn discover_editors(environment: &HashMap<String, String>) -> Vec<EditorApp> {
     let Some(path) = environment.get("PATH") else {
         return Vec::new();
     };
-    let dirs: Vec<std::path::PathBuf> =
-        std::env::split_paths(std::ffi::OsStr::new(path)).collect();
+    let dirs: Vec<std::path::PathBuf> = std::env::split_paths(std::ffi::OsStr::new(path)).collect();
     let mut apps: Vec<EditorApp> = Vec::new();
     for app in catalog.apps() {
-        let is_editor = app
-            .categories
-            .iter()
-            .any(|category| category.eq_ignore_ascii_case("TextEditor"))
-            || app
-                .mime_types
+        let is_editor =
+            app.categories
                 .iter()
-                .any(|mime| mime.eq_ignore_ascii_case("text/plain") || mime.starts_with("text/"));
+                .any(|category| category.eq_ignore_ascii_case("TextEditor"))
+                || app.mime_types.iter().any(|mime| {
+                    mime.eq_ignore_ascii_case("text/plain") || mime.starts_with("text/")
+                });
         if !is_editor {
             continue;
         }
@@ -8517,7 +8329,10 @@ fn discover_editors(environment: &HashMap<String, String>) -> Vec<EditorApp> {
 }
 
 fn short_path(path: &str) -> String {
-    let Some(home) = std::env::var("HOME").ok().filter(|home| path.starts_with(home)) else {
+    let Some(home) = std::env::var("HOME")
+        .ok()
+        .filter(|home| path.starts_with(home))
+    else {
         return path.to_owned();
     };
     format!("~{}", &path[home.len()..])
@@ -8555,15 +8370,30 @@ mod tests {
             .map(|family| family.name.as_str())
             .collect::<Vec<_>>();
         assert_eq!(listed, ["Adwaita", "Colloid"]);
-        let adwaita = filtered.iter().find(|family| family.name == "Adwaita").unwrap();
+        let adwaita = filtered
+            .iter()
+            .find(|family| family.name == "Adwaita")
+            .unwrap();
         assert_eq!(adwaita.variant(true), "Adwaita-dark");
         assert_eq!(adwaita.variant(false), "Adwaita");
-        let colloid = filtered.iter().find(|family| family.name == "Colloid").unwrap();
+        let colloid = filtered
+            .iter()
+            .find(|family| family.name == "Colloid")
+            .unwrap();
         assert_eq!(colloid.variant(true), "Colloid-Dark");
         assert_eq!(colloid.variant(false), "Colloid-Light");
-        assert_eq!(clarion_theme::families::family_for("Adwaita-dark", &filtered), "Adwaita");
-        assert_eq!(clarion_theme::families::family_for("Colloid-Light", &filtered), "Colloid");
-        assert_eq!(clarion_theme::families::family_for("Unknown", &filtered), "Unknown");
+        assert_eq!(
+            clarion_theme::families::family_for("Adwaita-dark", &filtered),
+            "Adwaita"
+        );
+        assert_eq!(
+            clarion_theme::families::family_for("Colloid-Light", &filtered),
+            "Colloid"
+        );
+        assert_eq!(
+            clarion_theme::families::family_for("Unknown", &filtered),
+            "Unknown"
+        );
 
         let all = clarion_theme::families::families(names, false);
         assert!(all.iter().any(|family| family.name == "Plain"));
@@ -8604,9 +8434,18 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(root.path().join(".icons/TestCursor/cursors")).unwrap();
-        assert!(clarion_theme::families::system_themes(&environment, "NewTheme").contains(&"TestTheme".into()));
-        assert!(clarion_theme::families::icon_themes(&environment, "NewIcons").contains(&"TestIcons".into()));
-        assert!(clarion_theme::families::cursor_themes(&environment, "NewCursor").contains(&"TestCursor".into()));
+        assert!(
+            clarion_theme::families::system_themes(&environment, "NewTheme")
+                .contains(&"TestTheme".into())
+        );
+        assert!(
+            clarion_theme::families::icon_themes(&environment, "NewIcons")
+                .contains(&"TestIcons".into())
+        );
+        assert!(
+            clarion_theme::families::cursor_themes(&environment, "NewCursor")
+                .contains(&"TestCursor".into())
+        );
     }
 
     #[test]
@@ -8871,7 +8710,10 @@ mod tests {
         visual.run_until_parked();
         app.read_with(visual, |app, _| {
             assert!(app.color_picker.is_none());
-            assert_ne!(app.commons_draft.border_active_color, app.commons.border_active_color);
+            assert_ne!(
+                app.commons_draft.border_active_color,
+                app.commons.border_active_color
+            );
         });
     }
 
@@ -9069,11 +8911,7 @@ mod tests {
             line
         });
         let (app, visual) = cx.add_window_view(|_window, cx| {
-            let mut app = SettingsApp::with_environment(
-                cx,
-                environment,
-                ShellBridge::at(socket),
-            );
+            let mut app = SettingsApp::with_environment(cx, environment, ShellBridge::at(socket));
             app.select(Pane::Dock, cx);
             app
         });
@@ -9098,10 +8936,8 @@ mod tests {
         menu.run_until_parked();
         visual.run_until_parked();
         let line = shell.join().unwrap();
-        let patch: serde_json::Value = serde_json::from_str(
-            line.trim().strip_prefix("preferences-patch ").unwrap(),
-        )
-        .unwrap();
+        let patch: serde_json::Value =
+            serde_json::from_str(line.trim().strip_prefix("preferences-patch ").unwrap()).unwrap();
         assert_eq!(patch["dock_size"], 64.);
         app.read_with(&*visual, |app, _| {
             assert_eq!(app.committed.dock_size, 64.);

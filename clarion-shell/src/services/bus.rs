@@ -657,6 +657,17 @@ async fn watcher_signal(connection: &Connection, name: &str, item: &str) {
 }
 
 pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> Result<()> {
+    // The supervisor starts this future at boot, but the session bus is only
+    // touched once the Bar exists. The first command may be EnsureBus (the
+    // normal path), or a real command if something is dispatched very early.
+    let first = match commands.recv().await {
+        Ok(command) => command,
+        Err(_) => return Ok(()),
+    };
+    if matches!(first, Command::Shutdown) {
+        return Ok(());
+    }
+    let mut deferred = (!matches!(first, Command::EnsureBus)).then_some(first);
     let connection = zbus::connection::Builder::session()?
         .method_timeout(Duration::from_millis(900))
         .build()
@@ -825,11 +836,15 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
                 notifications.close(&connection, id, 1, false).await;
             }
         }
-        let command = future::or(async { commands.recv().await.ok() }, async {
-            async_io::Timer::after(Duration::from_millis(50)).await;
-            None
-        })
-        .await;
+        let command = if let Some(command) = deferred.take() {
+            Some(command)
+        } else {
+            future::or(async { commands.recv().await.ok() }, async {
+                async_io::Timer::after(Duration::from_millis(50)).await;
+                None
+            })
+            .await
+        };
         let Some(command) = command else {
             if commands.is_closed() {
                 return Ok(());
@@ -840,6 +855,7 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
         let result: Result<()> = async {
             match command {
                 Command::Shutdown => return Ok(()),
+                Command::EnsureBus | Command::EnsureClipboard => {}
                 Command::Dnd(value) => {
                     notifications.state.lock().unwrap().dnd = value;
                 }

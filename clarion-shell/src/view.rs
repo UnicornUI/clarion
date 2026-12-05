@@ -226,6 +226,9 @@ pub struct ShellView {
     /// The clock `popup_motion` samples against, captured at view creation so
     /// tests can settle the ride by snapping instead of racing real time.
     popup_epoch: std::time::Instant,
+    /// First appearance of the Bar/Dock: create the surface only after its
+    /// data is ready, then let the completed layout fade/slide into place.
+    startup_reveal: Option<std::time::Instant>,
     /// When the Dock folder popup started shrinking back into its tile. The
     /// Host keeps the surface alive for the exit ride, so the zoom-out needs
     /// its own clock.
@@ -797,6 +800,7 @@ impl ShellView {
             palette_glyph: None,
             tray_fold: None,
             popup_epoch: std::time::Instant::now(),
+            startup_reveal: None,
             folder_zoom_out: None,
             popup_exit_at: None,
             popup_exit_from: 1.,
@@ -4182,6 +4186,42 @@ impl ShellView {
         .into_any_element()
     }
 }
+impl ShellView {
+    fn startup_frame(&mut self, window: &mut Window) -> (f32, f32, f32) {
+        if cfg!(test)
+            || self.state.prefs.reduce_motion
+            || !matches!(self.kind, Surface::Bar | Surface::Dock)
+        {
+            return (1., 0., 0.);
+        }
+        let duration = crate::startup::CHROME_REVEAL;
+        let started = *self
+            .startup_reveal
+            .get_or_insert_with(std::time::Instant::now);
+        let elapsed = started.elapsed();
+        if elapsed >= duration {
+            return (1., 0., 0.);
+        }
+        window.request_animation_frame();
+        let t = (elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.);
+        let eased = t * t * (3. - 2. * t);
+        // The bar only fades in; the Dock enters from the screen edge it is
+        // anchored to (bottom, left, or right).
+        if matches!(self.kind, Surface::Dock) {
+            // Do not fade the Dock: the movement must be legible on its own.
+            let distance = 80. * (1. - eased);
+            let (dx, dy) = match self.state.prefs.dock_position {
+                DockPosition::Bottom => (0., distance),
+                DockPosition::Left => (-distance, 0.),
+                DockPosition::Right => (distance, 0.),
+            };
+            (1., dx, dy)
+        } else {
+            (eased, 0., 0.)
+        }
+    }
+}
+
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
@@ -4203,6 +4243,7 @@ impl Render for ShellView {
         let p = Palette::new(host);
         let width = f32::from(window.viewport_size().width);
         let height = f32::from(window.viewport_size().height);
+        let (startup_opacity, startup_dx, startup_dy) = self.startup_frame(window);
         let content = match self.kind {
             Surface::Bar => {
                 // Only the scrimmed bar borrows the compositor frost; a clear
@@ -4215,7 +4256,7 @@ impl Render for ShellView {
                 }
                 self.bar(host, p, width, window, cx)
             }
-            Surface::Dock => self.macos_dock(host, p, window, cx),
+            Surface::Dock => self.macos_dock(host, p, window, cx, startup_dx, startup_dy),
             Surface::Panel => self.panel(host, p, window, cx),
             Surface::LauncherMenu => self.launcher_menu_surface(host, p, width, height, cx),
             Surface::SpotlightMenu => self.spotlight_menu_surface(host, p, width, height, cx),
@@ -4770,6 +4811,11 @@ impl Render for ShellView {
                 }
             }))
             .child(content);
+        let surface = if startup_opacity < 1. {
+            surface.opacity(startup_opacity)
+        } else {
+            surface
+        };
         surface.into_any_element()
     }
 }

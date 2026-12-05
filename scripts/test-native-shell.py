@@ -80,6 +80,33 @@ def run(command, env, timeout=10):
     return result.stdout
 
 
+def process_metrics(pid):
+    """Small, portable-enough Linux snapshot for startup A/B comparisons."""
+    metrics = {"pid": pid}
+    try:
+        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+            if line.startswith("Pss:"):
+                metrics["pss_kb"] = int(line.split()[1])
+                break
+    except (OSError, ValueError):
+        metrics["pss_kb"] = None
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("Threads:"):
+                metrics["threads"] = int(line.split()[1])
+                break
+    except (OSError, ValueError):
+        metrics["threads"] = None
+    try:
+        metrics["tasks"] = sorted(
+            (task / "comm").read_text().strip()
+            for task in Path(f"/proc/{pid}/task").glob("*")
+        )
+    except OSError:
+        metrics["tasks"] = None
+    return metrics
+
+
 def ppm_center_sample(data):
     """Read grim's single binary P6 frame without treating RGB bytes as a header.
 
@@ -596,6 +623,9 @@ def exercise(args):
 
         wait_for("native first frame READY", ready, (core, shell), args.timeout)
         report["first_frame_seconds"] = round(time.monotonic() - first_frame_started, 3)
+        report["shell_startup_metrics"] = process_metrics(shell.pid)
+        (artifacts / "startup-metrics.json").write_text(
+            json.dumps(report["shell_startup_metrics"], indent=2) + "\n")
         bar = wait_for("native bar layer", lambda: next(
             (layer for layer in ipc("layers") if layer["namespace"] == "clarion-shell"), None),
             (core, shell), args.timeout)

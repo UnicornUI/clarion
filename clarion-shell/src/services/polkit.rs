@@ -12,8 +12,8 @@ use zbus::{interface, Connection, DBusError, Proxy};
 
 use crate::polkit::helper::{HelperGuard, HelperSession};
 use crate::polkit::{
-    pick_identity, valid_cookie, AuthRequest, AuthStatus, HelperEvent, AGENT_PATH,
-    AUTHORITY_IFACE, AUTHORITY_NAME, AUTHORITY_PATH,
+    pick_identity, valid_cookie, AuthRequest, AuthStatus, HelperEvent, AGENT_PATH, AUTHORITY_IFACE,
+    AUTHORITY_NAME, AUTHORITY_PATH,
 };
 
 use super::{Command, Event};
@@ -194,6 +194,16 @@ struct Service {
 }
 
 pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> Result<()> {
+    // The supervisor starts this future eagerly, but polkitd registration must
+    // wait until authentication is actually needed. The first command is
+    // consumed here and handled once the service is fully initialized.
+    let first = match commands.recv().await {
+        Ok(command) => command,
+        Err(_) => return Ok(()),
+    };
+    if matches!(first, Command::Shutdown) {
+        return Ok(());
+    }
     let connection = zbus::connection::Builder::system()?
         .method_timeout(Duration::from_secs(3))
         .build()
@@ -209,19 +219,6 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
         .at(AGENT_PATH, agent)
         .await
         .context("serve the polkit agent object")?;
-    // Commands arrive on a blocking channel from the router. A dedicated
-    // thread forwards them so the D-Bus executor never blocks on the UI.
-    let command_tx = tx.clone();
-    std::thread::Builder::new()
-        .name("clarion-polkit-commands".into())
-        .spawn(move || {
-            while let Ok(command) = commands.recv_blocking() {
-                if command_tx.send_blocking(Incoming::Command(command)).is_err() {
-                    break;
-                }
-            }
-        })
-        .context("spawn polkit command bridge")?;
     let mut service = Service {
         connection,
         events,
@@ -234,19 +231,26 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
         register_retry: None,
         last_tick: Instant::now() - TICK,
     };
-    service.run(rx).await;
+    if service.handle(Incoming::Command(first)).await {
+        return Ok(());
+    }
+    service.run(rx, commands).await;
     Ok(())
 }
 
 impl Service {
-    async fn run(&mut self, incoming: Receiver<Incoming>) {
+    async fn run(&mut self, incoming: Receiver<Incoming>, commands: Receiver<Command>) {
         loop {
             let wait = async { incoming.recv().await.ok() };
+            // The router and the agent share this executor. Reading the
+            // command channel directly avoids the old blocking bridge thread.
+            let command = async { commands.recv().await.ok().map(Incoming::Command) };
             let tick = async {
                 async_io::Timer::after(TICK).await;
                 Some(Incoming::Retry)
             };
-            let event = futures_lite::future::or(wait, tick).await;
+            let event =
+                futures_lite::future::or(futures_lite::future::or(wait, command), tick).await;
             let Some(event) = event else {
                 break;
             };
@@ -386,10 +390,7 @@ impl Service {
             )
             .await
             .ok()?;
-            let class: String = session
-                .get_property("Class")
-                .await
-                .unwrap_or_default();
+            let class: String = session.get_property("Class").await.unwrap_or_default();
             // The user manager itself is a "manager" pseudo-session; that is
             // not where pkexec/terminal prompts come from.
             if class != "manager" {
@@ -427,13 +428,11 @@ impl Service {
             let active: bool = session.get_property("Active").await.unwrap_or(false);
             let class: String = session.get_property("Class").await.unwrap_or_default();
             let kind: String = session.get_property("Type").await.unwrap_or_default();
-            let seat: (String, zbus::zvariant::OwnedObjectPath) = match session
-                .get_property("Seat")
-                .await
-            {
-                Ok(seat) => seat,
-                Err(_) => continue,
-            };
+            let seat: (String, zbus::zvariant::OwnedObjectPath) =
+                match session.get_property("Seat").await {
+                    Ok(seat) => seat,
+                    Err(_) => continue,
+                };
             if class == "manager" || !active {
                 continue;
             }
@@ -556,50 +555,44 @@ impl Service {
                 let thread_cookie = cookie.clone();
                 let spawned = std::thread::Builder::new()
                     .name("clarion-polkit-helper".into())
-                    .spawn(move || {
-                        loop {
-                            let event = match session.read_event() {
-                                Ok(event) => event,
-                                Err(error) => {
-                                    let _ = tx.send_blocking(Incoming::Helper {
-                                        cookie: thread_cookie.clone(),
-                                        event: HelperEvent::Error(format!(
-                                            "认证 helper：{error:#}"
-                                        )),
-                                    });
-                                    HelperEvent::Closed
-                                }
-                            };
-                            let terminal = matches!(
-                                event,
-                                HelperEvent::Success
-                                    | HelperEvent::Failure
-                                    | HelperEvent::Closed
-                            );
-                            let prompt = matches!(event, HelperEvent::Prompt { .. });
-                            if tx
-                                .send_blocking(Incoming::Helper {
+                    .spawn(move || loop {
+                        let event = match session.read_event() {
+                            Ok(event) => event,
+                            Err(error) => {
+                                let _ = tx.send_blocking(Incoming::Helper {
                                     cookie: thread_cookie.clone(),
-                                    event,
-                                })
-                                .is_err()
-                            {
+                                    event: HelperEvent::Error(format!("认证 helper：{error:#}")),
+                                });
+                                HelperEvent::Closed
+                            }
+                        };
+                        let terminal = matches!(
+                            event,
+                            HelperEvent::Success | HelperEvent::Failure | HelperEvent::Closed
+                        );
+                        let prompt = matches!(event, HelperEvent::Prompt { .. });
+                        if tx
+                            .send_blocking(Incoming::Helper {
+                                cookie: thread_cookie.clone(),
+                                event,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        if !prompt {
+                            if terminal {
                                 break;
                             }
-                            if !prompt {
-                                if terminal {
+                            continue;
+                        }
+                        match answer_rx.recv_blocking() {
+                            Ok(answer) => {
+                                if session.answer(&answer).is_err() {
                                     break;
                                 }
-                                continue;
                             }
-                            match answer_rx.recv_blocking() {
-                                Ok(answer) => {
-                                    if session.answer(&answer).is_err() {
-                                        break;
-                                    }
-                                }
-                                Err(_) => break,
-                            }
+                            Err(_) => break,
                         }
                     });
                 if spawned.is_err() {
@@ -803,12 +796,9 @@ mod live_tests {
         let deadline = Instant::now() + Duration::from_secs(8);
         let mut registered = false;
         while Instant::now() < deadline {
-            let received = async {
-                event_rx.recv().await.ok()
-            };
+            let received = async { event_rx.recv().await.ok() };
             let timeout = async {
-                async_io::Timer::after(deadline.saturating_duration_since(Instant::now()))
-                    .await;
+                async_io::Timer::after(deadline.saturating_duration_since(Instant::now())).await;
                 None
             };
             match async_io::block_on(future::or(received, timeout)) {
@@ -826,6 +816,9 @@ mod live_tests {
         let _ = commands.send_blocking(Command::Shutdown);
         drop(commands);
         let _ = service.join();
-        assert!(registered, "the agent never reported a successful registration");
+        assert!(
+            registered,
+            "the agent never reported a successful registration"
+        );
     }
 }

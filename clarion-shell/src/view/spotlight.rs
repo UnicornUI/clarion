@@ -1094,6 +1094,9 @@ impl ShellView {
             return;
         }
         match self.palette_body() {
+            PaletteBody::Clipboard => {
+                self.invoke(Action::Service(services::Command::EnsureClipboard), cx)
+            }
             PaletteBody::Files => self.invoke(Action::SearchFiles(self.palette.query.clone()), cx),
             // Typing only narrows the gallery, so a populated scan stays; an
             // empty one (first visit or a failed pass) is retried.

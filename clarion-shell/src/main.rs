@@ -17,6 +17,7 @@ mod polkit;
 mod power;
 mod preferences;
 mod services;
+mod startup;
 mod system_info;
 mod thumbnails;
 mod view;

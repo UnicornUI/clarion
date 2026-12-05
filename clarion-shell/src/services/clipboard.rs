@@ -116,6 +116,7 @@ impl State {
     }
     fn command(&mut self, command: Command, qh: &QueueHandle<Self>) -> bool {
         match command {
+            Command::EnsureClipboard => {}
             Command::Shutdown => {
                 self.bump();
                 return false;

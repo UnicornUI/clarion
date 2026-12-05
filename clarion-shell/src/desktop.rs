@@ -25,7 +25,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::desktop_menu::{DesktopMenuView, MenuColors};
 use crate::input::{QueryChanged, TextInput};
-use crate::preferences::SurfaceAppearance;
+use crate::preferences::{SurfaceAppearance, WallpaperTransition};
 
 const MAX_ENTRIES: usize = 500;
 const MAX_VISITED: usize = 4096;
@@ -124,6 +124,12 @@ pub enum DesktopAction {
     /// service. The desktop itself never paints a banner over the files.
     Notify {
         body: String,
+    },
+    /// The first snapshot is on screen (or has just been applied). The Host
+    /// uses this to release the Bar/Dock only after the wallpaper surface has
+    /// real content to paint under them.
+    Ready {
+        output: String,
     },
 }
 
@@ -422,6 +428,10 @@ pub struct DesktopView {
     entries: Vec<DesktopEntry>,
     directory: Option<PathBuf>,
     wallpaper: Option<Arc<Image>>,
+    wallpaper_previous: Option<Arc<Image>>,
+    wallpaper_transition: WallpaperTransition,
+    wallpaper_transition_duration: Duration,
+    wallpaper_transition_started: Option<Instant>,
     selected: Option<PathBuf>,
     selected_many: BTreeSet<PathBuf>,
     selection_anchor: Option<PathBuf>,
@@ -448,6 +458,7 @@ pub struct DesktopView {
     /// failure (a rescan that keeps hitting the same unreadable directory) is
     /// posted once until something succeeds in between.
     last_notice: Option<String>,
+    announced_ready: bool,
     busy: bool,
     work: mpsc::SyncSender<Work>,
     alive: Arc<AtomicBool>,
@@ -494,7 +505,10 @@ impl DesktopView {
         actions: Sender<DesktopAction>,
         catalog: Arc<AppCatalog>,
         preview: bool,
+        defer_scan: bool,
         appearance: SurfaceAppearance,
+        wallpaper_transition: WallpaperTransition,
+        wallpaper_transition_duration: Duration,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
@@ -511,9 +525,19 @@ impl DesktopView {
         let (updates, received) = async_channel::bounded(4);
         let alive = Arc::new(AtomicBool::new(true));
         let worker_alive = alive.clone();
+        let announced_ready = false;
         let startup_error = std::thread::Builder::new()
             .name("clarion-desktop-files".into())
-            .spawn(move || worker(environment, preview, incoming, updates, worker_alive))
+            .spawn(move || {
+                worker(
+                    environment,
+                    preview,
+                    defer_scan,
+                    incoming,
+                    updates,
+                    worker_alive,
+                )
+            })
             .err()
             .map(|error| format!("无法启动桌面文件服务：{error}"));
         if let Some(error) = startup_error {
@@ -526,13 +550,19 @@ impl DesktopView {
                         this.busy = false;
                         match update {
                             Update::Snapshot(snapshot) => {
+                                if !this.announced_ready {
+                                    this.announced_ready = true;
+                                    let _ = this.actions.try_send(DesktopAction::Ready {
+                                        output: this.output.clone(),
+                                    });
+                                }
                                 this.entries = snapshot.entries;
                                 this.labels.retain(|(name, _), _| {
                                     this.entries.iter().any(|entry| &entry.name == name)
                                 });
                                 this.marquee = None;
                                 this.directory = snapshot.directory;
-                                this.wallpaper = snapshot.wallpaper;
+                                this.apply_wallpaper(snapshot.wallpaper);
                                 match snapshot.error {
                                     Some(error) => this.send_notice(error, cx),
                                     None => this.clear_notice(),
@@ -594,6 +624,10 @@ impl DesktopView {
             entries: Vec::new(),
             directory: None,
             wallpaper: None,
+            wallpaper_previous: None,
+            wallpaper_transition,
+            wallpaper_transition_duration,
+            wallpaper_transition_started: None,
             selected: None,
             selected_many: BTreeSet::new(),
             selection_anchor: None,
@@ -611,6 +645,7 @@ impl DesktopView {
             input,
             focus: cx.focus_handle(),
             last_notice: None,
+            announced_ready,
             busy: false,
             work,
             alive,
@@ -784,6 +819,44 @@ impl DesktopView {
     /// atomic preference saving happen on the desktop worker.
     pub fn set_wallpaper(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.enqueue(Work::Wallpaper(path), cx);
+    }
+
+    pub fn set_wallpaper_transition(
+        &mut self,
+        transition: WallpaperTransition,
+        duration: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        self.wallpaper_transition = transition;
+        self.wallpaper_transition_duration = duration;
+        if transition == WallpaperTransition::None || duration.is_zero() {
+            self.wallpaper_previous = None;
+            self.wallpaper_transition_started = None;
+        }
+        cx.notify();
+    }
+
+    fn apply_wallpaper(&mut self, next: Option<Arc<Image>>) {
+        let changed = match (&self.wallpaper, &next) {
+            (None, None) => false,
+            (Some(old), Some(new)) => !Arc::ptr_eq(old, new),
+            _ => true,
+        };
+        if !changed {
+            return;
+        }
+        let previous = self.wallpaper.clone();
+        self.wallpaper = next;
+        if self.wallpaper.is_none()
+            || self.wallpaper_transition == WallpaperTransition::None
+            || self.wallpaper_transition_duration.is_zero()
+        {
+            self.wallpaper_previous = None;
+            self.wallpaper_transition_started = None;
+            return;
+        }
+        self.wallpaper_previous = previous;
+        self.wallpaper_transition_started = Some(Instant::now());
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -1472,6 +1545,142 @@ impl Focusable for DesktopView {
     }
 }
 
+impl DesktopView {
+    fn wallpaper_layer(&mut self, window: &mut Window, width: f32, height: f32) -> AnyElement {
+        let mut progress = self
+            .wallpaper_transition_started
+            .map(|started| {
+                let duration = self.wallpaper_transition_duration.as_secs_f32().max(0.001);
+                (started.elapsed().as_secs_f32() / duration).clamp(0., 1.)
+            })
+            .unwrap_or(1.);
+        if progress >= 1. {
+            self.wallpaper_previous = None;
+            self.wallpaper_transition_started = None;
+            progress = 1.;
+        } else {
+            window.request_animation_frame();
+        }
+        let mut layer = div().absolute().size_full();
+        if let Some(previous) = self.wallpaper_previous.clone() {
+            layer = layer.child(
+                img(previous)
+                    .absolute()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            );
+        }
+        let Some(next) = self.wallpaper.clone() else {
+            return layer.into_any_element();
+        };
+        let transition = if self.wallpaper_transition == WallpaperTransition::Random {
+            match Arc::as_ptr(&next) as usize % 4 {
+                0 => WallpaperTransition::Left,
+                1 => WallpaperTransition::Right,
+                2 => WallpaperTransition::Top,
+                _ => WallpaperTransition::Fade,
+            }
+        } else {
+            self.wallpaper_transition
+        };
+        let new = match transition {
+            WallpaperTransition::None => img(next)
+                .absolute()
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+            WallpaperTransition::Fade | WallpaperTransition::Random => img(next)
+                .absolute()
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .opacity(progress)
+                .into_any_element(),
+            WallpaperTransition::Grow => div()
+                .absolute()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    img(next)
+                        .w(px((width * progress.max(0.001)).max(1.)))
+                        .h(px((height * progress.max(0.001)).max(1.)))
+                        .object_fit(ObjectFit::Cover),
+                )
+                .into_any_element(),
+            WallpaperTransition::Left | WallpaperTransition::Wipe => div()
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .w(px((width * progress).max(1.)))
+                .h(px(height))
+                .overflow_hidden()
+                .child(
+                    img(next)
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(0.))
+                        .w(px(width))
+                        .h(px(height))
+                        .object_fit(ObjectFit::Cover),
+                )
+                .into_any_element(),
+            WallpaperTransition::Right => div()
+                .absolute()
+                .left(px(width * (1. - progress)))
+                .top(px(0.))
+                .w(px((width * progress).max(1.)))
+                .h(px(height))
+                .overflow_hidden()
+                .child(
+                    img(next)
+                        .absolute()
+                        .left(px(-width * (1. - progress)))
+                        .top(px(0.))
+                        .w(px(width))
+                        .h(px(height))
+                        .object_fit(ObjectFit::Cover),
+                )
+                .into_any_element(),
+            WallpaperTransition::Top => div()
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .w(px(width))
+                .h(px((height * progress).max(1.)))
+                .overflow_hidden()
+                .child(
+                    img(next)
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(0.))
+                        .w(px(width))
+                        .h(px(height))
+                        .object_fit(ObjectFit::Cover),
+                )
+                .into_any_element(),
+            WallpaperTransition::Bottom => div()
+                .absolute()
+                .left(px(0.))
+                .top(px(height * (1. - progress)))
+                .w(px(width))
+                .h(px((height * progress).max(1.)))
+                .overflow_hidden()
+                .child(
+                    img(next)
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(-height * (1. - progress)))
+                        .w(px(width))
+                        .h(px(height))
+                        .object_fit(ObjectFit::Cover),
+                )
+                .into_any_element(),
+        };
+        layer.child(new).into_any_element()
+    }
+}
+
 impl Render for DesktopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
@@ -1630,13 +1839,8 @@ impl Render for DesktopView {
                     this.open_menu(event.position, window, cx);
                 }),
             );
-        if let Some(image) = &self.wallpaper {
-            root = root.child(
-                img(image.clone())
-                    .absolute()
-                    .size_full()
-                    .object_fit(ObjectFit::Cover),
-            );
+        if self.wallpaper.is_some() {
+            root = root.child(self.wallpaper_layer(window, width, height));
         } else {
             root = root.child(
                 div()
@@ -2617,6 +2821,7 @@ fn save_wallpaper(environment: &HashMap<String, String>, path: &Path) -> Result<
 fn worker(
     environment: HashMap<String, String>,
     preview: bool,
+    defer_scan: bool,
     incoming: mpsc::Receiver<Work>,
     updates: Sender<Update>,
     alive: Arc<AtomicBool>,
@@ -2661,6 +2866,32 @@ fn worker(
         }
     };
     let mut cache = None;
+    // Publish the current wallpaper before walking the desktop directory. The
+    // file scan can take much longer than one image decode, and the background
+    // surface should be the first thing the compositor can show.
+    let (_, image, wallpaper_error) = match wallpaper(&environment, &mut cache) {
+        Ok((key, image)) => (key, image, None),
+        Err(error) => (None, None, Some(format!("壁纸暂时不可用：{error}"))),
+    };
+    if updates
+        .try_send(Update::Snapshot(DesktopSnapshot {
+            directory: Some(directory.clone()),
+            entries: Vec::new(),
+            wallpaper: image,
+            error: wallpaper_error,
+        }))
+        .is_err_and(|error| matches!(error, async_channel::TrySendError::Closed(_)))
+    {
+        return;
+    }
+    // Do not walk the desktop directory while the startup chrome animates.
+    // The wallpaper frame and the Ready signal have already been sent, so the
+    // compositor can show the background while this worker waits out the beat.
+    if defer_scan {
+        std::thread::sleep(crate::startup::STARTUP_SCAN_DELAY);
+    }
+    // The wallpaper-only snapshot is not a complete desktop yet; force the
+    // regular scan path to publish entries as soon as it finishes.
     let mut previous: Option<(Vec<DesktopEntry>, Option<WallpaperKey>, Option<String>)> = None;
     let mut forced = true;
     while alive.load(Ordering::Relaxed) {
@@ -3200,6 +3431,11 @@ mod tests {
                 entries,
                 directory: Some(directory.to_path_buf()),
                 wallpaper: None,
+                wallpaper_previous: None,
+                wallpaper_transition: WallpaperTransition::None,
+                wallpaper_transition_duration: Duration::ZERO,
+                wallpaper_transition_started: None,
+                announced_ready: true,
                 selected: None,
                 selected_many: BTreeSet::new(),
                 selection_anchor: None,
@@ -3702,6 +3938,11 @@ mod tests {
                 entries,
                 directory: Some(directory.clone()),
                 wallpaper: None,
+                wallpaper_previous: None,
+                wallpaper_transition: WallpaperTransition::None,
+                wallpaper_transition_duration: Duration::ZERO,
+                wallpaper_transition_started: None,
+                announced_ready: true,
                 selected: None,
                 selected_many: BTreeSet::new(),
                 selection_anchor: None,
@@ -4011,8 +4252,9 @@ mod tests {
         let (updates, received) = async_channel::bounded(4);
         let alive = Arc::new(AtomicBool::new(true));
         let worker_alive = alive.clone();
-        let thread =
-            std::thread::spawn(move || worker(environment, true, incoming, updates, worker_alive));
+        let thread = std::thread::spawn(move || {
+            worker(environment, true, false, incoming, updates, worker_alive)
+        });
         work.send(Work::Trash(vec![path.clone()])).unwrap();
         work.send(Work::CreateFolder("must-not-exist".into()))
             .unwrap();

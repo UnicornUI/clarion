@@ -83,6 +83,26 @@ pub enum MinimizeEffect {
     Scale,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WallpaperTransition {
+    None,
+    // Simple,
+    #[default]
+    Fade,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Wipe,
+    // Wave,
+    Grow,
+    // Center,
+    // Any,
+    // Outer,
+    Random,
+}
+
 pub const MAX_DOCK_FOLDERS: usize = 8;
 /// Opacity below this leaves even high-contrast text floating over the
 /// wallpaper. Frost strength is a separate 0..=1 blend.
@@ -161,6 +181,8 @@ pub struct Preferences {
     /// Directory the wallpaper gallery (including Spotlight's image mode)
     /// scans. Empty keeps the legacy picture-folder search.
     pub wallpaper_dir: String,
+    pub wallpaper_transition: WallpaperTransition,
+    pub wallpaper_transition_duration: f64,
     pub reduce_motion: bool,
     /// None chooses installed defaults; Some([]) explicitly pins nothing.
     pub pinned_app_ids: Option<Vec<String>>,
@@ -215,6 +237,8 @@ impl Default for Preferences {
             theme: "dark".into(),
             accent: "#0a84ff".into(),
             wallpaper_dir: String::new(),
+            wallpaper_transition: WallpaperTransition::default(),
+            wallpaper_transition_duration: 0.45,
             reduce_motion: false,
             pinned_app_ids: None,
             dock_order: None,
@@ -433,6 +457,17 @@ impl Preferences {
         {
             p.wallpaper_dir = dir.to_owned();
         }
+        p.wallpaper_transition = json
+            .get("wallpaper_transition")
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .unwrap_or_default();
+        p.wallpaper_transition_duration = number(
+            "wallpaper_transition_duration",
+            "wallpaper_transition_duration",
+            p.wallpaper_transition_duration,
+            0.05,
+            5.,
+        );
         p.reduce_motion = json
             .get("reduce_motion")
             .and_then(Value::as_bool)
@@ -527,7 +562,9 @@ impl Preferences {
                 && (1. ..=2.).contains(&self.magnification_scale)
                 && self.wallpaper_dir.len() <= 4096
                 && !self.wallpaper_dir.contains('\0')
-                && (self.wallpaper_dir.is_empty() || Path::new(&self.wallpaper_dir).is_absolute()),
+                && (self.wallpaper_dir.is_empty() || Path::new(&self.wallpaper_dir).is_absolute())
+                && self.wallpaper_transition_duration.is_finite()
+                && (0.05..=5.).contains(&self.wallpaper_transition_duration),
             "Invalid desktop dimensions"
         );
         Ok(())
@@ -548,6 +585,8 @@ impl Preferences {
             theme,
             accent,
             wallpaper_dir,
+            wallpaper_transition,
+            wallpaper_transition_duration,
             reduce_motion,
             pinned_app_ids,
             dock_order,
@@ -613,6 +652,8 @@ impl Preferences {
         changed!(
             theme,
             accent,
+            wallpaper_transition,
+            wallpaper_transition_duration,
             reduce_motion,
             pinned_app_ids,
             dock_order,
@@ -676,6 +717,8 @@ impl Preferences {
         apply!(
             theme,
             accent,
+            wallpaper_transition,
+            wallpaper_transition_duration,
             reduce_motion,
             pinned_app_ids,
             dock_order,
@@ -721,6 +764,8 @@ impl Preferences {
 const PATCH_KEYS: &[&str] = &[
     "theme",
     "accent",
+    "wallpaper_transition",
+    "wallpaper_transition_duration",
     "reduce_motion",
     "pinned_app_ids",
     "dock_order",
@@ -785,6 +830,29 @@ mod tests {
         );
     }
     #[test]
+    fn wallpaper_transition_roundtrips_and_validates_its_duration() {
+        let prefs = Preferences::from_json(&serde_json::json!({
+            "wallpaper_transition": "left",
+            "wallpaper_transition_duration": 0.8
+        }));
+        assert_eq!(prefs.wallpaper_transition, WallpaperTransition::Left);
+        assert_eq!(prefs.wallpaper_transition_duration, 0.8);
+        assert!(prefs.validate().is_ok());
+
+        let mut patched = Preferences::default();
+        patched
+            .apply_patch(&serde_json::json!({
+                "wallpaper_transition": "none",
+                "wallpaper_transition_duration": 5.0
+            }))
+            .unwrap();
+        assert_eq!(patched.wallpaper_transition, WallpaperTransition::None);
+        assert!(patched.validate().is_ok());
+        assert!(patched
+            .apply_patch(&serde_json::json!({"wallpaper_transition_duration": 0.01}))
+            .is_err());
+    }
+
     fn wallpaper_directory_requires_an_absolute_path_and_roundtrips() {
         assert!(Preferences::default().wallpaper_dir.is_empty());
         assert_eq!(

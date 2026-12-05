@@ -157,6 +157,8 @@ pub struct BatterySnapshot {
 pub enum Event {
     Desktop(DesktopSnapshot),
     System(SystemSnapshot),
+    /// Machine facts are collected on demand instead of delaying startup.
+    SystemFacts(crate::system_info::SystemFacts),
     /// The machine's power profile, kept out of the one-second `System`
     /// heartbeat so a cached snapshot can never undo a fresh switch.
     PowerProfile {
@@ -233,6 +235,8 @@ pub enum Command {
     /// Write the battery's charge ceiling, in percent (0–100).
     SetBatteryChargeLimit(u8),
     RefreshCatalog,
+    /// Collect the About card's machine facts on first use.
+    RefreshSystemFacts,
     SavePreferences(Preferences),
     /// Count one successful application launch in the palette history.
     RecordLaunch(String),
@@ -721,7 +725,7 @@ fn perform(
     if options.preview
         && !matches!(
             command,
-            Command::RefreshCatalog | Command::SavePreferences(_)
+            Command::RefreshCatalog | Command::RefreshSystemFacts | Command::SavePreferences(_)
         )
     {
         bail!("预览模式不执行桌面操作");
@@ -960,6 +964,16 @@ fn perform(
             result?;
         }
         Command::RefreshCatalog => load_catalog(&options.environment, events, alive),
+        Command::RefreshSystemFacts => {
+            let environment = options.environment.clone();
+            let events = events.clone();
+            let _ = std::thread::Builder::new()
+                .name("clarion-system-facts".into())
+                .spawn(move || {
+                    let facts = collect_system_facts(&environment);
+                    let _ = events.send_blocking(Event::SystemFacts(facts));
+                });
+        }
         Command::SavePreferences(preferences) => {
             preferences.save(&options.environment, options.preview)?;
             emit(events, Event::Preferences(preferences), alive);
@@ -1272,24 +1286,13 @@ fn run_tool(
     }
 }
 
-fn system_worker(
-    options: Options,
-    events: Sender<Event>,
-    alive: Arc<AtomicBool>,
-    power_epoch: Arc<AtomicU64>,
-    charge_epoch: Arc<AtomicU64>,
-) {
-    let mut facts = crate::system_info::SystemFacts::collect(&options.environment);
+fn collect_system_facts(environment: &Environment) -> crate::system_info::SystemFacts {
+    let mut facts = crate::system_info::SystemFacts::collect(environment);
     // NVIDIA names the card in procfs, so hybrid laptops avoid launching a
     // tool at all. Other drivers get their marketing name from `lspci -mm`;
     // the sysfs driver + PCI id is the last resort.
     if facts.gpu.is_empty() {
-        if let Ok(text) = run_tool(
-            "lspci",
-            &["-mm"],
-            &options.environment,
-            Duration::from_secs(2),
-        ) {
+        if let Ok(text) = run_tool("lspci", &["-mm"], environment, Duration::from_secs(2)) {
             if let Some(gpu) = crate::system_info::parse_lspci_gpu(&text) {
                 facts.gpu = gpu;
             }
@@ -1298,10 +1301,17 @@ fn system_worker(
     if facts.gpu.is_empty() {
         facts.gpu = crate::system_info::sysfs_gpu();
     }
-    let mut hardware = SystemSnapshot {
-        facts,
-        ..SystemSnapshot::default()
-    };
+    facts
+}
+
+fn system_worker(
+    options: Options,
+    events: Sender<Event>,
+    alive: Arc<AtomicBool>,
+    power_epoch: Arc<AtomicU64>,
+    charge_epoch: Arc<AtomicU64>,
+) {
+    let mut hardware = SystemSnapshot::default();
     let mut media_art_cache: Option<(String, Option<Vec<u8>>)> = None;
     let mut hardware_due = Instant::now();
     while alive.load(Ordering::Relaxed) {

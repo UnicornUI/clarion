@@ -99,18 +99,35 @@ pub fn scan_folder(
     Ok(FolderSnapshot { entries, truncated })
 }
 
+/// The entries that form a folded Dock folder tile. Files win over
+/// directories, then directories fill any remaining card slots.
+pub fn stack_preview_entries(entries: &[FolderEntry]) -> Vec<&FolderEntry> {
+    let mut preview = entries
+        .iter()
+        .filter(|entry| entry.kind != FolderEntryKind::Directory)
+        .take(3)
+        .collect::<Vec<_>>();
+    for entry in entries
+        .iter()
+        .filter(|entry| entry.kind == FolderEntryKind::Directory)
+    {
+        if preview.len() >= 3 {
+            break;
+        }
+        preview.push(entry);
+    }
+    preview
+}
+
 /// Warm the artwork for a folder's cards after the scan and before the popup
 /// asks for it. Runs on the scan thread with a small pool, so the render path
 /// only reads the icon caches and a folder full of pictures never decodes on
 /// the UI thread.
 pub fn warm_previews(entries: &[FolderEntry]) {
-    // Only the Dock tile's small stack belongs in the hot cache. A scan can
-    // run at startup for every pinned folder, so it must not touch the popup
-    // surface cache before that folder is opened.
-    warm_with(
-        &entries[..entries.len().min(4)],
-        crate::file_icons::prewarm_card,
-    );
+    // Only the Dock tile's small stack belongs in the hot cache. Warm the same
+    // entries the folded tile paints, not whatever happens to sort first.
+    let picked = stack_preview_entries(entries);
+    warm_with_refs(&picked, crate::file_icons::prewarm_card);
 }
 
 /// Warm one visible batch after the popup actually opens. The rest loads on
@@ -134,6 +151,14 @@ pub fn warm_surface_previews(entries: &[FolderEntry]) {
 }
 
 fn warm_with<F>(entries: &[FolderEntry], warm: F)
+where
+    F: Fn(&Path) + Sync,
+{
+    let entries = entries.iter().collect::<Vec<_>>();
+    warm_with_refs(&entries, warm);
+}
+
+fn warm_with_refs<F>(entries: &[&FolderEntry], warm: F)
 where
     F: Fn(&Path) + Sync,
 {

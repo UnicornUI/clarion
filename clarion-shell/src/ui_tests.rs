@@ -2425,6 +2425,18 @@ fn clipboard_commands_lead_with_the_search_mark() {
     );
 }
 
+fn next_service_command(
+    received: &async_channel::Receiver<crate::services::Command>,
+) -> crate::services::Command {
+    loop {
+        match received.try_recv() {
+            Ok(crate::services::Command::EnsureClipboard) => continue,
+            Ok(command) => return command,
+            Err(error) => panic!("the service command never arrived: {error}"),
+        }
+    }
+}
+
 #[gpui::test]
 fn the_clipboard_mode_copies_the_highlighted_entry(cx: &mut TestAppContext) {
     use crate::services::{Command, HistoryKind};
@@ -2449,7 +2461,7 @@ fn the_clipboard_mode_copies_the_highlighted_entry(cx: &mut TestAppContext) {
 
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
-    match received.try_recv().expect("the copy reaches the service") {
+    match next_service_command(&received) {
         Command::Copy(id) => assert_eq!(id, "text:newer"),
         other => panic!("expected a copy command, got {other:?}"),
     }
@@ -2480,7 +2492,7 @@ fn shift_enter_copies_and_keeps_the_clipboard_open(cx: &mut TestAppContext) {
     visual.run_until_parked();
     visual.simulate_keystrokes("shift-enter");
     visual.run_until_parked();
-    assert!(matches!(received.try_recv(), Ok(Command::Copy(_))));
+    assert!(matches!(next_service_command(&received), Command::Copy(_)));
     host.read_with(cx, |host, _| {
         assert_eq!(
             host.panel,
@@ -2510,7 +2522,7 @@ fn delete_drops_the_highlighted_clipboard_row(cx: &mut TestAppContext) {
     visual.run_until_parked();
     visual.simulate_keystrokes("delete");
     visual.run_until_parked();
-    match received.try_recv().expect("the delete reaches the service") {
+    match next_service_command(&received) {
         Command::Delete(id) => assert_eq!(id, "text:newer"),
         other => panic!("expected a delete command, got {other:?}"),
     }

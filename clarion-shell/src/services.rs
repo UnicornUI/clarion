@@ -9,6 +9,7 @@ mod polkit;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, Sender};
+use futures_lite::future::zip;
 
 pub use crate::polkit::{AuthIdentity, AuthRequest, AuthStatus};
 
@@ -148,6 +149,13 @@ pub enum Event {
 
 #[derive(Clone, Debug)]
 pub enum Command {
+    /// Start the clipboard worker without issuing a real clipboard action.
+    /// Used when the Recent panel or Spotlight's clipboard page is opened.
+    EnsureClipboard,
+    /// Start the tray/notification D-Bus connection. The Bar sends this after
+    /// the wallpaper beat, so the session bus is not touched during background
+    /// startup.
+    EnsureBus,
     Copy(String),
     Pin(String),
     Delete(String),
@@ -221,67 +229,120 @@ pub fn start(sender: Sender<Event>, preview: bool) -> ServiceHandle {
     let (clipboard_commands, clipboard_rx) = async_channel::unbounded();
     let (bus_commands, bus_rx) = async_channel::unbounded();
     let (polkit_commands, polkit_rx) = async_channel::unbounded();
-    let clipboard_events = sender.clone();
-    let _ = std::thread::Builder::new()
-        .name("clarion-clipboard".into())
-        .spawn(move || {
-            if let Err(error) = clipboard::run(clipboard_events.clone(), clipboard_rx) {
-                let _ =
-                    clipboard_events.send_blocking(Event::Error(format!("剪贴板服务：{error:#}")));
-            }
-        });
     let bus_events = sender.clone();
-    let _ = std::thread::Builder::new()
-        .name("clarion-desktop-bus".into())
-        .spawn(move || {
-            if let Err(error) = async_io::block_on(bus::run(bus_events.clone(), bus_rx)) {
-                let _ = bus_events.send_blocking(Event::Error(format!("桌面服务：{error:#}")));
-            }
-        });
+    let supervisor_events = bus_events.clone();
+    let clipboard_events = sender.clone();
     let polkit_events = sender;
     let _ = std::thread::Builder::new()
-        .name("clarion-polkit".into())
+        .name("clarion-service-supervisor".into())
         .spawn(move || {
-            if let Err(error) = async_io::block_on(polkit::run(polkit_events.clone(), polkit_rx)) {
-                let _ = polkit_events.send_blocking(Event::AuthStatus(AuthStatus::unavailable(
-                    format!("polkit 认证代理：{error:#}"),
-                )));
+            let result = async_io::block_on(async move {
+                let polkit_events_for_error = polkit_events.clone();
+                let polkit = async move {
+                    if let Err(error) = polkit::run(polkit_events, polkit_rx).await {
+                        note_polkit_error(&polkit_events_for_error, error);
+                    }
+                };
+                let ((bus_result, ()), ()) = zip(
+                    zip(
+                        bus::run(bus_events, bus_rx),
+                        route(
+                            receiver,
+                            clipboard_commands,
+                            clipboard_rx,
+                            bus_commands,
+                            polkit_commands,
+                            clipboard_events,
+                        ),
+                    ),
+                    polkit,
+                )
+                .await;
+                bus_result
+            });
+            if let Err(error) = result {
+                let _ =
+                    supervisor_events.send_blocking(Event::Error(format!("桌面服务：{error:#}")));
             }
-        });
-    let _ = std::thread::Builder::new()
-        .name("clarion-service-router".into())
-        .spawn(move || {
-            route(receiver, clipboard_commands, bus_commands, polkit_commands);
         });
     ServiceHandle { commands }
 }
 
-fn route(
+fn note_clipboard_error(events: &Sender<Event>, error: anyhow::Error) {
+    let _ = events.send_blocking(Event::Error(format!("剪贴板服务：{error:#}")));
+}
+
+fn note_polkit_error(events: &Sender<Event>, error: anyhow::Error) {
+    let _ = events.send_blocking(Event::AuthStatus(AuthStatus::unavailable(format!(
+        "polkit 认证代理：{error:#}"
+    ))));
+}
+
+async fn route(
     receiver: Receiver<Command>,
     clipboard: Sender<Command>,
+    clipboard_rx: Receiver<Command>,
     bus: Sender<Command>,
     polkit: Sender<Command>,
+    clipboard_events: Sender<Event>,
 ) {
-    while let Ok(command) = receiver.recv_blocking() {
+    let mut clipboard_rx = Some(clipboard_rx);
+    let mut clipboard_started = false;
+    while let Ok(command) = receiver.recv().await {
         if matches!(command, Command::Shutdown) {
-            let _ = clipboard.send_blocking(Command::Shutdown);
+            if clipboard_started {
+                let _ = clipboard.send_blocking(Command::Shutdown);
+            }
             let _ = bus.send_blocking(Command::Shutdown);
             let _ = polkit.send_blocking(Command::Shutdown);
             return;
         }
-        let destination = match &command {
+        let clipboard_command = matches!(
+            command,
             Command::Copy(_)
-            | Command::Pin(_)
-            | Command::Delete(_)
-            | Command::Clear
-            | Command::Pause(_)
-            | Command::RecordScreenshot(_) => &clipboard,
-            Command::AuthSubmit { .. } | Command::AuthCancel { .. } => &polkit,
-            _ => &bus,
+                | Command::Pin(_)
+                | Command::Delete(_)
+                | Command::Clear
+                | Command::Pause(_)
+                | Command::RecordScreenshot(_)
+                | Command::EnsureClipboard
+        );
+        let polkit_command = matches!(
+            command,
+            Command::AuthSubmit { .. } | Command::AuthCancel { .. }
+        );
+        if clipboard_command && !clipboard_started {
+            let Some(receiver) = clipboard_rx.take() else {
+                continue;
+            };
+            let events = clipboard_events.clone();
+            let _ = std::thread::Builder::new()
+                .name("clarion-clipboard".into())
+                .spawn(move || {
+                    if let Err(error) = clipboard::run(events.clone(), receiver) {
+                        note_clipboard_error(&events, error);
+                    }
+                });
+            clipboard_started = true;
+        }
+        let ensure_clipboard = matches!(command, Command::EnsureClipboard);
+        if ensure_clipboard {
+            // Starting the worker is the whole request; it emits its initial
+            // History snapshot on its own.
+            continue;
+        }
+        let destination = if clipboard_command {
+            &clipboard
+        } else if polkit_command {
+            &polkit
+        } else {
+            &bus
         };
         let _ = destination.send_blocking(command);
     }
-    let _ = clipboard.send_blocking(Command::Shutdown);
+    if clipboard_started {
+        let _ = clipboard.send_blocking(Command::Shutdown);
+    }
     let _ = bus.send_blocking(Command::Shutdown);
     let _ = polkit.send_blocking(Command::Shutdown);
 }

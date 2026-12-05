@@ -1,12 +1,14 @@
 //! Preference semantics and installed asset lookup without a real desktop.
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use gpui::{px, size, TestAppContext};
 
 use super::{
     append_recent_dock_apps, dock_icon_name, dock_icon_roots, output_dimensions, resolve_dock_icon,
-    testing, Action, AppCatalog, AppCategory,
+    testing, Action, AppCatalog, AppCategory, LauncherPresentation, Panel,
 };
+use std::time::Instant;
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -651,6 +653,14 @@ fn external_preferences_disabling_auto_hide_reveal_the_rebuilt_dock(cx: &mut Tes
         prepare_target(host, cx);
         host.prefs.dock_auto_hide = true;
         host.auto_hidden = true;
+        let bar = host
+            .outputs
+            .values()
+            .next()
+            .unwrap()
+            .bar
+            .unwrap()
+            .window_id();
         let mut preferences = host.prefs.clone();
         preferences.dock_auto_hide = false;
         host.backend_event(super::backend::Event::Preferences(preferences), cx);
@@ -659,10 +669,342 @@ fn external_preferences_disabling_auto_hide_reveal_the_rebuilt_dock(cx: &mut Tes
             !host.auto_hidden,
             "Removing the edge trigger must not leave the Dock hidden"
         );
-        let dock = host.outputs.values().next().unwrap().dock.unwrap();
+        let output = host.outputs.values().next().unwrap();
+        assert_eq!(
+            bar,
+            output.bar.unwrap().window_id(),
+            "a Dock layout change must not recreate the Bar"
+        );
+        let dock = output.dock.unwrap();
         assert!(
             dock.read(cx).unwrap().state.dock_revealed,
             "The rebuilt Dock receives a visible snapshot"
+        );
+    });
+}
+
+#[gpui::test]
+fn startup_phase_moves_from_background_to_chrome_to_ready(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        assert_eq!(host.startup_phase, super::StartupPhase::Background);
+        prepare_target(host, cx);
+        assert_eq!(host.startup_phase, super::StartupPhase::Chrome);
+        host.tick(cx);
+        assert_eq!(host.startup_phase, super::StartupPhase::Ready);
+    });
+}
+
+#[gpui::test]
+fn resizing_one_output_keeps_other_surfaces(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        let display = cx.displays().first().expect("test display").id();
+        host.ensure_output("output-left", display, 1280., 800., cx);
+        host.ensure_output("output-right", display, 1920., 1080., cx);
+        host.ensure_chrome("output-left", cx);
+        host.ensure_chrome("output-right", cx);
+        assert_eq!(host.outputs.len(), 2);
+        let right = &host.outputs["output-right"];
+        let right_bar = right.bar.expect("right bar").window_id();
+        let right_dock = right.dock.expect("right dock").window_id();
+        assert_ne!(
+            host.outputs["output-left"].bar.unwrap().window_id(),
+            right_bar,
+            "each output owns its own Bar surface"
+        );
+        host.ensure_output("output-left", display, 1440., 900., cx);
+        host.ensure_chrome("output-left", cx);
+        let right = &host.outputs["output-right"];
+        assert_eq!(right.bar.unwrap().window_id(), right_bar);
+        assert_eq!(right.dock.unwrap().window_id(), right_dock);
+    });
+}
+
+#[gpui::test]
+fn chrome_waits_for_desktop_ready_and_the_wallpaper_beat(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        host.preview = false;
+        host.options.preview = false;
+        host.options.no_wallpaper = false;
+        host.idle_since = Instant::now();
+        host.reconcile_outputs(cx);
+        assert!(
+            host.outputs
+                .values()
+                .all(|view| view.bar.is_none() && view.dock.is_none()),
+            "chrome must wait for the wallpaper surface"
+        );
+        let output = host.outputs.keys().next().unwrap().clone();
+        host.desktop_action(
+            super::DesktopAction::Ready {
+                output: output.clone(),
+            },
+            cx,
+        );
+        assert!(
+            host.outputs[&output].bar.is_none(),
+            "the Ready signal starts the wallpaper beat, not the chrome"
+        );
+        host.desktop_ready_outputs.insert(
+            output.clone(),
+            Instant::now() - std::time::Duration::from_millis(600),
+        );
+        host.reconcile_outputs(cx);
+        assert!(
+            host.outputs[&output].bar.is_some() && host.outputs[&output].dock.is_some(),
+            "chrome appears after the beat"
+        );
+    });
+}
+
+#[gpui::test]
+fn no_wallpaper_startup_still_reaches_ready_with_chrome(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        assert_eq!(host.startup_phase, super::StartupPhase::Background);
+        host.options.no_wallpaper = true;
+        host.preview = true;
+        host.prefs.pinned_app_ids = Some(vec!["beta.desktop".into()]);
+        host.reconcile_outputs(cx);
+        let output = host.outputs.values().next().expect("test output");
+        assert!(
+            output.desktop.is_none(),
+            "no wallpaper means no desktop surface"
+        );
+        assert!(output.bar.is_some() && output.dock.is_some());
+        // The first Dock frame already has its catalog rows; it must not
+        // appear as an empty animated strip and fill in later.
+        assert!(
+            !output
+                .dock
+                .unwrap()
+                .read(cx)
+                .unwrap()
+                .state
+                .dock_apps()
+                .is_empty(),
+            "the Dock's first frame carries the catalog rows"
+        );
+        assert_eq!(host.startup_phase, super::StartupPhase::Chrome);
+        host.tick(cx);
+        assert_eq!(host.startup_phase, super::StartupPhase::Ready);
+    });
+}
+
+#[gpui::test]
+fn open_spotlight_keeps_its_surface_across_a_preference_reload(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        prepare_target(host, cx);
+        host.open(super::Panel::Spotlight, cx);
+        let popup = host.popup.expect("the launcher surface is open");
+        let mut preferences = host.prefs.clone();
+        preferences.bar_background = !preferences.bar_background;
+        host.backend_event(super::backend::Event::Preferences(preferences), cx);
+        assert_eq!(
+            popup.window_id(),
+            host.popup.expect("the launcher stays open").window_id(),
+            "a non-launcher preference change must not replace Spotlight"
+        );
+    });
+}
+
+#[gpui::test]
+fn presentation_change_with_launcher_closed_refreshes_the_shell(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        prepare_target(host, cx);
+        host.prefs.launcher_presentation = LauncherPresentation::Palette;
+        let revision = host.revision;
+        let mut preferences = host.prefs.clone();
+        preferences.launcher_presentation = LauncherPresentation::Fullscreen;
+        host.backend_event(super::backend::Event::Preferences(preferences), cx);
+        assert!(
+            host.revision > revision,
+            "a presentation change must still refresh the shell when no launcher is open"
+        );
+    });
+}
+
+#[gpui::test]
+fn changing_launcher_presentation_swaps_an_open_launcher(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        prepare_target(host, cx);
+        host.prefs.launcher_presentation = LauncherPresentation::Palette;
+        host.open(Panel::Spotlight, cx);
+        assert_eq!(host.panel, Some(Panel::Spotlight));
+        assert!(!host.local_preferences);
+        let mut preferences = host.prefs.clone();
+        preferences.launcher_presentation = LauncherPresentation::Fullscreen;
+        host.backend_event(super::backend::Event::Preferences(preferences), cx);
+        assert_eq!(
+            host.prefs.launcher_presentation,
+            LauncherPresentation::Fullscreen
+        );
+    });
+    cx.run_until_parked();
+    host.update(cx, |host, _| {
+        assert_eq!(
+            host.panel,
+            Some(Panel::Apps),
+            "the open launcher follows its presentation preference"
+        );
+    });
+}
+
+#[gpui::test]
+fn bar_waits_for_the_initial_bus_snapshot(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        host.preview = false;
+        host.options.preview = false;
+        host.options.no_wallpaper = true;
+        host.bus_ready = false;
+        host.bus_requested_at = None;
+        host.reconcile_outputs(cx);
+        assert!(
+            host.outputs.values().next().unwrap().bar.is_none(),
+            "the Bar waits for the tray/notification snapshot"
+        );
+        host.bus_ready = true;
+        host.reconcile_outputs(cx);
+        assert!(host.outputs.values().next().unwrap().bar.is_some());
+    });
+}
+
+#[gpui::test]
+fn bar_appears_before_the_catalog_while_dock_waits_for_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        host.preview = false;
+        host.options.preview = false;
+        host.options.no_wallpaper = true;
+        host.catalog = Arc::new(AppCatalog::default());
+        host.idle_since = std::time::Instant::now();
+        host.reconcile_outputs(cx);
+        let output = host.outputs.values().next().expect("test output");
+        assert!(
+            output.bar.is_some(),
+            "the Bar only needs the wallpaper frame"
+        );
+        assert!(output.dock.is_none(), "the Dock must wait for the catalog");
+        host.catalog = Arc::new(fixture.catalog.clone());
+        host.reconcile_outputs(cx);
+        assert!(
+            host.outputs.values().next().unwrap().dock.is_some(),
+            "the Dock appears once the catalog is ready"
+        );
+    });
+}
+
+#[gpui::test]
+fn late_desktop_ready_from_a_removed_output_is_ignored(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        host.desktop_action(
+            super::DesktopAction::Ready {
+                output: "already-unplugged".into(),
+            },
+            cx,
+        );
+        assert!(!host.desktop_ready_outputs.contains_key("already-unplugged"));
+        assert!(host.outputs.is_empty());
+    });
+}
+
+#[gpui::test]
+fn wallpaper_change_keeps_bar_and_dock_handles(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        prepare_target(host, cx);
+        let output = host.outputs.values().next().unwrap();
+        let bar = output.bar.unwrap().window_id();
+        let dock = output.dock.unwrap().window_id();
+        host.backend_event(
+            super::backend::Event::SetWallpaper(std::path::PathBuf::from(
+                "/tmp/clarion-wallpaper.png",
+            )),
+            cx,
+        );
+        let output = host.outputs.values().next().unwrap();
+        assert_eq!(bar, output.bar.unwrap().window_id());
+        assert_eq!(dock, output.dock.unwrap().window_id());
+    });
+}
+
+#[gpui::test]
+fn bar_and_dock_handles_survive_non_dock_preference_reload(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        prepare_target(host, cx);
+        let bar = host
+            .outputs
+            .values()
+            .next()
+            .unwrap()
+            .bar
+            .unwrap()
+            .window_id();
+        let dock = host
+            .outputs
+            .values()
+            .next()
+            .unwrap()
+            .dock
+            .unwrap()
+            .window_id();
+        let mut preferences = host.prefs.clone();
+        preferences.bar_height = 30.;
+        preferences.dock_size = 52.;
+        host.backend_event(super::backend::Event::Preferences(preferences), cx);
+        assert_eq!(
+            bar,
+            host.outputs
+                .values()
+                .next()
+                .unwrap()
+                .bar
+                .unwrap()
+                .window_id(),
+            "a Bar-only preference must not recreate the Bar"
+        );
+        assert_eq!(
+            dock,
+            host.outputs
+                .values()
+                .next()
+                .unwrap()
+                .dock
+                .unwrap()
+                .window_id(),
+            "a Dock-size change must not recreate the Dock"
         );
     });
 }
@@ -1376,6 +1718,21 @@ fn ordinary_sync_does_not_warm_live_windows(cx: &mut TestAppContext) {
     host.read_with(cx, |host, _| {
         assert!(host.thumbnail_targets.is_empty());
         assert!(host.thumbnails.is_empty());
+    });
+}
+
+#[gpui::test]
+fn disabling_thumbnails_clears_the_live_capture_targets(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        host.prefs.dock_hover_thumbnails = true;
+        host.thumbnail_targets = vec![42];
+        host.thumbnail_live = true;
+        host.apply(Action::DockHoverThumbnails(false), cx);
+        assert!(host.thumbnail_targets.is_empty());
+        assert!(!host.thumbnail_live);
     });
 }
 

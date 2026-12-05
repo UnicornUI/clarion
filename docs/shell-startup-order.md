@@ -13,6 +13,40 @@ GPUI Shell 在已连接输出并绘制首帧后向本次 `NOTIFY_SOCKET` 发送 
 命令 socket 建立本身不代表画面已出现。`scripts/test-native-shell.py` 使用私有 datagram
 socket 检查真实 READY，同时核对自有嵌套输出上的栏角色；它不连接或修改当前用户服务。
 
+## GPUI Shell 启动阶段
+
+时间常量集中在 `clarion-shell/src/startup.rs`，不要在各表面里复制新的毫秒数：
+
+- `DESKTOP_BEAT`：壁纸首帧后等待 500 ms，让壁纸先可见；
+- `CHROME_REVEAL`：Bar/Dock 入场动画 700 ms；
+- `STARTUP_SCAN_DELAY`：桌面目录扫描在启动动画结束后开始（1200 ms）；
+- `BUS_READY_WAIT`：Bar 等待托盘初始快照的上限（150 ms）；
+- `DESKTOP_FALLBACK` / `CHROME_FALLBACK`：壁纸或 catalog 缺失时的有界兜底。
+
+顺序是桌面表面/壁纸优先；壁纸首帧后发送 `DesktopAction::Ready` 并请求
+`EnsureBus`；Bar 等托盘初始快照（超时回退）后出现，Dock 再等 catalog；
+Dock 和 Bar 各自播放入场动画。`--no-wallpaper` 没有 DesktopView，直接由 chrome
+门控创建 Bar/Dock；`--preview` 使用测试数据并跳过真实服务连接。
+
+`scripts/test-native-shell.py` 在 READY 后记录首帧时间、Shell PSS、线程数和线程名，
+输出 `startup-metrics.json`。同一台机器上用相同 compositor、相同 renderer 分别运行
+旧/新 Shell，再用 `scripts/compare-shell-startup.py old/report.json new/report.json`
+比较首帧和 PSS；绝对 PSS 不是跨机器门槛。
+
+壁纸扫描使用自己的 `wallpaper_scan_generation` 和 `wallpaper_scanning` 合并，不增加
+全局配置 generation：同一时间只允许一个图库扫描，旧 generation 的批次不会写入，
+壁纸目录变化或图库关闭会使旧扫描失效。全局 generation 会误取消无关任务，因此不作为
+架构目标。
+
+## 壁纸过渡
+
+`preferences.json` 的 `wallpaper_transition` 控制首次启动和更换壁纸时的过渡，
+`wallpaper_transition_duration` 控制时长（秒，0.05–5）。当前设置只暴露实际实现的
+效果：`none`、`fade`、`left`、`right`、`top`、`bottom`、`wipe`、`grow`、`random`。
+`simple`、`wave`、`center`、`any`、`outer` 在枚举中保留为注释项，暂不显示；以后需要
+再实现。`random` 从四向/fade 中按图片选择。旧图只在过渡期间保留，进度结束后立即
+释放。
+
 ## 历史原因与验证边界
 
 此前 GTK/Flutter Shell 的冷启动曾在同步 GTK portal 激活中等待约 25 秒。

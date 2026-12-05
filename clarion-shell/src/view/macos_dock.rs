@@ -107,22 +107,7 @@ fn drop_accept_badge(size: f32, p: Palette) -> AnyElement {
 pub(super) fn folder_preview_entries(
     entries: &[crate::dock_folder::FolderEntry],
 ) -> Vec<&crate::dock_folder::FolderEntry> {
-    use crate::dock_folder::FolderEntryKind;
-    let mut preview = entries
-        .iter()
-        .filter(|entry| entry.kind != FolderEntryKind::Directory)
-        .take(3)
-        .collect::<Vec<_>>();
-    for entry in entries
-        .iter()
-        .filter(|entry| entry.kind == FolderEntryKind::Directory)
-    {
-        if preview.len() >= 3 {
-            break;
-        }
-        preview.push(entry);
-    }
-    preview
+    crate::dock_folder::stack_preview_entries(entries)
 }
 
 fn folder_tile_icon(
@@ -2116,6 +2101,8 @@ impl ShellView {
                             }
                         });
                     let name = folder.name.clone();
+                    let hover_host = self.host.clone();
+                    let hover_path = folder.path.clone();
                     let pressed = folder.path.to_string_lossy().into_owned();
                     let released = pressed.clone();
                     let path = folder.path.clone();
@@ -2176,6 +2163,13 @@ impl ShellView {
                             })
                         })
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
+                            if *hovered {
+                                let host = hover_host.clone();
+                                let path = hover_path.clone();
+                                host.update(cx, |host, cx| {
+                                    host.handle(Action::PrefetchDockFolder(path), cx)
+                                });
+                            }
                             this.dock_motion.hover_tooltip(
                                 if *hovered { Some(name.as_str()) } else { None },
                                 this.dock_motion.epoch.elapsed(),
@@ -2614,6 +2608,8 @@ impl ShellView {
         p: Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
+        startup_dx: f32,
+        startup_dy: f32,
     ) -> AnyElement {
         // The fullscreen launcher owns its output. Keeping the Dock surface
         // painted there would force the launcher to cut a rectangular hole
@@ -2647,6 +2643,19 @@ impl ShellView {
         let tray_y = frame.tray_y;
         let tray_w = frame.tray_w;
         let tray_h = frame.tray_h;
+        let content = if startup_dx != 0. || startup_dy != 0. {
+            // Move the graphics inside the layer surface. A relative offset on
+            // the surface root is clipped by the window and reads as a fade.
+            div()
+                .absolute()
+                .inset_0()
+                .left(px(startup_dx))
+                .top(px(startup_dy))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
         if !vertical {
             // The layer surface runs to the screen edge while the tray keeps
             // its visual gap. Make that gap hoverable so moving the pointer to
@@ -2674,12 +2683,21 @@ impl ShellView {
                 })
                 .collect()
         };
+        let shift = |r: Bounds<Pixels>| {
+            Bounds::new(
+                point(r.left() + px(startup_dx), r.top() + px(startup_dy)),
+                r.size,
+            )
+        };
         let glass = if p.frosted() {
             quantize(frame.tray_regions.clone())
+                .into_iter()
+                .map(shift)
+                .collect()
         } else {
             Vec::new()
         };
-        let regions = quantize(regions);
+        let regions: Vec<Bounds<Pixels>> = quantize(regions).into_iter().map(shift).collect();
         // The hover label waits out `TOOLTIP_DELAY` before it appears. While it
         // is armed keep asking for frames so the delay elapses even if the
         // pointer stops moving.
@@ -2746,8 +2764,8 @@ impl ShellView {
         let (strip_start, strip_end) = self.folder_strip_main_range();
         let tray = div()
             .absolute()
-            .left(px(tray_x))
-            .top(px(tray_y))
+            .left(px(tray_x + startup_dx))
+            .top(px(tray_y + startup_dy))
             .w(px(tray_w))
             .h(px(tray_h))
             .rounded(px(metrics.radius))

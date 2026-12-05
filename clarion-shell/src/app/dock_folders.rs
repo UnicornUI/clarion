@@ -86,6 +86,7 @@ impl Host {
         self.dock_folder_cache.remove(path);
         self.dock_folder_errors.remove(path);
         self.folder_scan_generation.remove(path);
+        self.folder_scan_in_flight.remove(path);
         if self
             .folder_navigation
             .as_ref()
@@ -243,6 +244,7 @@ impl Host {
             *generation = generation.wrapping_add(1);
             *generation
         };
+        self.folder_scan_in_flight.insert(path.clone());
         let host = cx.entity().downgrade();
         let scan_path = path.clone();
         cx.spawn(async move |_, cx| {
@@ -263,6 +265,7 @@ impl Host {
                 if host.folder_scan_generation.get(&path).copied() != Some(generation) {
                     return;
                 }
+                host.folder_scan_in_flight.remove(&path);
                 match result {
                     Ok(snapshot) => {
                         let snapshot = Arc::new(snapshot);
