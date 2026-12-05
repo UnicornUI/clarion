@@ -107,7 +107,7 @@ impl Fixture {
         .into_iter()
         .map(|(key, value)| (key.into(), value.to_string_lossy().into_owned()))
         .collect();
-        let catalog = clarion_launcher::catalog::AppCatalog::load(&environment).unwrap();
+        let catalog = clarion_app_catalog::AppCatalog::load(&environment).unwrap();
         assert_eq!(catalog.apps().len(), pinned.len() + extra.len());
         let host = cx.update(|cx| testing::test_host(cx, catalog, environment));
         host.update(cx, |host, _| {
@@ -1824,6 +1824,8 @@ fn a_crowded_dock_shows_the_overflow_tile_and_the_hidden_apps_panel(cx: &mut Tes
     fixture
         .visual
         .simulate_mouse_move(tile.center(), None, Modifiers::default());
+    fixture.visual.run_until_parked();
+    fixture.advance_motion(Duration::ZERO);
     fixture.advance_motion(Duration::from_millis(300));
     let hovered_tile = fixture
         .visual

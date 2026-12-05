@@ -142,14 +142,11 @@ pub fn roots(environment: &std::collections::HashMap<String, String>) -> Vec<Pat
 pub fn current_wallpaper(
     environment: &std::collections::HashMap<String, String>,
 ) -> Option<PathBuf> {
-    let config = environment
-        .get("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| environment.get("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    let bytes = std::fs::read(config.join("clarion-shell/wallpaper.json")).ok()?;
-    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let path = PathBuf::from(json["path"].as_str()?);
-    path.is_file().then_some(path)
+    clarion_preferences::wallpaper::read(environment)
+        .ok()
+        .flatten()
+        .and_then(|state| state.current)
+        .filter(|path| path.is_file())
 }
 
 /// Reassemble streamed scan batches in walk order. Worker threads finish out

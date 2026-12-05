@@ -66,9 +66,7 @@ impl AuthStatus {
 pub fn valid_cookie(cookie: &str) -> bool {
     !cookie.is_empty()
         && cookie.len() <= 4096
-        && !cookie
-            .chars()
-            .any(|c| c == '\n' || c == '\r' || c == '\0')
+        && !cookie.chars().any(|c| c == '\n' || c == '\r' || c == '\0')
 }
 
 /// Decode the GLib `g_strescape` form the helper prints. Non-ASCII bytes are
@@ -132,7 +130,10 @@ pub fn decode_strescape(input: &str) -> String {
 pub enum HelperEvent {
     /// A PAM prompt. `echo` distinguishes `PAM_PROMPT_ECHO_ON` (username) from
     /// the masked password prompt.
-    Prompt { text: String, echo: bool },
+    Prompt {
+        text: String,
+        echo: bool,
+    },
     Info(String),
     Error(String),
     Success,
@@ -284,95 +285,48 @@ fn parent_pid(pid: u32) -> Option<u32> {
 pub fn visible_details(details: &[(String, String)]) -> Vec<(&str, &str)> {
     details
         .iter()
-        .filter(|(key, value)| {
-            !key.is_empty() && !value.is_empty() && !key.starts_with("polkit.")
-        })
+        .filter(|(key, value)| !key.is_empty() && !value.is_empty() && !key.starts_with("polkit."))
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .take(2)
         .collect()
 }
 
-fn application_dirs() -> Vec<std::path::PathBuf> {
-    let mut dirs = Vec::new();
-    if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
-        dirs.push(std::path::PathBuf::from(data).join("applications"));
-    } else if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(
-            std::path::PathBuf::from(home)
-                .join(".local/share/applications"),
-        );
-    }
-    let data_dirs = std::env::var_os("XDG_DATA_DIRS")
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    dirs.extend(
-        data_dirs
-            .split(':')
-            .filter(|dir| !dir.is_empty())
-            .map(|dir| std::path::PathBuf::from(dir).join("applications")),
-    );
-    dirs
-}
-
 fn desktop_entry_for(exec_name: &str) -> Option<(Option<String>, Option<String>)> {
-    for dir in application_dirs() {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("desktop") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if let Some(found) = match_desktop_entry(&text, exec_name) {
-                return Some(found);
-            }
-        }
-    }
-    None
+    let environment: HashMap<String, String> = std::env::vars().collect();
+    let cache = clarion_xdg::cache::CachePolicy::from_env(&environment)
+        .cache()
+        .cloned();
+    let catalog =
+        clarion_app_catalog::AppCatalog::load_with_cache(&environment, cache.as_ref()).ok()?;
+    let app = catalog.app_for_exec(exec_name)?;
+    Some((Some(app.name.clone()), app.icon_name.clone()))
 }
 
-fn match_desktop_entry(
-    text: &str,
-    exec_name: &str,
-) -> Option<(Option<String>, Option<String>)> {
-    let mut name = None;
-    let mut icon = None;
-    let mut exec = None;
-    let mut hidden = false;
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(value) = line.strip_prefix("Name=") {
-            if name.is_none() {
-                name = Some(value.trim().to_owned());
-            }
-        } else if let Some(value) = line.strip_prefix("Icon=") {
-            icon = Some(value.trim().to_owned());
-        } else if let Some(value) = line.strip_prefix("Exec=") {
-            exec = Some(value.trim().to_owned());
-        } else if line == "NoDisplay=true" || line == "Hidden=true" {
-            hidden = true;
-        }
-    }
-    if hidden {
+#[cfg(test)]
+fn match_desktop_entry(text: &str, exec_name: &str) -> Option<(Option<String>, Option<String>)> {
+    let entry = clarion_app_catalog::entry::DesktopEntry::parse(text);
+    let base = entry.base()?;
+    if base.get("NoDisplay") == Some("true") || base.get("Hidden") == Some("true") {
         return None;
     }
-    if exec_program(&exec?)? != exec_name {
+    if exec_program(base.get("Exec")?)? != exec_name {
         return None;
     }
     Some((
-        name.filter(|value| !value.is_empty()),
-        icon.filter(|value| !value.is_empty()),
+        base.get("Name")
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        base.get("Icon")
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
     ))
 }
 
 /// The program token of a desktop entry's `Exec=`. It may sit behind `env`
 /// assignments, may be quoted, and is followed by field codes (`%U`).
+#[cfg(test)]
 fn exec_program(exec: &str) -> Option<String> {
-    let tokens = exec_tokens(exec);
+    let tokens = clarion_app_catalog::entry::exec_words(exec)?;
     let mut tokens = tokens.iter();
     let mut program = tokens.next()?;
     if program == "env" {
@@ -382,51 +336,22 @@ fn exec_program(exec: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-fn exec_tokens(exec: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quote = None;
-    let mut escaped = false;
-    for character in exec.chars() {
-        if escaped {
-            current.push(character);
-            escaped = false;
-            continue;
-        }
-        match character {
-            '\\' if quote == Some('"') => escaped = true,
-            '"' | '\'' if quote.is_none() => quote = Some(character),
-            character if Some(character) == quote => quote = None,
-            character if character.is_whitespace() && quote.is_none() => {
-                if !current.is_empty() {
-                    tokens.push(std::mem::take(&mut current));
-                }
-            }
-            character => current.push(character),
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(current);
-    }
-    tokens
-}
-
 /// Pick the first `unix-user` identity from the authority's list.
 pub fn pick_identity(identities: &[(String, HashMap<String, OwnedValue>)]) -> Option<AuthIdentity> {
     identities.iter().find_map(|(kind, details)| {
         if kind != "unix-user" {
             return None;
         }
-        let uid = details.get("uid").and_then(|value| u32::try_from(value).ok())?;
+        let uid = details
+            .get("uid")
+            .and_then(|value| u32::try_from(value).ok())?;
         let username = user_name(uid)?;
         Some(AuthIdentity { uid, username })
     })
 }
 
 /// Build a `(sa{sv})` unix-session subject.
-pub fn unix_session_subject(
-    session_id: &str,
-) -> (String, HashMap<String, OwnedValue>) {
+pub fn unix_session_subject(session_id: &str) -> (String, HashMap<String, OwnedValue>) {
     let mut details = HashMap::new();
     details.insert(
         "session-id".to_owned(),
@@ -529,13 +454,11 @@ mod tests {
         );
         assert_eq!(exec_program("app %f").as_deref(), Some("app"));
 
-        let entry = "[Desktop Entry]\nName=Disks\nExec=gnome-disks %U\nIcon=org.gnome.DiskUtility\n";
+        let entry =
+            "[Desktop Entry]\nName=Disks\nExec=gnome-disks %U\nIcon=org.gnome.DiskUtility\n";
         assert_eq!(
             match_desktop_entry(entry, "gnome-disks"),
-            Some((
-                Some("Disks".into()),
-                Some("org.gnome.DiskUtility".into())
-            ))
+            Some((Some("Disks".into()), Some("org.gnome.DiskUtility".into())))
         );
         assert_eq!(match_desktop_entry(entry, "other"), None);
 

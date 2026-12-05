@@ -1,6 +1,6 @@
 # 桌面查找能力的 crate 化规划（修订版）
 
-> 状态：核心 6 个 crate、recent-documents 与 desktop-launch 已落地（2026-12-04）；`clarion-file-search` 按规划继续留在 launcher。
+> 状态：核心 6 个 crate、recent-documents、desktop-launch 已落地，并进一步把 desktop-launch 并入 launcher、desktop-entry/recent-documents 并入 app-catalog（2026-12-04）；`clarion-file-search` 按规划继续留在 launcher。
 > 目录布局：根目录只保留产出二进制的 `clarion`、`clarion-shell`、`clarion-settings`、
 > `clarion-visual-tests`；其余库 crate 都在 `crates/` 下，下文旧路径仅作盘点历史。
 >
@@ -44,14 +44,14 @@
 实测（本机 158 个可见应用、约 320 个 desktop 文件，release）：无缓存全量加载
 约 93–95 ms；缓存完整命中约 2.5 ms；单文件变化约 4.7 ms，全量重建约 59 ms。
 
-theme 索引已按主题分别落盘并校验目录 stamp；Desktop 策略仍按需扫描主题，不强行
-加载全量索引。
+图标查找优先读取各主题目录中的 GTK `icon-theme.cache`（mmap/零拷贝），并沿 `index.theme` 的继承链查找；缓存缺失、过期或损坏时回退到目录扫描，不再维护
+Clarion 自己的 `current.bin` 索引。
 
 收尾完成（2026-12-04）：
 
-- `crates/clarion-recent-documents`：recent_documents 整体搬出 shell；Zed SQLite
-  在 `sqlite` feature 下，shell 显式启用。
-- `crates/clarion-desktop-launch`：launch 服务整体搬出 launcher；shell 直接依赖。
+- `app-catalog::recent`：recent_documents 整体并入 app-catalog；Zed SQLite 在
+  `sqlite` feature 下，shell 显式启用 `recent` + `sqlite`。
+- `clarion-launcher::launch`：launch 服务并入 launcher；shell 通过 launcher 调用。
 - `clarion-xdg` 接管 shell icons 的 `UserDirs`、桌面目录、clipboard/launch history
   的 state 目录。
 - `AppOrder` 移到 `clarion-preferences`；移除 `preferences → launcher` 反向依赖。

@@ -1,0 +1,10 @@
+[package]
+name = "clarion-system-info"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux machine facts shared by the Clarion shell and settings"
+
+[dependencies]
+libc = "0.2"

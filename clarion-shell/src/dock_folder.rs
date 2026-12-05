@@ -73,8 +73,7 @@ pub fn scan_folder(
             .is_some_and(|extension| extension == "desktop")
         {
             FolderEntryKind::Application
-        } else if mime_guess::from_path(&entry_path)
-            .first_raw()
+        } else if clarion_file_meta::raw_mime(&entry_path)
             .is_some_and(|mime| mime.starts_with("image/"))
         {
             FolderEntryKind::Image

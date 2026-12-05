@@ -1,16 +1,8 @@
 [workspace]
 exclude = ["third_party/smithay", "third_party/gpui", "third_party/blade-graphics"]
 members = [
-    "clarion-core",
-    "clarion-motion",
-    "clarion-timing",
-    "clarion-scene",
-    "clarion-config",
-    "clarion-preferences",
-    "clarion-ipc",
+    "crates/*",
     "clarion-visual-tests",
-    "clarion-settings-core",
-    "clarion-launcher",
     "clarion-settings",
     "clarion-shell",
 ]
@@ -32,6 +24,8 @@ clap = { version = "4.6.6", features = ["derive"] }
 insta = "1.48.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["float_roundtrip"] }
+sha2 = "0.10"
+tempfile = "3"
 tracing = { version = "0.1.44", features = ["max_level_trace", "release_max_level_debug"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tracy-client = { version = "0.18.4", default-features = false }
@@ -88,12 +82,13 @@ keyframe = { version = "1.1.1", default-features = false }
 libc = "0.2.189"
 libdisplay-info = "0.3.0"
 log = { version = "0.4.33", features = ["max_level_trace", "release_max_level_debug"] }
-clarion-config = { version = "0.1.0", path = "clarion-config" }
-clarion-core = { version = "0.1.0", path = "clarion-core" }
-clarion-motion = { version = "0.1.0", path = "clarion-motion" }
-clarion-timing = { version = "0.1.0", path = "clarion-timing" }
-clarion-scene = { version = "0.1.0", path = "clarion-scene" }
-clarion-ipc = { version = "0.1.0", path = "clarion-ipc", features = ["clap"] }
+clarion-config = { version = "0.1.0", path = "crates/clarion-config" }
+clarion-theme = { path = "crates/clarion-theme" }
+clarion-core = { version = "0.1.0", path = "crates/clarion-core" }
+clarion-motion = { version = "0.1.0", path = "crates/clarion-motion" }
+clarion-timing = { version = "0.1.0", path = "crates/clarion-timing" }
+clarion-scene = { version = "0.1.0", path = "crates/clarion-scene" }
+clarion-ipc = { version = "0.1.0", path = "crates/clarion-ipc", features = ["clap"] }
 ordered-float = "5.3.0"
 pango = { version = "0.21.5", features = ["v1_44"] }
 pangocairo = "0.21.5"

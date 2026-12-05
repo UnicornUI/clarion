@@ -1,0 +1,21 @@
+[package]
+autobins = false
+name = "clarion-launcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Clarion palette search, session, commands, usage and file helpers"
+
+[dependencies]
+anyhow.workspace = true
+clarion-app-catalog = { path = "../clarion-app-catalog" }
+clarion-preferences = { path = "../clarion-preferences" }
+clarion-xdg = { path = "../clarion-xdg" }
+libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+walkdir = "2.5"
+
+[dev-dependencies]

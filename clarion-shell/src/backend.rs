@@ -16,9 +16,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use async_channel::{Receiver, Sender};
+use clarion_app_catalog::AppCatalog;
 use clarion_ipc::state::{EventStreamState, EventStreamStatePart};
 use clarion_ipc::{Action, KeyboardLayouts, Output, Reply, Request, Response, Window, Workspace};
-use clarion_launcher::catalog::AppCatalog;
 
 use crate::power::PowerProfile;
 use crate::preferences::{Environment, Preferences};
@@ -687,7 +687,8 @@ fn desktop_worker(options: Options, events: Sender<Event>, alive: Arc<AtomicBool
 }
 
 fn load_catalog(environment: &Environment, events: &Sender<Event>, alive: &AtomicBool) {
-    match AppCatalog::load(environment) {
+    let policy = clarion_xdg::cache::CachePolicy::from_env(environment);
+    match AppCatalog::load_with_cache(environment, policy.cache()) {
         Ok(catalog) => emit(events, Event::Catalog(catalog), alive),
         Err(error) => emit(
             events,
@@ -772,11 +773,7 @@ fn perform(
                 !action.is_empty() && action.len() <= 128,
                 "Invalid desktop action"
             );
-            clarion_launcher::launch::launch_desktop_action(
-                &path,
-                &action,
-                &options.environment,
-            )?;
+            clarion_launcher::launch::launch_desktop_action(&path, &action, &options.environment)?;
         }
         Command::LaunchDesktopWithPaths(path, files) => {
             anyhow::ensure!(
@@ -959,11 +956,7 @@ fn perform(
             // old ceiling back over it.
             let epoch = charge_epoch.fetch_add(1, Ordering::SeqCst) + 1;
             let limit = battery_snapshot(Path::new("/sys/class/power_supply")).charge_limit;
-            emit(
-                events,
-                Event::BatteryChargeLimit { limit, epoch },
-                alive,
-            );
+            emit(events, Event::BatteryChargeLimit { limit, epoch }, alive);
             result?;
         }
         Command::RefreshCatalog => load_catalog(&options.environment, events, alive),
@@ -1012,12 +1005,7 @@ fn power_profile_snapshot(
     if let Some(snapshot) = crate::power::sysfs_snapshot(root) {
         return snapshot;
     }
-    match run_tool(
-        "powerprofilesctl",
-        &["list"],
-        environment,
-        TOOL_TIMEOUT,
-    ) {
+    match run_tool("powerprofilesctl", &["list"], environment, TOOL_TIMEOUT) {
         Ok(text) => crate::power::parse_powerprofilesctl_list(&text),
         Err(_) => (None, Vec::new()),
     }
@@ -1148,7 +1136,10 @@ fn report_failure(
     path: &Path,
     error: &anyhow::Error,
 ) -> Result<()> {
-    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
     let body = format!("{name}：{error:#}");
     run_tool(
         "notify-send",
@@ -1169,8 +1160,8 @@ fn report_failure(
 /// Resolve the application registered for `path`'s content type, without
 /// consulting the `file:` scheme handler that `gio open` would use.
 fn default_desktop_file(path: &Path, environment: &Environment) -> Option<PathBuf> {
-    let mime = mime_guess::from_path(path).first_raw()?;
-    let id = default_handler_id(mime, environment)?;
+    let mime = clarion_file_meta::raw_mime(path)?;
+    let id = default_handler_id(&mime, environment)?;
     resolve_desktop_file(&id, environment)
 }
 
@@ -1192,54 +1183,15 @@ fn parse_default_handler(output: &str) -> Option<String> {
 /// addressed with the directory separator folded into a hyphen, e.g.
 /// `applications/foo/bar.desktop` becomes `foo-bar.desktop`.
 fn resolve_desktop_file(id: &str, environment: &Environment) -> Option<PathBuf> {
-    if id.contains('/') || id.contains('\\') || id == "." || id == ".." || !id.ends_with(".desktop")
-    {
-        return None;
-    }
-    let mut roots = Vec::new();
-    if let Some(data_home) = environment.get("XDG_DATA_HOME") {
-        roots.push(PathBuf::from(data_home));
-    } else if let Some(home) = environment.get("HOME") {
-        roots.push(PathBuf::from(home).join(".local/share"));
-    }
-    let data_dirs = environment
-        .get("XDG_DATA_DIRS")
-        .map(String::as_str)
-        .unwrap_or("/usr/local/share:/usr/share");
-    roots.extend(
-        data_dirs
-            .split(':')
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from),
-    );
-    roots
-        .into_iter()
-        .find_map(|root| desktop_file_in(&root.join("applications"), id))
+    let id = clarion_app_catalog::entry::DesktopId::parse(id)?;
+    let roots = clarion_xdg::PlatformDirs::from_env(environment).data_roots("applications");
+    clarion_app_catalog::entry::find(&id, &roots)
 }
 
+#[cfg(test)]
 fn desktop_file_in(applications: &Path, id: &str) -> Option<PathBuf> {
-    let direct = applications.join(id);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    let mut pending = vec![(applications.to_path_buf(), String::new())];
-    while let Some((directory, prefix)) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if file_type.is_dir() {
-                pending.push((entry.path(), format!("{prefix}{name}-")));
-            } else if format!("{prefix}{name}") == id {
-                return Some(entry.path());
-            }
-        }
-    }
-    None
+    let id = clarion_app_catalog::entry::DesktopId::parse(id)?;
+    clarion_app_catalog::entry::find(&id, &[applications.to_path_buf()])
 }
 
 fn run_tool(
@@ -1429,7 +1381,8 @@ fn system_worker(
             hardware.trash_full = data
                 .and_then(|data| fs::read_dir(data.join("Trash/files")).ok())
                 .is_some_and(|mut files| files.next().is_some());
-            hardware.media = media_snapshot(&options.environment, &mut media_art_cache).map(Box::new);
+            hardware.media =
+                media_snapshot(&options.environment, &mut media_art_cache).map(Box::new);
             *hardware.network = network_snapshot(&options.environment);
             hardware_due = Instant::now() + Duration::from_secs(3);
         }
@@ -1525,28 +1478,15 @@ fn media_art(url: &str, environment: &Environment) -> Option<Vec<u8>> {
     let thumbnail = image.thumbnail(256, 256);
     let mut png = Vec::new();
     thumbnail
-        .write_to(
-            &mut std::io::Cursor::new(&mut png),
-            image::ImageFormat::Png,
-        )
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .ok()?;
     Some(png)
 }
 
 fn fetch_remote_art(url: &str, environment: &Environment) -> Option<Vec<u8>> {
-    let path = std::env::temp_dir().join(format!(
-        "clarion-media-art-{}.img",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("clarion-media-art-{}.img", std::process::id()));
     let status = ProcessCommand::new("curl")
-        .args([
-            "-sL",
-            "--max-time",
-            "3",
-            "--max-filesize",
-            "8388608",
-            "-o",
-        ])
+        .args(["-sL", "--max-time", "3", "--max-filesize", "8388608", "-o"])
         .arg(&path)
         .arg("--")
         .arg(url)
@@ -1643,7 +1583,8 @@ fn network_snapshot(environment: &Environment) -> NetworkSnapshot {
     snapshot
 }
 
-fn parse_volume(value: &str) -> Option<f64> {    value
+fn parse_volume(value: &str) -> Option<f64> {
+    value
         .strip_prefix("Volume:")?
         .split_whitespace()
         .next()?
@@ -1822,9 +1763,7 @@ fn set_battery_charge_limit(root: &Path, limit: u8) -> Result<()> {
         }
     }
     match last_error {
-        Some((path, error)) => {
-            Err(error).with_context(|| format!("无法写入 {}", path.display()))
-        }
+        Some((path, error)) => Err(error).with_context(|| format!("无法写入 {}", path.display())),
         None => bail!("当前系统不支持电池充电阈值调节"),
     }
 }
@@ -1940,18 +1879,24 @@ impl CommandServer {
                             {
                                 Some(command) => {
                                     let command = command.trim();
-                                    if let Some(payload) = command.strip_prefix("preferences-patch ") {
+                                    if let Some(payload) =
+                                        command.strip_prefix("preferences-patch ")
+                                    {
                                         match serde_json::from_str::<serde_json::Value>(payload) {
                                             Ok(patch) if patch.is_object() => {
-                                                emit(&events, Event::PreferencesPatch(patch), &alive);
+                                                emit(
+                                                    &events,
+                                                    Event::PreferencesPatch(patch),
+                                                    &alive,
+                                                );
                                                 let _ = stream.write_all(b"ok\n");
                                             }
                                             _ => {
-                                                let _ =
-                                                    stream.write_all(b"invalid-patch\n");
+                                                let _ = stream.write_all(b"invalid-patch\n");
                                             }
                                         }
-                                    } else if let Some(payload) = command.strip_prefix("set-wallpaper ")
+                                    } else if let Some(payload) =
+                                        command.strip_prefix("set-wallpaper ")
                                     {
                                         match serde_json::from_str::<String>(payload) {
                                             Ok(path)
@@ -1966,8 +1911,7 @@ impl CommandServer {
                                                 let _ = stream.write_all(b"ok\n");
                                             }
                                             _ => {
-                                                let _ = stream
-                                                    .write_all(b"invalid-wallpaper\n");
+                                                let _ = stream.write_all(b"invalid-wallpaper\n");
                                             }
                                         }
                                     } else if PANEL_COMMANDS.contains(&command) {

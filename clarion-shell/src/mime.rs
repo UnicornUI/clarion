@@ -1,50 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Match dropped paths against the MIME types an application declares.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use clarion_launcher::catalog::{AppCatalog, DesktopApp};
+use clarion_app_catalog::{AppCatalog, DesktopApp};
 
 use crate::app::OpenWithApp;
 
 pub fn path_mime(path: &Path) -> Option<String> {
-    if path.as_os_str().as_encoded_bytes().contains(&0) {
-        return None;
-    }
-    if fs::metadata(path)
-        .ok()
-        .is_some_and(|metadata| metadata.is_dir())
-    {
-        return Some("inode/directory".into());
-    }
-    Some(
-        mime_guess::from_path(path)
-            .first_raw()
-            .unwrap_or("application/octet-stream")
-            .to_ascii_lowercase(),
-    )
+    clarion_file_meta::path_mime(path)
 }
 
 pub fn app_supports_mime(app: &DesktopApp, mime: &str) -> bool {
-    let mime = mime.to_ascii_lowercase();
-    let (kind, _) = mime.split_once('/').unwrap_or((mime.as_str(), ""));
-    app.mime_types.iter().any(|supported| {
-        let supported = supported.to_ascii_lowercase();
-        supported == mime
-            || supported == "*/*"
-            || (supported.ends_with("/*")
-                && supported
-                    .strip_suffix("/*")
-                    .is_some_and(|prefix| prefix == kind))
-    })
+    clarion_file_meta::app_supports_mime(&app.mime_types, mime)
 }
 
 fn open_with_app(app: &DesktopApp) -> OpenWithApp {
     OpenWithApp {
         name: app.name.clone(),
         desktop_file: app.desktop_file.clone(),
-        icon: app.icon_path.clone(),
+        icon: crate::icons::app_icon(app),
     }
 }
 
@@ -103,10 +78,12 @@ mod tests {
             desktop_file: PathBuf::from("/tmp/test.desktop"),
             keywords: Vec::new(),
             categories: Vec::new(),
-            category: clarion_launcher::catalog::AppCategory::Other,
-            icon_path: None,
+            category: clarion_app_catalog::AppCategory::Other,
             icon_name: None,
             startup_wm_class: None,
+            exec: None,
+            flatpak_id: None,
+            flatpak_renamed_from: None,
             mime_types: mime_types.iter().map(|mime| (*mime).into()).collect(),
             actions: Vec::new(),
         }
@@ -154,9 +131,8 @@ mod tests {
             root.path().join("system").to_string_lossy().into_owned(),
         );
         let catalog = AppCatalog::load(&environment).unwrap();
-        let names = |apps: Vec<OpenWithApp>| {
-            apps.into_iter().map(|app| app.name).collect::<Vec<_>>()
-        };
+        let names =
+            |apps: Vec<OpenWithApp>| apps.into_iter().map(|app| app.name).collect::<Vec<_>>();
         assert_eq!(
             names(installed_apps(&catalog)),
             vec!["Painter".to_string(), "Reader".to_string()]

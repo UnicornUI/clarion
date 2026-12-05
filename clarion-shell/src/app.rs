@@ -11,8 +11,8 @@ use crate::{
     view::{ShellView, SpotlightMenuSnapshot, Surface},
     Options,
 };
+use clarion_app_catalog::{AppCatalog, AppCategory, DesktopApp};
 use clarion_ipc::{Action as CoreAction, DockEdge, DockTarget, MinimizeEffect};
-use clarion_launcher::catalog::{AppCatalog, AppCategory, DesktopApp};
 use clarion_launcher::files::FileHit;
 use clarion_launcher::usage::{unix_millis, LaunchHistory};
 use gpui::{prelude::*, *};
@@ -391,7 +391,7 @@ pub struct ViewState {
     pub dock_hover_tile: bool,
     /// Recently opened documents and projects the click menu offers for its
     /// application, newest first. Empty for every other panel.
-    pub dock_recents: Arc<Vec<crate::recent_documents::RecentDocument>>,
+    pub dock_recents: Arc<Vec<clarion_app_catalog::recent::RecentDocument>>,
     dock_apps: Arc<Vec<DockApp>>,
 }
 impl ViewState {
@@ -524,7 +524,7 @@ pub struct Host {
     /// Whether the pointer still rests on the tile whose preview is open.
     dock_hover_tile: bool,
     /// Recents offered by the open Dock click menu; loaded when it opens.
-    dock_recents: Arc<Vec<crate::recent_documents::RecentDocument>>,
+    dock_recents: Arc<Vec<clarion_app_catalog::recent::RecentDocument>>,
     /// The window that held the keyboard before the modal dialog appeared.
     auth_return: Option<WindowHandle<ShellView>>,
     /// The monitor whose surface dispatched the action currently being
@@ -2709,7 +2709,7 @@ impl Host {
             (Panel::Dock(id), false) => self
                 .catalog
                 .get(id)
-                .map(|app| Arc::new(crate::recent_documents::for_app(app, &self.environment)))
+                .map(|app| Arc::new(clarion_app_catalog::recent::for_app(app, &self.environment)))
                 .unwrap_or_default(),
             _ => Arc::new(Vec::new()),
         };
@@ -2848,7 +2848,7 @@ impl Host {
         self.dock_recents = self
             .catalog
             .get(&id)
-            .map(|app| Arc::new(crate::recent_documents::for_app(app, &self.environment)))
+            .map(|app| Arc::new(clarion_app_catalog::recent::for_app(app, &self.environment)))
             .unwrap_or_default();
         let state = Arc::new(self.snapshot());
         self.menu_opening = true;
@@ -3315,7 +3315,7 @@ impl Host {
                     {
                         themed_dock_icons().get("generic-application.svg").cloned()
                     } else if self.prefs.use_original_icons {
-                        app.and_then(|app| app.icon_path.clone()).or_else(|| {
+                        app.and_then(|app| crate::icons::app_icon(app)).or_else(|| {
                             // A running window the catalog cannot match (a
                             // NoDisplay helper, or a WM class without a desktop
                             // entry) still names its artwork by its app id.
@@ -4232,63 +4232,16 @@ fn synthetic_dock_id(window: &clarion_ipc::Window) -> String {
 /// for `org.gnome.Nautilus.desktop`. Comparing only the desktop file stem
 /// leaves unmatched windows behind, which previously showed as a row of
 /// duplicate generic icons.
-fn window_identifiers(window: &clarion_ipc::Window) -> Vec<String> {
-    let mut identifiers = Vec::new();
-    let Some(raw) = window.app_id.as_deref().filter(|id| !id.is_empty()) else {
-        return identifiers;
-    };
-    let raw = raw.to_ascii_lowercase();
-    identifiers.push(raw.clone());
-    // The trailing dotted component: `org.gnome.Nautilus` -> `nautilus`.
-    if let Some(last) = raw.rsplit('.').next() {
-        if last != raw && !last.is_empty() {
-            identifiers.push(last.to_owned());
-        }
-    }
-    identifiers
-}
-
-fn app_identifiers(id: &str) -> Vec<String> {
-    let stem = id.trim_end_matches(".desktop").to_ascii_lowercase();
-    let mut identifiers = vec![stem.clone()];
-    // Nested directories arrive as `subdir-name.desktop`.
-    if let Some(last) = stem.rsplit('-').next() {
-        if last != stem && !last.is_empty() {
-            identifiers.push(last.to_owned());
-        }
-    }
-    if let Some(last) = stem.rsplit('.').next() {
-        if last != stem && !last.is_empty() {
-            identifiers.push(last.to_owned());
-        }
-    }
-    identifiers
-}
-
 fn window_matches_app(window: &clarion_ipc::Window, app: &DesktopApp) -> bool {
-    if window_matches_app_id(window, &app.id) {
-        return true;
-    }
-    // Electron, KDE and other toolkits report their own WM class instead of
-    // the desktop file id; the desktop entry names it in `StartupWMClass`.
-    app.startup_wm_class.as_deref().is_some_and(|wm_class| {
-        !wm_class.is_empty() && {
-            let app_ids = app_identifiers(wm_class);
-            matches_window_identifiers(window, &app_ids)
-        }
-    })
+    clarion_app_catalog::identity::matches_window(
+        window.app_id.as_deref(),
+        &app.id,
+        app.startup_wm_class.as_deref(),
+    )
 }
 
 fn window_matches_app_id(window: &clarion_ipc::Window, id: &str) -> bool {
-    let app_ids = app_identifiers(id);
-    matches_window_identifiers(window, &app_ids)
-}
-
-fn matches_window_identifiers(window: &clarion_ipc::Window, app_ids: &[String]) -> bool {
-    let window_ids = window_identifiers(window);
-    window_ids
-        .iter()
-        .any(|window_id| app_ids.iter().any(|app_id| app_id == window_id))
+    clarion_app_catalog::identity::matches_window(window.app_id.as_deref(), id, None)
 }
 
 fn dock_icon_name(id: &str, category: Option<AppCategory>) -> &'static str {

@@ -22,6 +22,7 @@ use clarion_settings_core::config_manager::ConfigManager;
 use clarion_settings_core::ipc::Connection;
 use clarion_ipc::Transform;
 use clarion_settings_core::output_settings::{OutputSettings, VrrMode};
+use clarion_theme::families::ThemeFamily;
 use gpui::prelude::*;
 use gpui::{
     div, fill, img, linear_color_stop, linear_gradient, point, px, rgb, rgba, size, AnyElement,
@@ -151,29 +152,6 @@ impl TextKey {
             Self::IdleLockCommand => "例如 hyprlock",
             Self::ScreenshotPath => "~/Pictures/Screenshots/%Y-%m-%d.png",
             Self::XwaylandPath => "xwayland-satellite",
-        }
-    }
-}
-
-#[derive(Clone)]
-struct ThemeFamily {
-    name: String,
-    light: Option<String>,
-    dark: Option<String>,
-}
-
-impl ThemeFamily {
-    fn variant(&self, dark: bool) -> String {
-        if dark {
-            self.dark
-                .clone()
-                .or_else(|| self.light.clone())
-                .unwrap_or_else(|| self.name.clone())
-        } else {
-            self.light
-                .clone()
-                .or_else(|| self.dark.clone())
-                .unwrap_or_else(|| self.name.clone())
         }
     }
 }
@@ -983,7 +961,7 @@ impl SettingsApp {
         });
         // Compositor-owned settings live in config.kdl; load a snapshot so the
         // window/layout/input pages start from what is really running.
-        let facts = crate::system_info::SystemFacts::collect(&environment);
+        let facts = crate::system_info::SystemFacts::collect_with_probes(&environment);
         let (commons, commons_error) = match ConfigManager::new()
             .and_then(|manager| CommonSettings::read(&manager))
         {
@@ -1010,19 +988,19 @@ impl SettingsApp {
         let system_theme = read_gtk_setting(&environment, "gtk-theme-name").unwrap_or_default();
         let icon_theme =
             read_gtk_setting(&environment, "gtk-icon-theme-name").unwrap_or_default();
-        let system_themes = theme_families(
-            installed_system_themes(&environment, &system_theme),
+        let system_themes = clarion_theme::families::families(
+            clarion_theme::families::system_themes(&environment, &system_theme),
             true,
         );
         let icon_themes =
-            theme_families(installed_icon_themes(&environment, &icon_theme), true);
-        let cursor_themes = theme_families(
-            installed_cursor_themes(&environment, &commons.cursor_theme),
+            clarion_theme::families::families(clarion_theme::families::icon_themes(&environment, &icon_theme), true);
+        let cursor_themes = clarion_theme::families::families(
+            clarion_theme::families::cursor_themes(&environment, &commons.cursor_theme),
             false,
         );
-        let system_theme_family = family_for(&system_theme, &system_themes);
-        let icon_theme_family = family_for(&icon_theme, &icon_themes);
-        let cursor_theme_family = family_for(&commons.cursor_theme, &cursor_themes);
+        let system_theme_family = clarion_theme::families::family_for(&system_theme, &system_themes);
+        let icon_theme_family = clarion_theme::families::family_for(&icon_theme, &icon_themes);
+        let cursor_theme_family = clarion_theme::families::family_for(&commons.cursor_theme, &cursor_themes);
         let app = Self {
             pane: Pane::Overview,
             committed: prefs.clone(),
@@ -3363,7 +3341,7 @@ impl SettingsApp {
     }
 
     fn open_editor_chooser(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        let apps = discover_editors();
+        let apps = discover_editors(&self.environment);
         if apps.is_empty() {
             self.open_file(path, cx);
             return;
@@ -8224,47 +8202,8 @@ fn rgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     (hue, if max == 0. { 0. } else { delta / max }, max)
 }
 
-fn gtk_config_dir(environment: &HashMap<String, String>) -> Option<PathBuf> {
-    environment
-        .get("XDG_CONFIG_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            environment
-                .get("HOME")
-                .filter(|value| !value.is_empty())
-                .map(|home| PathBuf::from(home).join(".config"))
-        })
-}
-
-fn gtk_settings_paths(environment: &HashMap<String, String>) -> Vec<PathBuf> {
-    let Some(config) = gtk_config_dir(environment) else {
-        return Vec::new();
-    };
-    vec![
-        config.join("gtk-4.0/settings.ini"),
-        config.join("gtk-3.0/settings.ini"),
-    ]
-}
-
 fn read_gtk_setting(environment: &HashMap<String, String>, key: &str) -> Option<String> {
-    for path in gtk_settings_paths(environment) {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        for line in text.lines() {
-            let Some((name, value)) = line.split_once('=') else {
-                continue;
-            };
-            if name.trim() == key {
-                let value = value.trim().trim_matches('"').trim();
-                if !value.is_empty() {
-                    return Some(value.to_owned());
-                }
-            }
-        }
-    }
-    None
+    clarion_theme::gtk_value(environment, "Settings", key)
 }
 
 fn write_gtk_setting(
@@ -8272,251 +8211,12 @@ fn write_gtk_setting(
     key: &str,
     value: &str,
 ) -> std::io::Result<()> {
-    for path in gtk_settings_paths(environment) {
-        let existing = std::fs::read_to_string(&path).unwrap_or_default();
-        let mut lines = Vec::new();
-        let mut replaced = false;
-        if existing.trim().is_empty() {
-            lines.push("[Settings]".to_owned());
-        }
-        for line in existing.lines() {
-            let matches = line
-                .split_once('=')
-                .is_some_and(|(name, _)| name.trim() == key);
-            if matches {
-                lines.push(format!("{key}={value}"));
-                replaced = true;
-            } else {
-                lines.push(line.to_owned());
-            }
-        }
-        if !replaced {
-            lines.push(format!("{key}={value}"));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&path, format!("{}\n", lines.join("\n")))?;
-    }
-    Ok(())
-}
-
-fn data_dir_roots(environment: &HashMap<String, String>, leaf: &str) -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Some(home) = environment.get("HOME").filter(|value| !value.is_empty()) {
-        let home = PathBuf::from(home);
-        roots.push(home.join(".local/share").join(leaf));
-        if leaf == "icons" {
-            roots.push(home.join(".icons"));
-        }
-        if leaf == "themes" {
-            roots.push(home.join(".themes"));
-        }
-    }
-    let data_dirs = environment
-        .get("XDG_DATA_DIRS")
-        .filter(|value| !value.is_empty())
-        .map(|value| value.split(':').map(PathBuf::from).collect::<Vec<_>>())
-        .unwrap_or_else(|| vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")]);
-    for dir in data_dirs {
-        roots.push(dir.join(leaf));
-    }
-    roots
-}
-
-fn installed_system_themes(
-    environment: &HashMap<String, String>,
-    current: &str,
-) -> Vec<String> {
-    let mut themes = BTreeSet::new();
-    for root in data_dir_roots(environment, "themes") {
-        let Ok(entries) = std::fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            if !path.join("gtk-3.0").is_dir() && !path.join("gtk-4.0").is_dir() {
-                continue;
-            }
-            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-                themes.insert(name.to_owned());
-            }
-        }
-    }
-    if !current.is_empty() {
-        themes.insert(current.to_owned());
-    }
-    themes.into_iter().collect()
-}
-
-fn theme_families(names: Vec<String>, require_variant: bool) -> Vec<ThemeFamily> {
-    let mut map: std::collections::BTreeMap<
-        String,
-        (Option<String>, Option<String>, Option<String>, Option<String>),
-    > = std::collections::BTreeMap::new();
-    for name in names {
-        let lower = name.to_lowercase();
-        let (key, kind) = if let Some(stem) = lower.strip_suffix("-dark") {
-            (stem.to_owned(), 2)
-        } else if let Some(stem) = lower.strip_suffix("_dark") {
-            (stem.to_owned(), 2)
-        } else if let Some(stem) = lower.strip_suffix("-light") {
-            (stem.to_owned(), 1)
-        } else if let Some(stem) = lower.strip_suffix("_light") {
-            (stem.to_owned(), 1)
-        } else {
-            (lower.clone(), 0)
-        };
-        let entry = map.entry(key).or_default();
-        match kind {
-            0 => entry.0 = Some(name),
-            1 => {
-                entry.1 = Some(name.clone());
-                if entry.3.is_none() {
-                    entry.3 = Some(name[..name.len() - 6].to_owned());
-                }
-            }
-            2 => {
-                entry.2 = Some(name.clone());
-                if entry.3.is_none() {
-                    entry.3 = Some(name[..name.len() - 5].to_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut families = map
-        .into_iter()
-        .filter_map(|(key, (base, light, dark, stem))| {
-            let has_variant = light.is_some() || dark.is_some();
-            if require_variant && !has_variant {
-                return None;
-            }
-            let name = base
-                .clone()
-                .or(stem)
-                .unwrap_or_else(|| key.clone())
-                .trim()
-                .to_owned();
-            let light = light.or(base);
-            Some(ThemeFamily { name, light, dark })
-        })
-        .collect::<Vec<_>>();
-    families.sort_by(|left, right| {
-        left.name
-            .to_lowercase()
-            .cmp(&right.name.to_lowercase())
-            .then_with(|| left.name.cmp(&right.name))
-    });
-    families.dedup_by(|left, right| left.name.eq_ignore_ascii_case(&right.name));
-    families
-}
-
-fn family_for(current: &str, families: &[ThemeFamily]) -> String {
-    if current.is_empty() {
-        return String::new();
-    }
-    families
-        .iter()
-        .find(|family| {
-            family.name.eq_ignore_ascii_case(current)
-                || family
-                    .light
-                    .as_deref()
-                    .is_some_and(|value| value.eq_ignore_ascii_case(current))
-                || family
-                    .dark
-                    .as_deref()
-                    .is_some_and(|value| value.eq_ignore_ascii_case(current))
-        })
-        .map(|family| family.name.clone())
-        .unwrap_or_else(|| current.to_owned())
-}
-
-fn installed_icon_themes(environment: &HashMap<String, String>, current: &str) -> Vec<String> {
-    let mut themes = BTreeSet::new();
-    for root in data_dir_roots(environment, "icons") {
-        let Ok(entries) = std::fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.join("index.theme").is_file() {
-                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-                    themes.insert(name.to_owned());
-                }
-            }
-        }
-    }
-    if !current.is_empty() {
-        themes.insert(current.to_owned());
-    }
-    themes.into_iter().collect()
-}
-
-fn installed_cursor_themes(environment: &HashMap<String, String>, current: &str) -> Vec<String> {
-    let mut themes = BTreeSet::new();
-    for root in data_dir_roots(environment, "icons") {
-        let Ok(entries) = std::fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.join("cursors").is_dir() {
-                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-                    themes.insert(name.to_owned());
-                }
-            }
-        }
-    }
-    if !current.is_empty() {
-        themes.insert(current.to_owned());
-    }
-    themes.into_iter().collect()
+    clarion_theme::set_gtk_value(environment, key, value)
 }
 
 fn wallpaper_state(environment: &HashMap<String, String>) -> (Option<PathBuf>, Vec<PathBuf>) {
-    let Ok(directory) = clarion_preferences::config_directory(environment) else {
-        return (None, Vec::new());
-    };
-    let Ok(bytes) = std::fs::read(directory.join("wallpaper.json")) else {
-        return (None, Vec::new());
-    };
-    let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return (None, Vec::new());
-    };
-    let valid = |value: &str| {
-        let path = PathBuf::from(value);
-        path.is_file().then_some(path)
-    };
-    let current = json
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .and_then(valid);
-    let mut history = Vec::new();
-    if let Some(current) = &current {
-        history.push(current.clone());
-    }
-    for entry in json
-        .get("history")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(path) = entry.as_str().and_then(valid) else {
-            continue;
-        };
-        if history.len() >= 6 {
-            break;
-        }
-        if !history.contains(&path) {
-            history.push(path);
-        }
-    }
-    (current.or_else(|| history.first().cloned()), history)
+    let state = clarion_preferences::wallpaper::existing(environment, 6);
+    (state.current, state.history)
 }
 
 struct WallpaperThumb {
@@ -8768,41 +8468,52 @@ fn vrr_label(key: &str) -> &'static str {
     }
 }
 
-const EDITORS: [(&str, &str); 14] = [
-    ("gnome-text-editor", "文本编辑器"),
-    ("kate", "Kate"),
-    ("gedit", "gedit"),
-    ("code", "Visual Studio Code"),
-    ("codium", "VSCodium"),
-    ("mousepad", "Mousepad"),
-    ("pluma", "Pluma"),
-    ("xed", "Xed"),
-    ("geany", "Geany"),
-    ("kwrite", "KWrite"),
-    ("featherpad", "FeatherPad"),
-    ("leafpad", "Leafpad"),
-    ("sublime_text", "Sublime Text"),
-    ("zed", "Zed"),
-];
-
-fn discover_editors() -> Vec<EditorApp> {
-    let Some(path) = std::env::var_os("PATH") else {
+fn discover_editors(environment: &HashMap<String, String>) -> Vec<EditorApp> {
+    let cache = clarion_xdg::cache::CachePolicy::from_env(environment)
+        .cache()
+        .cloned();
+    let Ok(catalog) = clarion_app_catalog::AppCatalog::load_with_cache(environment, cache.as_ref())
+    else {
         return Vec::new();
     };
-    let dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path).collect();
-    EDITORS
-        .iter()
-        .filter_map(|(binary, name)| {
-            let exec = dirs
+    let Some(path) = environment.get("PATH") else {
+        return Vec::new();
+    };
+    let dirs: Vec<std::path::PathBuf> =
+        std::env::split_paths(std::ffi::OsStr::new(path)).collect();
+    let mut apps: Vec<EditorApp> = Vec::new();
+    for app in catalog.apps() {
+        let is_editor = app
+            .categories
+            .iter()
+            .any(|category| category.eq_ignore_ascii_case("TextEditor"))
+            || app
+                .mime_types
                 .iter()
-                .map(|dir| dir.join(binary))
-                .find(|candidate| candidate.is_file())?;
-            Some(EditorApp {
-                name: (*name).to_owned(),
-                exec,
-            })
-        })
-        .collect()
+                .any(|mime| mime.eq_ignore_ascii_case("text/plain") || mime.starts_with("text/"));
+        if !is_editor {
+            continue;
+        }
+        let Some(program) = app.exec_program() else {
+            continue;
+        };
+        let Some(exec) = dirs
+            .iter()
+            .map(|dir| dir.join(&program))
+            .find(|candidate| candidate.is_file())
+        else {
+            continue;
+        };
+        if apps.iter().any(|known| known.exec == exec) {
+            continue;
+        }
+        apps.push(EditorApp {
+            name: app.name.clone(),
+            exec,
+        });
+    }
+    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    apps
 }
 
 fn short_path(path: &str) -> String {
@@ -8838,7 +8549,7 @@ mod tests {
             "Colloid-Dark".to_owned(),
             "Papirus".to_owned(),
         ];
-        let filtered = theme_families(names.clone(), true);
+        let filtered = clarion_theme::families::families(names.clone(), true);
         let listed = filtered
             .iter()
             .map(|family| family.name.as_str())
@@ -8850,11 +8561,11 @@ mod tests {
         let colloid = filtered.iter().find(|family| family.name == "Colloid").unwrap();
         assert_eq!(colloid.variant(true), "Colloid-Dark");
         assert_eq!(colloid.variant(false), "Colloid-Light");
-        assert_eq!(family_for("Adwaita-dark", &filtered), "Adwaita");
-        assert_eq!(family_for("Colloid-Light", &filtered), "Colloid");
-        assert_eq!(family_for("Unknown", &filtered), "Unknown");
+        assert_eq!(clarion_theme::families::family_for("Adwaita-dark", &filtered), "Adwaita");
+        assert_eq!(clarion_theme::families::family_for("Colloid-Light", &filtered), "Colloid");
+        assert_eq!(clarion_theme::families::family_for("Unknown", &filtered), "Unknown");
 
-        let all = theme_families(names, false);
+        let all = clarion_theme::families::families(names, false);
         assert!(all.iter().any(|family| family.name == "Plain"));
         assert!(all.iter().any(|family| family.name == "Papirus"));
     }
@@ -8893,9 +8604,9 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(root.path().join(".icons/TestCursor/cursors")).unwrap();
-        assert!(installed_system_themes(&environment, "NewTheme").contains(&"TestTheme".into()));
-        assert!(installed_icon_themes(&environment, "NewIcons").contains(&"TestIcons".into()));
-        assert!(installed_cursor_themes(&environment, "NewCursor").contains(&"TestCursor".into()));
+        assert!(clarion_theme::families::system_themes(&environment, "NewTheme").contains(&"TestTheme".into()));
+        assert!(clarion_theme::families::icon_themes(&environment, "NewIcons").contains(&"TestIcons".into()));
+        assert!(clarion_theme::families::cursor_themes(&environment, "NewCursor").contains(&"TestCursor".into()));
     }
 
     #[test]

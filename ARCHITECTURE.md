@@ -12,8 +12,11 @@ ownership. Bar, Dock and panels share state and services across outputs.
 The compositor remains the owner of desktop policy, background effects and
 output presentation; the Shell does not borrow compositor GPU resources.
 
-`clarion-launcher` is a shared library for the XDG app catalog, icon resolution,
-Desktop Entry activation and view preferences. Apps is an integrated Shell
+`crates/clarion-launcher` is a shared library for palette search, launcher session state,
+commands, usage history and Desktop Entry activation. The XDG application catalog
+and icon resolution now live in `crates/clarion-app-catalog` and
+`crates/clarion-theme`; library crates live under `crates/`, while only the
+compositor, Shell, Settings and visual-test binaries stay at the workspace root. Apps is an integrated Shell
 panel, so opening it does not create a second launcher process or use a separate
 launcher socket. The Shell command socket remains compatible with
 `clarion-shell-msg` and legacy Realand names. A release contains the Shell binary
@@ -26,19 +29,31 @@ evidence and do not establish current native Shell correctness.
 
 | Module | Owns | Must not own |
 | --- | --- | --- |
-| `clarion-core` | Window and space identity, focus, layout policies, interaction state | Wayland objects, renderers, event loop |
-| `clarion-motion` | Curves, springs, trajectories, rate clock, overscroll mathematics | Desktop model, GPU, protocol |
-| `clarion-timing` | Per-output presentation prediction, budget, scheduling transitions | Renderer, protocol, desktop model |
-| `clarion-scene` | Immutable composition pass order and privacy routes | Renderer, client buffers, desktop model |
+| `crates/clarion-core` | Window and space identity, focus, layout policies, interaction state | Wayland objects, renderers, event loop |
+| `crates/clarion-motion` | Curves, springs, trajectories, rate clock, overscroll mathematics | Desktop model, GPU, protocol |
+| `crates/clarion-timing` | Per-output presentation prediction, budget, scheduling transitions | Renderer, protocol, desktop model |
+| `crates/clarion-scene` | Immutable composition pass order and privacy routes | Renderer, client buffers, desktop model |
 | `src/scene` | Output-specific composition views, render elements, effect lifecycle | Full compositor owner, event-loop access, input dispatch |
 | `src/platform` | Input/protocol/device translation, asynchronous completion delivery | A second desktop policy engine |
 | `src/backend` | DRM/KMS, nested and headless output submission | Full desktop, focus, layout or input access |
 | `src/render_helpers/vulkan` | Native Vulkan resources, pipelines, imports and retirement | Desktop and input policy |
 | `src/render_helpers/vulkan/lifecycle` | Bounded worker registration, GPU leases and process exit barriers | Desktop objects, frame scheduling or renderer ownership |
-| `clarion-ipc` | Versioned requests, responses and diagnostics | Desktop implementation |
-| `clarion-config` | Configuration decoding, schema and identity migration | Device ownership |
+| `crates/clarion-ipc` | Versioned requests, responses and diagnostics | Desktop implementation |
+| `crates/clarion-config` | Configuration decoding, schema and identity migration | Device ownership |
+| `crates/clarion-xdg` | XDG directories, user dirs, safe config IO and validated cache envelopes | Desktop policy, UI, rendering |
+| `crates/clarion-file-meta` | File MIME, xdg tags and freedesktop thumbnail lookup | Icon painting, application catalog |
+| `crates/clarion-theme` | Theme selection, GTK settings, icon/cursor resolution and theme index cache | Icon rasterization, UI painting |
+| `crates/clarion-app-catalog` | Installed applications, Open With, Desktop Entry parsing, app/window identity, recent documents (optional feature) and per-file stamped cache | Shell windows, UI models, launching |
+| `crates/clarion-system-info` | Linux machine facts shared by Shell and Settings | Hardware polling, UI |
 | `clarion-shell`, `clarion-settings` | Desktop UI and configuration UI | Compositor core ownership |
-| `clarion-launcher` | Apps catalog, icons, launch policy and view preference library | Shell windows, service lifetime, compositor GPU resources |
+| `crates/clarion-launcher` | Palette search, session, commands, usage history, file helpers and the launch module | Shell windows, service lifetime, compositor GPU resources |
+
+The `crates/` libraries are toolkit-independent desktop lookups. They never own
+GPUI, Wayland or compositor state; callers inject the environment and choose a
+cache policy. Derived indexes (theme and application caches) carry schema,
+algorithm, semantic-input and source-stamp metadata and are rebuilt on any
+mismatch. `clarion-preferences` owns the shared `wallpaper.json` state; the
+launcher's configuration namespace now delegates to `clarion-xdg`.
 
 ```mermaid
 flowchart TD

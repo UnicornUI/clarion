@@ -13,13 +13,14 @@
 //! offering dead entries.
 use super::*;
 use crate::file_icons::{self, FileKind};
+use clarion_app_catalog::{AppCategory, DesktopApp};
 use clarion_launcher::actions::{self, PaletteAction};
-use clarion_launcher::catalog::{AppCategory, DesktopApp};
 use clarion_launcher::commands::{self, Command, CommandKind, ResolveError};
-use clarion_launcher::search::{ranked_apps, AppOrder};
+use clarion_launcher::search::ranked_apps;
 use clarion_launcher::session::{Mode, Route, SavedStyles, Session, Tool};
 use clarion_launcher::usage::unix_millis;
 use clarion_launcher::web;
+use clarion_preferences::AppOrder;
 
 /// One-list-row height and the gutter under it. Application and command rows
 /// share the rhythm, including the pixel-based keyboard scroll maths.
@@ -1618,9 +1619,8 @@ impl ShellView {
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_, _, cx| {
-                        let _ = view.update(cx, |view, cx| {
-                            view.palette_toggle_file_filter(filter, cx)
-                        });
+                        let _ =
+                            view.update(cx, |view, cx| view.palette_toggle_file_filter(filter, cx));
                     })
                     .child(menu_text(
                         filter.title().to_owned(),
@@ -1836,10 +1836,7 @@ impl ShellView {
         const COPY: (&str, &str) = ("edit-copy-symbolic", "clipboard.svg");
         const DELETE: (&str, &str) = ("user-trash-symbolic", "menu-trash.svg");
         const LAYOUT: (&str, &str) = ("view-grid-symbolic", "grid.svg");
-        const WALLPAPER: (&str, &str) = (
-            "preferences-desktop-wallpaper-symbolic",
-            "wallpaper.svg",
-        );
+        const WALLPAPER: (&str, &str) = ("preferences-desktop-wallpaper-symbolic", "wallpaper.svg");
         const RUN: (&str, &str) = ("system-run-symbolic", "terminal.svg");
         const WEB: (&str, &str) = ("web-browser-symbolic", "safari.svg");
 
@@ -1923,7 +1920,11 @@ impl ShellView {
                 items.extend([
                     palette_action_item(
                         "spotlight-action-pin",
-                        if entry.pinned { "取消置顶" } else { "置顶" },
+                        if entry.pinned {
+                            "取消置顶"
+                        } else {
+                            "置顶"
+                        },
                         "",
                         PIN,
                         SpotlightActionKind::PinClipboard(entry.id.clone()),
@@ -2249,16 +2250,12 @@ impl ShellView {
                 let _ = trigger_view.update(cx, |view, cx| view.spotlight_toggle_actions(cx));
             })
             .child(self.glyph(&actions_icon, 13., p))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .child(menu_text(
-                        "快捷操作".to_owned(),
-                        FontWeight::SEMIBOLD,
-                        if open { p.accent } else { p.fg },
-                        cx,
-                    )),
-            )
+            .child(div().text_size(px(11.)).child(menu_text(
+                "快捷操作".to_owned(),
+                FontWeight::SEMIBOLD,
+                if open { p.accent } else { p.fg },
+                cx,
+            )))
             .child(
                 div()
                     .h(px(16.))
@@ -2271,7 +2268,12 @@ impl ShellView {
                         div()
                             .text_size(px(10.))
                             .text_color(p.muted)
-                            .child(menu_text("Ctrl B".to_owned(), FontWeight::NORMAL, p.muted, cx)),
+                            .child(menu_text(
+                                "Ctrl B".to_owned(),
+                                FontWeight::NORMAL,
+                                p.muted,
+                                cx,
+                            )),
                     ),
             );
 
@@ -2405,8 +2407,9 @@ impl ShellView {
             })
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                let _ =
-                    view.update(cx, |view, cx| view.spotlight_commit_action(index, &state, cx));
+                let _ = view.update(cx, |view, cx| {
+                    view.spotlight_commit_action(index, &state, cx)
+                });
             })
             .into_any_element()
     }
@@ -2457,7 +2460,7 @@ impl ShellView {
             let row_selector = format!("spotlight-app-{id}");
             let name = app.name.clone();
             let generic = app.generic_name.clone();
-            let icon = app.icon_path.clone();
+            let icon = crate::icons::app_icon(app);
             let context = id.clone();
             let h = self.host.clone();
             list = list.child(
@@ -2604,7 +2607,7 @@ impl ShellView {
             let context = id.clone();
             let selector = format!("spotlight-tile-{id}");
             let name = app.name.clone();
-            let icon = app.icon_path.clone();
+            let icon = crate::icons::app_icon(app);
             let h = self.host.clone();
             row = row.child(
                 div().flex_1().min_w_0().flex().justify_center().child(
@@ -2807,8 +2810,8 @@ impl ShellView {
                 "pdf" | "doc" | "docx" | "odt" | "xls" | "xlsx" | "ppt" | "pptx" => {
                     ("x-office-document-symbolic", "generic-document.svg")
                 }
-                "txt" | "md" | "rs" | "toml" | "json" | "yaml" | "yml" | "sh" | "py"
-                | "js" | "ts" | "css" | "html" | "xml" | "log" => {
+                "txt" | "md" | "rs" | "toml" | "json" | "yaml" | "yml" | "sh" | "py" | "js"
+                | "ts" | "css" | "html" | "xml" | "log" => {
                     ("text-x-generic-symbolic", "textedit.svg")
                 }
                 _ => ("text-x-generic-symbolic", "generic-document.svg"),
@@ -2821,25 +2824,30 @@ impl ShellView {
     /// same list geometry. A row opens by default; Ctrl+Enter reveals it.
     fn spotlight_files(&self, host: &ViewState, p: Palette, cx: &Context<Self>) -> AnyElement {
         if host.file_searching && host.file_hits.is_empty() {
-            return palette_empty("正在搜索文件", "搜索在主线程之外进行，结果会陆续出现", p, cx);
+            return palette_empty(
+                "正在搜索文件",
+                "搜索在主线程之外进行，结果会陆续出现",
+                p,
+                cx,
+            );
         }
         if let Some(error) = &host.file_search_error {
             return palette_empty("文件搜索失败", error.clone(), p, cx);
         }
         if host.file_query.trim().is_empty() {
-            return palette_empty("搜索文件", "输入文件名或路径片段，Ctrl+Enter 在文件夹中显示", p, cx);
+            return palette_empty(
+                "搜索文件",
+                "输入文件名或路径片段，Ctrl+Enter 在文件夹中显示",
+                p,
+                cx,
+            );
         }
         if host.file_hits.is_empty() {
             return palette_empty("没有匹配的文件", "试试更短的文件名，或搜索父文件夹", p, cx);
         }
         let files = self.palette_files(host);
         if files.is_empty() {
-            return palette_empty(
-                "该类型没有匹配文件",
-                "点击已选中的类型标签取消筛选",
-                p,
-                cx,
-            );
+            return palette_empty("该类型没有匹配文件", "点击已选中的类型标签取消筛选", p, cx);
         }
         let mut list = div().flex().flex_col().gap(px(LIST_GAP)).pb(px(2.));
         for (index, hit) in files.iter().copied().enumerate() {
@@ -2990,7 +2998,9 @@ impl ShellView {
                                     .overflow_hidden()
                                     .bg(p.card)
                                     .relative()
-                                    .when(selected, |preview| preview.border_1().border_color(p.accent))
+                                    .when(selected, |preview| {
+                                        preview.border_1().border_color(p.accent)
+                                    })
                                     .when(is_current, |preview| {
                                         preview.child(
                                             div()
@@ -3003,7 +3013,9 @@ impl ShellView {
                                                 .bg(p.accent)
                                                 .flex()
                                                 .items_center()
-                                                .debug_selector(|| "spotlight-wallpaper-current".to_owned())
+                                                .debug_selector(|| {
+                                                    "spotlight-wallpaper-current".to_owned()
+                                                })
                                                 .child(menu_text(
                                                     "当前".to_owned(),
                                                     FontWeight::BOLD,
@@ -3076,16 +3088,12 @@ impl ShellView {
 
     /// File hits narrowed by the active type tag, in walker order so the
     /// keyboard's selection means the same row across renders.
-    fn palette_files<'a>(
-        &self,
-        host: &'a ViewState,
-    ) -> Vec<&'a clarion_launcher::files::FileHit> {
+    fn palette_files<'a>(&self, host: &'a ViewState) -> Vec<&'a clarion_launcher::files::FileHit> {
         host.file_hits
             .iter()
             .filter(|hit| {
-                self.palette_file_filter.is_none_or(|filter| {
-                    filter.accepts(file_icons::kind(&hit.path, hit.is_dir))
-                })
+                self.palette_file_filter
+                    .is_none_or(|filter| filter.accepts(file_icons::kind(&hit.path, hit.is_dir)))
             })
             .collect()
     }
@@ -3921,18 +3929,14 @@ impl ShellView {
                             .p(px(2.))
                             .flex()
                             .when(on, |track| track.justify_end())
-                            .child(
-                                div()
-                                    .size(px(16.))
-                                    .rounded_full()
-                                    .bg(rgb(0xffffff))
-                                    .shadow(vec![BoxShadow {
-                                        color: p.shadow.opacity(0.35),
-                                        offset: point(px(0.), px(1.)),
-                                        blur_radius: px(2.),
-                                        spread_radius: px(0.),
-                                    }]),
-                            )
+                            .child(div().size(px(16.)).rounded_full().bg(rgb(0xffffff)).shadow(
+                                vec![BoxShadow {
+                                    color: p.shadow.opacity(0.35),
+                                    offset: point(px(0.), px(1.)),
+                                    blur_radius: px(2.),
+                                    spread_radius: px(0.),
+                                }],
+                            ))
                             .into_any_element(),
                         None => div()
                             .text_size(px(11.))
@@ -4015,7 +4019,7 @@ fn human_size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ::core::prelude::v1::test;
+    use core::prelude::v1::test;
 
     use super::*;
 

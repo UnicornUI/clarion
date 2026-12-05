@@ -41,12 +41,10 @@ pub(super) struct History {
 /// Clipboard data is personal, so it lives in the private state tree rather
 /// than the cache or config one.
 pub(super) fn state_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
-        })?;
-    Some(base.join("clarion-shell").join("clipboard"))
+    let environment: std::collections::HashMap<String, String> = std::env::vars().collect();
+    clarion_xdg::clarion_state_dir(&environment)
+        .ok()
+        .map(|dir| dir.join("clipboard"))
 }
 
 /// One entry as it is written to `index.json`. The payload itself lives in the

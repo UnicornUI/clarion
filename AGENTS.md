@@ -7,9 +7,10 @@ Clarion 是 Rust 写的 Wayland compositor + 独立的 macOS 风格桌面 Shell�
 `clarion-shell` 是桌面壳（顶栏、Dock、面板、启动台、通知），两者通过 `clarion-ipc`
 通信。整体边界见 [ARCHITECTURE.md](ARCHITECTURE.md)，以该文档为准。
 
-workspace 成员：`clarion-core`、`clarion-motion`、`clarion-timing`、`clarion-scene`、
-`clarion-config`、`clarion-preferences`、`clarion-ipc`、`clarion-visual-tests`、
-`clarion-settings-core`、`clarion-launcher`、`clarion-settings`、`clarion-shell`。
+workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-shell`、`clarion-settings`、
+`clarion-visual-tests` 留在根目录；其余库 crate（`clarion-core`、`clarion-motion`、
+`clarion-timing`、`clarion-scene`、`clarion-config`、`clarion-preferences`、`clarion-ipc`、
+`clarion-settings-core`、`clarion-launcher` 及查找库）都在 `crates/` 下。
 
 `third_party/` 下是三个上游库的 vendored fork（被 workspace `exclude`，通过根
 `Cargo.toml` 的 `[patch]` 生效）。规模按 2026-11-29 实测（只算 `src/`）：
@@ -35,6 +36,22 @@ workspace 成员：`clarion-core`、`clarion-motion`、`clarion-timing`、`clari
   `third_party/blade-graphics/CLARION_PATCHES.md`；要调换帧数量、present mode 之类的
   底层行为，改这里，不要绕到 gpui 或 Shell 里。
 
+## crates/ 共享查找库（2026-12-04 开始落地）
+
+仓库根的 `crates/*` 是 workspace 成员，放不依赖 GPUI/Wayland/合成器状态的桌面查找库：
+
+- `clarion-xdg`：XDG data/config/state 目录、`user-dirs.dirs` 安全解析、有界读、原子写、ini 编辑，以及带 schema/algorithm/source stamp 的缓存信封。
+- `clarion-file-meta`：路径 MIME、`user.xdg.tags`、freedesktop 缩略图查找（`Thumb::MTime` 校验）。
+- `clarion-theme`：GTK/KDE 主题选择与写回、`index.theme` 图标解析（`Spec`/`Desktop` 两种策略）、cursor 主题搜索/继承。图标查找优先复用各主题目录中的 GTK `icon-theme.cache`（mmap/零拷贝），缓存缺失、过期或损坏时回退目录扫描；不再生成 Clarion 自己的 current.bin 索引。
+- `clarion-app-catalog`：已安装应用模型、Open With、`entry` Desktop Entry 解析模块、`identity` 窗口/最近文档/Flatpak 身份匹配、catalog 逐文件 stamp 缓存（含确定性负结果）、`recent` 最近文档模块；不保存当前主题的 `icon_path`。
+- `clarion-system-info`：`SystemFacts`，shell 与 settings 共用；`collect` 不启动进程，`collect_with_probes` 才跑 `lspci`。
+- `clarion-preferences::wallpaper`：`wallpaper.json` 的唯一读写入口（当前壁纸/历史，保留未知字段）。
+
+约定：新查找逻辑先判断是否属于这些 crate；UI 只保留呈现/策略。缓存是派生数据，
+校验失败一律重建；source stamp 必须在解析前捕获，不能写盘前重新 stat 覆盖。
+`clarion-xdg::cache::CachePolicy` 在 debug 默认关闭，`CLARION_CACHE=on` 可显式开启；
+测试默认使用明确的临时目录。`clarion-file-search` 仍留在 launcher（规划允许不单独成 crate）；其余迁移状态见 `docs/lookup-crates-plan.md`。
+
 ## 开发与验证流程
 
 Shell 改动后的验证顺序（release 成功后才安装）：
@@ -57,7 +74,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `clarion-*.patch`）、`Cargo.toml` 的 `[patch]` 与 `rev`、以及上面的 third_party 段由
   `python3 -m pytest -q scripts/test_vendor_records.py` 交叉核对（fork 的基线版本、上游 rev、
   patch 涉及的文件是否还在）。改其中任一处先跑它；它失败就说明记录已经落后于代码。
-- 全量测试基线：`clarion-shell` **494 passed / 2 ignored**（2026-12-03 实测；旧的 484 是托盘溢出与 Dock 抽屉策略合入前，475/223 更早）。已知顺序相关 flake：
+- 全量测试基线：`clarion-shell` **473 passed / 2 ignored**（2026-12-04 实测；recent-documents 与 launch 测试已随 crate 搬出；工作区 `cargo test --locked` 为 1210 passed / 198 ignored。旧的 486/494 是继续抽库前，475/223 更早）。已知顺序相关 flake：
   `view::dock_folder_tests::dragging_a_file_over_an_open_folder_magnifies_the_app_under_it`
   在整套并行跑时失败、单独运行通过，未改动的基线同样复现，不要当成新回归。
 - clippy 有既有基线警告（bin 5 条），不要新增；不要为了消警告去改无关代码。
@@ -187,12 +204,11 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   **不加外侧投影**——本 gpui 的 box shadow 不随圆角裁剪，大圆角下会露出方角。
   UI svg 图标先查系统图标主题的 symbolic 变体
   （`icons::symbolic` 映射 → `icons::resolve`），缺失时回退 `assets/icons/` 随包文件。
-- `clarion-launcher/`：无 GPUI/Wayland 依赖的纯逻辑层——`search.rs`（评分阶梯、
-  `AppOrder`）、`session.rs`（模式/工具/覆盖/斜杠路由）、`commands.rs`（38 条斜杠/
+- `crates/clarion-launcher/`：无 GPUI/Wayland 依赖的纯逻辑层——`search.rs`（评分阶梯）、
+  `session.rs`（模式/工具/覆盖/斜杠路由）、`commands.rs`（38 条斜杠/
   动作命令，其中 18 条 `CommandKind::Action`）、`usage.rs`（启动历史）。新逻辑能在这里
-  单测就不要写进 shell。`catalog.rs` 解析 `.desktop` 的 `Actions=`/`[Desktop Action …]`
-  到 `DesktopApp.actions`（Dock 右键菜单展示）；`launch.rs::launch_desktop_action`
-  展开 Exec 字段码后以 argv 直接启动，不经过 shell。
+  单测就不要写进 shell。`AppOrder` 在 `clarion-preferences`；catalog 在
+  `crates/clarion-app-catalog`，launch 是 `crates/clarion-launcher/src/launch` 模块。
 - 动作目录（P2 第一批）：`commands.rs` 里新增系统动作（`system.lock`/`logout`/
   `suspend`/`reboot`/`shutdown`）、shell 面板（截图/通知中心/最近内容/控制中心）与设置
   开关（启动台呈现、壁纸、减少动效、Dock 自动隐藏）。可执行白名单在

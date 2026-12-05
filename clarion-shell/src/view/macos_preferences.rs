@@ -412,11 +412,12 @@ impl ShellView {
                 .on_click(|_, window, _| window.minimize_window()),
         );
         // This fixed-size preferences window has no zoom action.
-        lights = lights.child(div().size(px(super::POPUP_CLOSE_SIZE)).rounded_full().bg(rgb(if dark {
-            0x626267
-        } else {
-            0xc8c8cb
-        })));
+        lights = lights.child(
+            div()
+                .size(px(super::POPUP_CLOSE_SIZE))
+                .rounded_full()
+                .bg(rgb(if dark { 0x626267 } else { 0xc8c8cb })),
+        );
         let header = div()
             .id("preferences-titlebar")
             .h(px(48.))
@@ -924,7 +925,7 @@ mod tests {
             ("XDG_DATA_DIRS".into(), private),
         ]
         .into();
-        let catalog = clarion_launcher::catalog::AppCatalog::load(&environment).unwrap();
+        let catalog = clarion_app_catalog::AppCatalog::load(&environment).unwrap();
         cx.update(crate::view::bind_keys);
         let host = cx.update(|cx| testing::test_host(cx, catalog, environment));
         let window = cx.update(|cx| testing::open_panel(&host, Panel::Preferences, cx));

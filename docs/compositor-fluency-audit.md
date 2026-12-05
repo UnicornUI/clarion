@@ -63,7 +63,7 @@ WARN clarion::latency: slow compositor operation; operation="vulkan-render" elap
 - **提前量（latch budget）与输入延迟的取舍**：当前自适应提前量在 p50 约 5.9 ms、
   p95 约 11.8 ms。提前量越大越不容易晚帧，但会让"渲染决策"相对 vblank 提前，晚到的
   客户端帧要多等一个刷新。若追求最低输入延迟，可在确认晚帧率可接受的前提下收紧
-  `clarion-timing/src/frame_clock.rs` 中的初始预算与衰减步长（`PRESENTATION_MARGIN_DECAY`、
+  `crates/clarion-timing/src/frame_clock.rs` 中的初始预算与衰减步长（`PRESENTATION_MARGIN_DECAY`、
   `RENDER_SAFETY_MARGIN`）。
 - **晚帧的长期统计**：用 `clarion msg frame-timings` 的近期样本判断当前状态；只有近期
   样本变差时才调整参数，避免用累计值驱动调参。

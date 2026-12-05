@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | 后端 | DRM/KMS、嵌套、无头 | `src/backend/`（`disable_direct_scanout` 调试开关、`tty.rs`） |
 | 渲染 | Vulkan 原生、GLES 回退、显式同步、直通扫描 | `src/render_helpers/vulkan/`、`frame_pipeline.rs::update_scanout` |
-| 帧调度 | 自适应 latch 预算、按呈现时间投影、FIFO、commit-timing | `clarion-timing/src/frame_clock.rs`、`src/fifo.rs`、`src/commit_timing.rs` |
+| 帧调度 | 自适应 latch 预算、按呈现时间投影、FIFO、commit-timing | `crates/clarion-timing/src/frame_clock.rs`、`src/fifo.rs`、`src/commit_timing.rs` |
 | 输出 | VRR、HDR 位深、分数缩放、gamma、`wlr-output-management` | `clarion msg outputs`（`max_bpc`/`hdr_active`/`vrr_enabled`） |
 | 桌面协议 | foreign-toplevel、ext-workspace、layer-shell、gtk-shell | `src/compositor.rs` 的 delegate 列表 |
 | 会话 | `ext-session-lock`、idle-notify、idle-inhibit | `IdleNotifierState`、`IdleInhibitManagerState`、`lock_surface_focus` |

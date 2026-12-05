@@ -18,6 +18,7 @@
 //! appearance themselves; every cache keys on the active theme and therefore
 //! invalidates naturally when the desktop's theme changes.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -40,27 +41,13 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// The icon theme the desktop currently selected: the GTK settings (both
 /// majors) first, then KDE's kdeglobals, then the spec fallback theme.
 fn configured() -> String {
-    if let Ok(home) = std::env::var("HOME") {
-        let config = PathBuf::from(&home).join(".config");
-        for file in ["gtk-4.0/settings.ini", "gtk-3.0/settings.ini"] {
-            if let Ok(text) = std::fs::read_to_string(config.join(file)) {
-                if let Some(theme) = ini_value(&text, "gtk-icon-theme-name") {
-                    return theme;
-                }
-            }
-        }
-        if let Ok(text) = std::fs::read_to_string(config.join("kdeglobals")) {
-            if let Some(theme) = ini_value(&text, "Theme") {
-                return theme;
-            }
-        }
-    }
-    "hicolor".to_owned()
+    let environment: HashMap<String, String> = std::env::vars().collect();
+    clarion_theme::configured_icon_theme(&environment).unwrap_or_else(|| "hicolor".to_owned())
 }
 
 /// The icon theme every resolution uses right now. The shell switches the
-/// light/dark *variant* here once, when its appearance changes, so the icon
-/// resolvers never have to reason about the appearance themselves.
+/// light/dark *variant* here once, when its appearance changes, so callers
+/// never have to reason about the appearance themselves.
 static ACTIVE_THEME: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
 /// The theme name every lookup keys its cache on.
@@ -75,8 +62,11 @@ pub(crate) fn theme() -> String {
 /// Point icon resolution at the light or dark variant of the desktop's icon
 /// theme. Called when the shell appearance changes and once at startup.
 pub(crate) fn set_dark(dark: bool) {
+    let environment: HashMap<String, String> = std::env::vars().collect();
     let base = configured();
-    let theme = variant(&base, dark, installed);
+    let theme = clarion_theme::variant(&base, dark, |name| {
+        clarion_theme::icon_theme_exists(&environment, name)
+    });
     if let Ok(mut active) = ACTIVE_THEME.write() {
         if active.as_deref() != Some(theme.as_str()) {
             *active = Some(theme);
@@ -84,209 +74,70 @@ pub(crate) fn set_dark(dark: bool) {
     }
 }
 
-/// The light/dark counterpart of a theme name. Light themes get a `-dark`
-/// suffix; a dark theme chosen in the desktop settings strips it again.
-/// The `exists` probe keeps a missing variant from blanking the icons.
+/// Testable variant helper; the real switch uses the same crate function.
+#[cfg(test)]
 fn variant(base: &str, dark: bool, exists: impl Fn(&str) -> bool) -> String {
-    if dark {
-        for suffix in ["-dark", "-Dark"] {
-            if !base.ends_with(suffix) {
-                let candidate = format!("{base}{suffix}");
-                if exists(&candidate) {
-                    return candidate;
-                }
-            }
-        }
-        base.to_owned()
-    } else {
-        for suffix in ["-dark", "-Dark"] {
-            if let Some(light) = base.strip_suffix(suffix) {
-                if exists(light) {
-                    return light.to_owned();
-                }
-            }
-        }
-        base.to_owned()
-    }
-}
-
-fn installed(name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    theme_roots()
-        .into_iter()
-        .any(|root| root.join(name).join("index.theme").is_file())
-}
-
-/// One `key = value` pair out of an ini-style settings file.
-fn ini_value(text: &str, key: &str) -> Option<String> {
-    for line in text.lines() {
-        if let Some((name, value)) = line.split_once('=') {
-            if name.trim() == key {
-                let value = value.trim().trim_matches('"');
-                if !value.is_empty() {
-                    return Some(value.to_owned());
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Where themes live, in precedence order: the user's own installs win over
-/// the system ones.
-fn theme_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        roots.push(home.join(".icons"));
-        roots.push(home.join(".local/share/icons"));
-    }
-    roots.push(PathBuf::from("/usr/share/icons"));
-    roots
+    clarion_theme::variant(base, dark, exists)
 }
 
 // ---------------------------------------------------------- resolution ----
 
+/// The current theme's artwork for an application's `Icon=` name.
+pub(crate) fn app_icon(app: &clarion_app_catalog::DesktopApp) -> Option<PathBuf> {
+    app.icon_name.as_deref().and_then(resolve)
+}
+
+/// The current theme's artwork for a desktop action.
+pub(crate) fn action_icon(action: &clarion_app_catalog::DesktopAction) -> Option<PathBuf> {
+    action.icon.as_deref().and_then(resolve)
+}
+
 /// Resolve a freedesktop icon name to a real file on the theme paths.
 ///
-/// The desktop's chosen theme wins; `hicolor` is the spec fallback; every
-/// other installed theme follows in deterministic order because vendors ship
-/// device glyphs in their own theme (breeze, blueman, ...). Absolute paths are
-/// accepted as-is, which is how notification payloads name their icons.
-///
-/// Answers are cached per theme, so callers may ask every frame.
+/// The resolved theme is the selected desktop theme plus the shell's
+/// all-installed-themes fallback. Answers are cached per theme in the
+/// clarion-theme resolver.
 pub(crate) fn resolve(name: &str) -> Option<PathBuf> {
-    static PATHS: OnceLock<Mutex<HashMap<String, Option<PathBuf>>>> = OnceLock::new();
-    let key = format!("{}:{name}", theme());
-    let cache = PATHS.get_or_init(Default::default);
-    if let Some(cached) = cache.lock().unwrap().get(&key) {
-        return cached.clone();
-    }
-    let resolved = resolve_uncached(name);
-    let mut cache = cache.lock().unwrap();
-    if cache.len() >= CACHE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(key, resolved.clone());
-    resolved
+    let theme = theme();
+    RESOLVER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.as_ref().is_none_or(|(active, _)| active != &theme) {
+            let environment: HashMap<String, String> = std::env::vars().collect();
+            let resolver = clarion_theme::IconResolver::with_theme(
+                &environment,
+                &theme,
+                clarion_theme::IconPolicy::Desktop,
+            )
+            .with_cache(
+                clarion_xdg::cache::CachePolicy::from_env(&environment)
+                    .cache()
+                    .cloned(),
+            );
+            *slot = Some((theme, resolver));
+        }
+        slot.as_mut().unwrap().1.resolve(name, RASTER as u32)
+    })
 }
 
+thread_local! {
+    static RESOLVER: RefCell<Option<(String, clarion_theme::IconResolver)>> =
+        const { RefCell::new(None) };
+}
+
+#[cfg(test)]
 fn resolve_uncached(name: &str) -> Option<PathBuf> {
-    if name.is_empty() || name.contains("..") {
-        return None;
-    }
-    let absolute = PathBuf::from(name);
-    if absolute.is_absolute() {
-        return absolute.is_file().then_some(absolute);
-    }
-    let current = theme();
-    let roots = theme_roots();
-    let mut themes: Vec<PathBuf> = Vec::new();
-    for theme in [
-        Some(current.as_str()),
-        (current != "hicolor").then_some("hicolor"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        themes.extend(roots.iter().map(|root| root.join(theme)));
-    }
-    // System themes come first in the fallback scan to keep the old
-    // deterministic order; the user roots follow.
-    let mut scan = vec![PathBuf::from("/usr/share/icons")];
-    scan.extend(
-        roots
-            .iter()
-            .filter(|root| root.as_path() != Path::new("/usr/share/icons"))
+    let environment: HashMap<String, String> = std::env::vars().collect();
+    let mut resolver = clarion_theme::IconResolver::with_theme(
+        &environment,
+        &theme(),
+        clarion_theme::IconPolicy::Desktop,
+    )
+    .with_cache(
+        clarion_xdg::cache::CachePolicy::from_env(&environment)
+            .cache()
             .cloned(),
     );
-    let mut others: Vec<PathBuf> = Vec::new();
-    for root in scan {
-        if let Ok(entries) = std::fs::read_dir(&root) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let theme = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                if path.is_dir()
-                    && theme
-                        .as_deref()
-                        .is_none_or(|theme| theme != current && theme != "hicolor")
-                {
-                    others.push(path);
-                }
-            }
-        }
-    }
-    others.sort();
-    themes.extend(others);
-    themes.push(PathBuf::from("/usr/share/pixmaps"));
-    for theme in &themes {
-        if theme.ends_with("pixmaps") {
-            for extension in ["svg", "png"] {
-                let path = theme.join(format!("{name}.{extension}"));
-                if path.is_file() {
-                    return Some(path);
-                }
-            }
-            continue;
-        }
-        if let Some(path) = probe_theme(theme, name) {
-            return Some(path);
-        }
-    }
-    None
-}
-
-/// Probe one theme directory for the icon. Themes use two layouts —
-/// `size/category` (hicolor) and `category/size` (MacTahoe) — so try both.
-fn probe_theme(dir: &Path, name: &str) -> Option<PathBuf> {
-    const SIZES: &[&str] = &[
-        "scalable", "symbolic", "256", "256x256", "128", "128x128", "96", "96x96", "64", "64x64",
-        "48", "48x48", "32", "32x32", "24", "24x24", "22", "22x22", "16", "16x16",
-    ];
-    const CATEGORIES: &[&str] = &[
-        "devices",
-        "status",
-        "actions",
-        "apps",
-        "panel",
-        "places",
-        // File-type marks live in `mimes`; without it every document would
-        // fall back to the bundled artwork instead of the desktop's theme.
-        "mimes",
-        "categories",
-        "",
-    ];
-    for size in SIZES {
-        for category in CATEGORIES {
-            // Full-colour art ships as gradients the single-palette svg
-            // rasterizer cannot honour (it paints them one flat colour), so
-            // bitmaps win for non-symbolic names; symbolic glyphs only exist
-            // as vectors and recolor by design.
-            let extensions: &[&str] = if name.ends_with("symbolic") {
-                &["svg", "png"]
-            } else {
-                &["png", "svg"]
-            };
-            for extension in extensions {
-                let path = dir
-                    .join(size)
-                    .join(category)
-                    .join(format!("{name}.{extension}"));
-                if path.is_file() {
-                    return Some(path);
-                }
-                let path = dir
-                    .join(category)
-                    .join(size)
-                    .join(format!("{name}.{extension}"));
-                if path.is_file() {
-                    return Some(path);
-                }
-            }
-        }
-    }
-    None
+    resolver.resolve(name, RASTER as u32)
 }
 
 // ------------------------------------------------------------ fallbacks ----
@@ -376,16 +227,24 @@ pub(crate) fn place(path: &Path) -> Option<&'static str> {
     if let Some(known) = places.lock().unwrap().get(path) {
         return *known;
     }
-    let resolved = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .and_then(|home| place_name(path, &home, &user_dirs(&home)));
+    let environment: HashMap<String, String> = std::env::vars().collect();
+    let resolved = environment.get("HOME").map(PathBuf::from).and_then(|home| {
+        let dirs = clarion_xdg::UserDirs::load(&environment)
+            .map(|dirs| {
+                dirs.iter()
+                    .map(|(key, path)| (key.to_owned(), path.to_path_buf()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        place_name(path, &home, &dirs)
+    });
     places.lock().unwrap().insert(path.to_owned(), resolved);
     resolved
 }
 
 /// The pure half of `place`: the home folder and the XDG user directories,
 /// with `dirs` overriding the spec defaults.
-fn place_name(path: &Path, home: &Path, dirs: &[(String, String)]) -> Option<&'static str> {
+fn place_name(path: &Path, home: &Path, dirs: &[(String, PathBuf)]) -> Option<&'static str> {
     let key = comparable(path);
     if key == comparable(home) {
         return Some("user-home");
@@ -394,7 +253,7 @@ fn place_name(path: &Path, home: &Path, dirs: &[(String, String)]) -> Option<&'s
         let dir = dirs
             .iter()
             .find(|(key, _)| key == name)
-            .map(|(_, value)| PathBuf::from(value))
+            .map(|(_, value)| value.clone())
             .unwrap_or_else(|| home.join(default));
         if comparable(&dir) == key {
             return Some(icon);
@@ -616,16 +475,12 @@ pub(crate) fn dock_image(path: &Path, physical_px: u32) -> Option<Arc<gpui::Rend
         pixel.swap(0, 2);
     }
     let image = Arc::new(gpui::RenderImage::new(vec![::image::Frame::new(rgba)]));
-    let mut images = images.lock().unwrap();
-    if images.len() >= CACHE_LIMIT {
-        // Drop one entry, never the whole map: clearing it mid-gesture threw
-        // away every other Dock raster and the icons flickered as they were
-        // rebuilt.
-        if let Some(oldest) = images.keys().next().cloned() {
-            images.remove(&oldest);
-        }
-    }
-    images.insert(key, image.clone());
+    let (width, height) = {
+        let size = image.size(0);
+        (size.width.0.max(0) as usize, size.height.0.max(0) as usize)
+    };
+    let size = width.saturating_mul(height).saturating_mul(4);
+    images.lock().unwrap().insert(key, image.clone(), size);
     Some(image)
 }
 
@@ -761,7 +616,10 @@ mod tests {
         );
         // `user-dirs.dirs` moves the folder; the default name must not keep
         // answering for the old path.
-        let dirs = vec![("XDG_DOWNLOAD_DIR".to_owned(), "/mnt/hoard/dl".to_owned())];
+        let dirs = vec![(
+            "XDG_DOWNLOAD_DIR".to_owned(),
+            PathBuf::from("/mnt/hoard/dl"),
+        )];
         assert_eq!(
             place_name(Path::new("/mnt/hoard/dl"), home, &dirs),
             Some("folder-download")
@@ -772,22 +630,5 @@ mod tests {
         );
         // Ordinary folders keep the plain folder mark.
         assert_eq!(place_name(Path::new("/home/me/Projects"), home, &[]), None);
-    }
-
-    #[test]
-    fn user_dirs_entries_expand_the_home_macro() {
-        let text = "# written by xdg-user-dirs-update\n\
-                    XDG_DOCUMENTS_DIR=\"$HOME/Documents\"\n\
-                    XDG_DOWNLOAD_DIR=\"${HOME}/dl\"\n";
-        assert_eq!(
-            parse_user_dirs(text, Path::new("/home/me")),
-            vec![
-                (
-                    "XDG_DOCUMENTS_DIR".to_owned(),
-                    "/home/me/Documents".to_owned()
-                ),
-                ("XDG_DOWNLOAD_DIR".to_owned(), "/home/me/dl".to_owned()),
-            ]
-        );
     }
 }

@@ -195,7 +195,7 @@ fn window_app_ids_match_desktop_file_shapes_across_compositors() {
 fn startup_wm_class_matches_toolkit_specific_app_ids() {
     let mut window = window();
     window.app_id = Some("mihomo-party".into());
-    let app = clarion_launcher::catalog::DesktopApp {
+    let app = clarion_app_catalog::DesktopApp {
         id: "clash-party.desktop".into(),
         name: "Clash Party".into(),
         description: String::new(),
@@ -204,9 +204,11 @@ fn startup_wm_class_matches_toolkit_specific_app_ids() {
         keywords: Vec::new(),
         categories: Vec::new(),
         category: AppCategory::Other,
-        icon_path: None,
         icon_name: None,
         startup_wm_class: Some("mihomo-party".into()),
+        exec: None,
+        flatpak_id: None,
+        flatpak_renamed_from: None,
         mime_types: Vec::new(),
         actions: Vec::new(),
     };

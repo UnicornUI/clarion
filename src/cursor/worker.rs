@@ -1,9 +1,8 @@
 //! Bounded cursor asset preparation. Only owned theme descriptions/pixels cross threads.
-use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::{self, Read};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 
@@ -13,69 +12,10 @@ use xcursor::parser::{parse_xcursor, Image};
 
 const QUEUE: usize = 8;
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_THEME_BYTES: usize = 1024 * 1024;
 const MAX_TOC: usize = 4096;
 const MAX_DECODED_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Debug)]
-pub(super) struct ThemeSpec {
-    pub name: String,
-    paths: Vec<PathBuf>,
-}
-impl ThemeSpec {
-    pub fn new(name: &str) -> Self {
-        // Environment reads do not consult the filesystem. Preserve xcursor0.3.11 search order.
-        let variable = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
-        let home = variable("HOME").map(PathBuf::from);
-        let expand = |path: PathBuf| {
-            if let Ok(tail) = path.strip_prefix("~") {
-                home.as_ref().map(|home| home.join(tail))
-            } else {
-                Some(path)
-            }
-        };
-        let mut paths = Vec::new();
-        if let Some(search) = variable("XCURSOR_PATH") {
-            paths.extend(
-                search
-                    .split(':')
-                    .filter(|path| !path.is_empty())
-                    .filter_map(|path| expand(PathBuf::from(path))),
-            );
-        } else {
-            if let Some(data) = variable("XDG_DATA_HOME") {
-                paths.extend(expand(PathBuf::from(data)));
-            } else if let Some(home) = &home {
-                paths.push(home.join(".local/share/icons"));
-            }
-            if let Some(home) = &home {
-                paths.push(home.join(".icons"));
-            }
-            if let Some(data) = variable("XDG_DATA_DIRS") {
-                paths.extend(
-                    data.split(':')
-                        .filter(|path| !path.is_empty())
-                        .filter_map(|path| expand(PathBuf::from(path)))
-                        .map(|path| path.join("icons")),
-                );
-            } else {
-                paths.extend([
-                    PathBuf::from("/usr/local/share/icons"),
-                    PathBuf::from("/usr/share/icons"),
-                ]);
-            }
-            paths.push(PathBuf::from("/usr/share/pixmaps"));
-            if let Some(home) = &home {
-                paths.push(home.join(".cursors"));
-            }
-            paths.push(PathBuf::from("/usr/share/cursors/xorg-x11"));
-        }
-        Self {
-            name: name.to_owned(),
-            paths,
-        }
-    }
-}
+pub(super) use clarion_theme::cursor::CursorTheme as ThemeSpec;
 
 pub(super) struct Request {
     pub epoch: u64,
@@ -168,68 +108,10 @@ fn read_regular(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-fn inherits(path: &Path) -> Option<String> {
-    let bytes = read_regular(path, MAX_THEME_BYTES).ok()?;
-    let content = std::str::from_utf8(&bytes).ok()?;
-    // Match xcursor's first Inherits token, including its whitespace/separator behavior.
-    for line in content.lines() {
-        let Some(rest) = line.strip_prefix("Inherits") else {
-            continue;
-        };
-        let Some(rest) = rest.trim_start().strip_prefix('=') else {
-            continue;
-        };
-        let token = rest
-            .trim_start_matches(|ch: char| ch.is_whitespace() || ch == ';' || ch == ',')
-            .split(|ch: char| ch.is_whitespace() || ch == ';' || ch == ',')
-            .next()?;
-        if !token.is_empty() {
-            return Some(token.to_owned());
-        }
-    }
-    None
-}
-fn find_icon(
-    theme: &ThemeSpec,
-    name: &str,
-    icon: &str,
-    visited: &mut HashSet<String>,
-) -> Option<PathBuf> {
-    if visited.len() >= 128 || !visited.insert(name.to_owned()) {
-        return None;
-    }
-    let directories: Vec<_> = theme
-        .paths
-        .iter()
-        .map(|path| path.join(name))
-        .filter(|path| path.is_dir())
-        .collect();
-    for directory in &directories {
-        let path = directory.join("cursors").join(icon);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    for directory in directories {
-        let inherited = inherits(&directory.join("index.theme"))
-            .or_else(|| (name != "default").then(|| "default".to_owned()));
-        if let Some(inherited) = inherited {
-            if let Some(path) = find_icon(theme, &inherited, icon, visited) {
-                return Some(path);
-            }
-        }
-    }
-    None
-}
 fn load(request: &Request) -> io::Result<Vec<Image>> {
     for name in std::iter::once(request.icon.name()).chain(request.icon.alt_names().iter().copied())
     {
-        let Some(path) = find_icon(
-            &request.theme,
-            &request.theme.name,
-            name,
-            &mut HashSet::new(),
-        ) else {
+        let Some(path) = request.theme.resolve(name) else {
             continue;
         };
         match read_regular(&path, MAX_FILE_BYTES).and_then(|bytes| decode(&bytes, request.size)) {
@@ -400,15 +282,6 @@ mod tests {
         let mut bytes = image();
         bytes[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(decode(&bytes, 24).is_err());
-    }
-    #[test]
-    fn theme_inheritance_token_matches_existing_search_semantics() {
-        let dir = std::env::temp_dir().join(format!("clarion-cursor-theme-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("index.theme");
-        std::fs::write(&path, " Inherits=ignored\nInherits = ; , first;second\n").unwrap();
-        assert_eq!(inherits(&path).as_deref(), Some("first"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn regular_reader_rejects_special_and_oversize_payloads() {

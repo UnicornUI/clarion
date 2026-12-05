@@ -13,9 +13,14 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 gpui = { version = "=0.2.2", default-features = false, features = ["wayland"] }
-clarion-launcher = { path = "../clarion-launcher" }
-clarion-ipc = { path = "../clarion-ipc" }
-clarion-preferences = { path = "../clarion-preferences" }
+clarion-launcher = { path = "../crates/clarion-launcher" }
+clarion-app-catalog = { path = "../crates/clarion-app-catalog", features = ["recent", "sqlite"] }
+clarion-file-meta = { path = "../crates/clarion-file-meta" }
+clarion-theme = { path = "../crates/clarion-theme" }
+clarion-xdg = { path = "../crates/clarion-xdg" }
+clarion-ipc = { path = "../crates/clarion-ipc" }
+clarion-preferences = { path = "../crates/clarion-preferences" }
+clarion-system-info = { path = "../crates/clarion-system-info" }
 async-channel = "2.5"
 libc = "0.2"
 zbus = "5.18"
@@ -34,7 +39,6 @@ chrono = "0.4"
 # Zed keeps its recently opened workspaces in a SQLite database; the Dock menu
 # reads that table directly. Bundled SQLite keeps the Shell independent of a
 # system libsqlite3.
-rusqlite = { version = "0.40.2", features = ["bundled"] }
 unicode-segmentation = "1"
 tempfile = "3"
 uuid = { version = "1", features = ["v5"] }

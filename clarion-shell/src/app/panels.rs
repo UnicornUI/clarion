@@ -1539,7 +1539,7 @@ mod tests {
         let mut state = state;
         state.dock_recents = std::sync::Arc::new(
             (1..=2)
-                .map(|n| crate::recent_documents::RecentDocument {
+                .map(|n| clarion_app_catalog::recent::RecentDocument {
                     path: std::path::PathBuf::from(format!("/tmp/{n}")),
                     name: format!("project {n}"),
                     parent: "~/tmp".into(),

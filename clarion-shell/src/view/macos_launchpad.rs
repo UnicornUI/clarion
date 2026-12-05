@@ -337,7 +337,7 @@ impl ShellView {
     /// natural height.
     fn launchpad_page_grid(
         &self,
-        found: &[&clarion_launcher::catalog::DesktopApp],
+        found: &[&clarion_app_catalog::DesktopApp],
         page: usize,
         per_page: usize,
         metrics: &LaunchpadMetrics,
@@ -399,7 +399,11 @@ impl ShellView {
                                     rgba(0xffffff00)
                                 })
                                 .hover(|s| s.bg(rgba(0xffffff26)))
-                                .child(self.icon(app.icon_path.clone(), metrics.icon_size, p)),
+                                .child(self.icon(
+                                    crate::icons::app_icon(app),
+                                    metrics.icon_size,
+                                    p,
+                                )),
                         )
                         .child(
                             div()

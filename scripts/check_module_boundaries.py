@@ -464,14 +464,22 @@ def window_presentation_boundaries(root):
     return errors
 
 
+def crate_path(root, name):
+    for candidate in (root / name, root / "crates" / name):
+        if (candidate / "Cargo.toml").is_file():
+            return candidate
+    return None
+
+
 def check(root):
     errors = captured_scene_boundaries(root) + window_presentation_boundaries(root)
     test_files = test_only_source_files(root)
-    workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]
     for name, permitted in PURE_DEPENDENCIES.items():
-        if name not in workspace:
+        path = crate_path(root, name)
+        if path is None:
             errors.append(f"{name}: absent from the production workspace")
-        manifest = tomllib.loads((root / name / "Cargo.toml").read_text())
+            continue
+        manifest = tomllib.loads((path / "Cargo.toml").read_text())
         dependencies = production_dependencies(manifest)
         if dependencies - permitted:
             errors.append(f"{name}: forbidden dependencies {sorted(dependencies - permitted)}")

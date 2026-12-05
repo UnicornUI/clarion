@@ -1315,6 +1315,7 @@ dependencies = [
  "clarion-ipc",
  "clarion-motion",
  "clarion-scene",
+ "clarion-theme",
  "clarion-timing",
  "directories",
  "drm-ffi",
@@ -1358,6 +1359,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "clarion-app-catalog"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clarion-xdg",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "walkdir",
+]
+
+[[package]]
 name = "clarion-config"
 version = "0.1.0"
 dependencies = [
@@ -1387,6 +1402,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "clarion-file-meta"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "libc",
+ "mime_guess",
+ "tempfile",
+]
+
+[[package]]
 name = "clarion-ipc"
 version = "0.1.0"
 dependencies = [
@@ -1401,6 +1426,9 @@ name = "clarion-launcher"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clarion-app-catalog",
+ "clarion-preferences",
+ "clarion-xdg",
  "libc",
  "serde",
  "serde_json",
@@ -1417,7 +1445,7 @@ name = "clarion-preferences"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clarion-launcher",
+ "clarion-xdg",
  "libc",
  "serde",
  "serde_json",
@@ -1434,10 +1462,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "clarion-app-catalog",
  "clarion-config",
  "clarion-ipc",
  "clarion-preferences",
  "clarion-settings-core",
+ "clarion-system-info",
+ "clarion-theme",
+ "clarion-xdg",
  "gpui",
  "image",
  "libc",
@@ -1473,16 +1505,20 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "clap",
+ "clarion-app-catalog",
+ "clarion-file-meta",
  "clarion-ipc",
  "clarion-launcher",
  "clarion-preferences",
+ "clarion-system-info",
+ "clarion-theme",
+ "clarion-xdg",
  "futures-lite 2.6.1",
  "gpui",
  "image",
  "libc",
  "mime_guess",
  "resvg",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1493,6 +1529,23 @@ dependencies = [
  "wayland-client",
  "wayland-protocols 0.32.13",
  "zbus",
+]
+
+[[package]]
+name = "clarion-system-info"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "clarion-theme"
+version = "0.1.0"
+dependencies = [
+ "clarion-xdg",
+ "icon-cache",
+ "tempfile",
+ "walkdir",
 ]
 
 [[package]]
@@ -1511,6 +1564,18 @@ dependencies = [
  "smithay",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "clarion-xdg"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
@@ -2003,6 +2068,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "derive_more"
+version = "2.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134"
+dependencies = [
+ "derive_more-impl",
+]
+
+[[package]]
+name = "derive_more-impl"
+version = "2.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "rustc_version",
+ "syn 2.0.119",
+ "unicode-xid",
+]
+
+[[package]]
 name = "diff"
 version = "0.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2445,6 +2532,16 @@ checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
 dependencies = [
  "memoffset",
  "rustc_version",
+]
+
+[[package]]
+name = "file-lock"
+version = "2.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "040b48f80a749da50292d0f47a1e2d5bf1d772f52836c07f64bfccc62ba6e664"
+dependencies = [
+ "cc",
+ "libc",
 ]
 
 [[package]]
@@ -3168,7 +3265,7 @@ dependencies = [
  "core-video",
  "cosmic-text",
  "ctor",
- "derive_more",
+ "derive_more 0.99.20",
  "embed-resource",
  "etagere",
  "filedescriptor",
@@ -3281,7 +3378,7 @@ dependencies = [
  "async-compression",
  "async-fs",
  "bytes",
- "derive_more",
+ "derive_more 0.99.20",
  "futures",
  "gpui_util",
  "http",
@@ -3788,7 +3885,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -3798,6 +3895,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "icon-cache"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10b6b0035c1e5abb70d557088ce6c1336e573c3bd9ff2f5cb80cecb14b19d7e7"
+dependencies = [
+ "derive_more 2.1.1",
+ "file-lock",
+ "memmap2",
+ "zerocopy",
 ]
 
 [[package]]
@@ -8130,6 +8239,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
 
 [[package]]
+name = "unicode-xid"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
+
+[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8742,6 +8857,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-core"
+version = "0.62.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
+dependencies = [
+ "windows-implement 0.60.2",
+ "windows-interface 0.59.3",
+ "windows-link 0.2.1",
+ "windows-result 0.4.1",
+ "windows-strings 0.5.1",
+]
+
+[[package]]
 name = "windows-future"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8883,6 +9011,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56e6c93f3a0c3b36176cb1327a4958a0353d5d166c2a35cb268ace15e91d3b57"
 dependencies = [
  "windows-link 0.1.3",
+]
+
+[[package]]
+name = "windows-strings"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
+dependencies = [
+ "windows-link 0.2.1",
 ]
 
 [[package]]

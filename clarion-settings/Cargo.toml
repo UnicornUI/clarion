@@ -11,10 +11,14 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 clap = { workspace = true, features = ["string"] }
-clarion-preferences = { path = "../clarion-preferences" }
-clarion-ipc = { path = "../clarion-ipc" }
-clarion-config = { path = "../clarion-config" }
-clarion-settings-core = { path = "../clarion-settings-core" }
+clarion-preferences = { path = "../crates/clarion-preferences" }
+clarion-app-catalog = { path = "../crates/clarion-app-catalog" }
+clarion-xdg = { path = "../crates/clarion-xdg" }
+clarion-system-info = { path = "../crates/clarion-system-info" }
+clarion-theme = { path = "../crates/clarion-theme" }
+clarion-ipc = { path = "../crates/clarion-ipc" }
+clarion-config = { path = "../crates/clarion-config" }
+clarion-settings-core = { path = "../crates/clarion-settings-core" }
 gpui = { version = "=0.2.2", default-features = false, features = ["wayland"] }
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

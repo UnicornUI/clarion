@@ -95,7 +95,7 @@ fn clipboard_blob_entry(
 
 pub(super) struct Fixture {
     _root: tempfile::TempDir,
-    catalog: clarion_launcher::catalog::AppCatalog,
+    catalog: clarion_app_catalog::AppCatalog,
     environment: HashMap<String, String>,
 }
 impl Fixture {
@@ -150,7 +150,7 @@ impl Fixture {
             ("XDG_CURRENT_DESKTOP".into(), "clarion".into()),
         ]
         .into();
-        let catalog = clarion_launcher::catalog::AppCatalog::load(&environment).unwrap();
+        let catalog = clarion_app_catalog::AppCatalog::load(&environment).unwrap();
         assert_eq!(catalog.apps().len(), apps.len());
         Self {
             _root: root,
@@ -1772,7 +1772,7 @@ fn the_launcher_palette_ranks_scored_matches_and_enter_launches(cx: &mut TestApp
     );
     // The score ladder only keeps the application whose name matches.
     let names: Vec<String> = view.read_with(&visual, |view, _| {
-        use clarion_launcher::search::AppOrder;
+        use clarion_preferences::AppOrder;
         super::spotlight::palette_apps(&view.state, &view.query, AppOrder::Name)
             .into_iter()
             .map(|app| app.name.clone())
@@ -2889,7 +2889,7 @@ fn selecting_a_category_tag_filters_the_grid_tiles(cx: &mut TestAppContext) {
     view.read_with(&visual, |view, _| {
         assert_eq!(
             view.palette_category,
-            Some(clarion_launcher::catalog::AppCategory::Other),
+            Some(clarion_app_catalog::AppCategory::Other),
             "clicking a tag selects its category"
         );
     });
@@ -2898,7 +2898,7 @@ fn selecting_a_category_tag_filters_the_grid_tiles(cx: &mut TestAppContext) {
     // grid — the filter used to change the layout but leave every tile.
     visual.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.palette_toggle_category(clarion_launcher::catalog::AppCategory::Utilities, cx)
+            view.palette_toggle_category(clarion_app_catalog::AppCategory::Utilities, cx)
         });
     });
     let state = view.read_with(&visual, |view, _| view.state.clone());
@@ -2911,7 +2911,7 @@ fn selecting_a_category_tag_filters_the_grid_tiles(cx: &mut TestAppContext) {
     // Picking the category the applications do belong to shows them flat.
     visual.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.palette_toggle_category(clarion_launcher::catalog::AppCategory::Other, cx)
+            view.palette_toggle_category(clarion_app_catalog::AppCategory::Other, cx)
         });
     });
     let state = view.read_with(&visual, |view, _| view.state.clone());

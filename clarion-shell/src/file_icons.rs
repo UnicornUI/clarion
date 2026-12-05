@@ -51,9 +51,9 @@ const PREVIEW_RADIUS: f32 = 0.06;
 const PAGE_FILL: f32 = 0.90;
 /// Thumbnail cache buckets, sharpest first. `xx-large` is rare and only worth
 /// a look when nothing smaller answered.
-const THUMBNAIL_BUCKETS: [&str; 4] = ["x-large", "large", "normal", "xx-large"];
+const THUMBNAIL_BUCKETS: [&str; 4] = clarion_file_meta::FILE_THUMBNAIL_BUCKETS;
 /// The gallery's own buckets, smallest useful size first.
-const GALLERY_BUCKETS: [&str; 3] = ["large", "x-large", "normal"];
+const GALLERY_BUCKETS: [&str; 3] = clarion_file_meta::GALLERY_THUMBNAIL_BUCKETS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileKind {
@@ -108,7 +108,7 @@ pub(crate) fn kind(path: &Path, is_dir: bool) -> FileKind {
         "appimage" | "run" | "bin" | "exe" | "msi" | "deb" | "rpm" | "flatpakref" => {
             FileKind::Executable
         }
-        _ => match mime_guess::from_path(path).first_raw() {
+        _ => match clarion_file_meta::raw_mime(path) {
             Some(mime) if mime.starts_with("image/") => FileKind::Image,
             Some(mime) if mime.starts_with("video/") => FileKind::Video,
             Some(mime) if mime.starts_with("audio/") => FileKind::Audio,
@@ -152,53 +152,7 @@ fn fallback(kind: FileKind) -> DesktopIconKind {
 /// Dolphin/Thunar family writes). Unknown or unreadable attributes are simply
 /// no tags.
 pub(crate) fn tags(path: &Path) -> Vec<String> {
-    let Some(raw) = read_xattr(path, "user.xdg.tags") else {
-        return Vec::new();
-    };
-    let raw = String::from_utf8_lossy(&raw);
-    parse_tags(&raw)
-}
-
-fn parse_tags(raw: &str) -> Vec<String> {
-    let mut tags: Vec<String> = Vec::new();
-    for tag in raw.split(',').map(str::trim).filter(|tag| !tag.is_empty()) {
-        if tags.iter().any(|seen| seen == tag) {
-            continue;
-        }
-        tags.push(tag.to_owned());
-        if tags.len() >= 8 {
-            break;
-        }
-    }
-    tags
-}
-
-fn read_xattr(path: &Path, name: &str) -> Option<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let name = std::ffi::CString::new(name).ok()?;
-    // SAFETY: both pointers come from live `CString`s and the null buffer asks
-    // for the size only, per getxattr(2).
-    let size = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) };
-    if size <= 0 {
-        return None;
-    }
-    let mut buffer = vec![0u8; size as usize];
-    // SAFETY: the buffer is exactly `size` bytes, the length getxattr asked
-    // for, and both C strings outlive the call.
-    let read = unsafe {
-        libc::getxattr(
-            path.as_ptr(),
-            name.as_ptr(),
-            buffer.as_mut_ptr().cast(),
-            buffer.len(),
-        )
-    };
-    if read < 0 {
-        return None;
-    }
-    buffer.truncate(read as usize);
-    Some(buffer)
+    clarion_file_meta::tags(path)
 }
 
 /// The dot colour for a tag name. The Finder palette names are honoured in
@@ -316,7 +270,11 @@ fn icon_fit(
     // for. A whole preview fits its own frame inside the box instead.
     let (card_width, card_height) = match fit {
         Fit::Card => {
-            let width = if preview { width * PREVIEW_SCALE } else { width };
+            let width = if preview {
+                width * PREVIEW_SCALE
+            } else {
+                width
+            };
             (width, if preview { width * 3. / 4. } else { height })
         }
         Fit::Whole => {
@@ -326,10 +284,7 @@ fn icon_fit(
             } else {
                 1.
             };
-            (
-                source_width as f32 * scale,
-                source_height as f32 * scale,
-            )
+            (source_width as f32 * scale, source_height as f32 * scale)
         }
     };
     let scale = if artwork.source.0 > 0 {
@@ -473,8 +428,11 @@ fn artwork(path: Option<&Path>, kind: FileKind, fit: Fit) -> (String, Arc<Vec<u8
     };
     // A theme that ships no place icon for the folder still has the plain one,
     // so the tile never falls all the way to the bundled PNG.
-    let art = icons::artwork(name)
-        .or_else(|| (name != "folder").then(|| icons::artwork("folder")).flatten());
+    let art = icons::artwork(name).or_else(|| {
+        (name != "folder")
+            .then(|| icons::artwork("folder"))
+            .flatten()
+    });
     match art {
         Some(art) => (art.key, art.png, false),
         None => (
@@ -493,100 +451,25 @@ fn read_svg(path: &Path) -> Option<Vec<u8>> {
 /// The freedesktop thumbnail the desktop's file manager already generated for
 /// this path, if it is fresh. File icons use the sharpest bucket.
 pub(crate) fn desktop_thumbnail(path: &Path) -> Option<Vec<u8>> {
-    cached_thumbnail(&cache_home()?.join("thumbnails"), path, &THUMBNAIL_BUCKETS)
+    let cache = cache_home()?;
+    clarion_file_meta::lookup_thumbnail(&cache, path, &THUMBNAIL_BUCKETS)
 }
 
 /// The wallpaper gallery's tile is small, so the 256px bucket is preferred
 /// over the 512px one: decoding 160 oversized previews costs far more memory
 /// than the extra sharpness shows.
 pub(crate) fn gallery_thumbnail(path: &Path) -> Option<Vec<u8>> {
-    cached_thumbnail(&cache_home()?.join("thumbnails"), path, &GALLERY_BUCKETS)
-}
-
-fn cached_thumbnail(root: &Path, path: &Path, buckets: &[&str]) -> Option<Vec<u8>> {
-    let hash = md5_hex(file_uri(path)?.as_bytes());
-    let modified = std::fs::metadata(path)
-        .ok()
-        .and_then(|metadata| metadata.modified().ok())
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|age| age.as_secs());
-    for bucket in buckets {
-        let file = root.join(bucket).join(format!("{hash}.png"));
-        let Ok(bytes) = std::fs::read(&file) else {
-            continue;
-        };
-        // A stale preview is worse than the type mark, so a recorded mtime has
-        // to match the file on disk.
-        if let Some(stored) = png_text(&bytes, "Thumb::MTime") {
-            if stored.trim().parse::<u64>().ok() != modified {
-                continue;
-            }
-        }
-        return Some(bytes);
-    }
-    None
+    let cache = cache_home()?;
+    clarion_file_meta::lookup_thumbnail(&cache, path, &GALLERY_BUCKETS)
 }
 
 fn cache_home() -> Option<PathBuf> {
-    if let Ok(cache) = std::env::var("XDG_CACHE_HOME") {
-        if !cache.is_empty() {
-            return Some(PathBuf::from(cache));
-        }
-    }
-    Some(PathBuf::from(std::env::var("HOME").ok()?).join(".cache"))
+    let environment: std::collections::HashMap<String, String> = std::env::vars().collect();
+    clarion_xdg::PlatformDirs::from_env(&environment)
+        .cache_home()
+        .map(Path::to_path_buf)
 }
 
-/// `file://` URI for a path, percent-encoded the way `g_filename_to_uri`
-/// writes it (which is what the thumbnail cache hashes).
-fn file_uri(path: &Path) -> Option<String> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut uri = String::from("file://");
-    for byte in path.as_os_str().as_bytes() {
-        let character = *byte as char;
-        if byte.is_ascii_alphanumeric() || matches!(character, '-' | '.' | '_' | '~' | '/') {
-            uri.push(character);
-        } else {
-            uri.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    Some(uri)
-}
-
-/// The value of one `tEXt` chunk, keyed by its keyword. PNG metadata sits
-/// before the pixel data, so the walk stops at `IDAT`.
-fn png_text(bytes: &[u8], keyword: &str) -> Option<String> {
-    const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if bytes.len() < 8 || &bytes[..8] != SIGNATURE {
-        return None;
-    }
-    let mut offset = 8;
-    while offset + 8 <= bytes.len() {
-        let length = u32::from_be_bytes(bytes[offset..offset + 4].try_into().ok()?) as usize;
-        let kind = &bytes[offset + 4..offset + 8];
-        let start = offset + 8;
-        let end = start.checked_add(length)?;
-        if end > bytes.len() {
-            return None;
-        }
-        if kind == b"tEXt" {
-            let data = &bytes[start..end];
-            if let Some(split) = data.iter().position(|byte| *byte == 0) {
-                if &data[..split] == keyword.as_bytes() {
-                    return Some(String::from_utf8_lossy(&data[split + 1..]).into_owned());
-                }
-            }
-        }
-        if kind == b"IDAT" || kind == b"IEND" {
-            return None;
-        }
-        offset = end + 4;
-    }
-    None
-}
-
-/// A preview card: centre-cropped to 4:3 so every picture and video fills the
-/// same fixed frame, scaled to `RASTER` wide and rounded like the reference
-/// desktop's thumbnails.
 fn preview_png(bytes: Vec<u8>) -> Vec<u8> {
     let Ok(image) = ::image::load_from_memory_with_format(&bytes, ::image::ImageFormat::Png) else {
         return bytes;
@@ -727,73 +610,46 @@ fn page_png(bytes: Vec<u8>) -> Vec<u8> {
     }
 }
 
-/// MD5 of a string, needed only to name thumbnail cache entries.
-fn md5_hex(bytes: &[u8]) -> String {
-    let digest = md5(bytes);
-    let mut out = String::with_capacity(32);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
-}
-
-fn md5(input: &[u8]) -> [u8; 16] {
-    const SHIFTS: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
-        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
-        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-    ];
-    let mut constants = [0u32; 64];
-    for (index, constant) in constants.iter_mut().enumerate() {
-        *constant = ((index as f64 + 1.).sin().abs() * 4_294_967_296.) as u32;
-    }
-    let mut state = [0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-    let mut message = input.to_vec();
-    let bit_length = (input.len() as u64).wrapping_mul(8);
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_length.to_le_bytes());
-    for chunk in message.as_chunks::<64>().0 {
-        let mut words = [0u32; 16];
-        for (index, word) in words.iter_mut().enumerate() {
-            *word = u32::from_le_bytes(chunk[index * 4..index * 4 + 4].try_into().unwrap());
-        }
-        let [mut a, mut b, mut c, mut d] = state;
-        for step in 0..64 {
-            let (function, word) = match step / 16 {
-                0 => ((b & c) | (!b & d), step),
-                1 => ((d & b) | (!d & c), (5 * step + 1) % 16),
-                2 => (b ^ c ^ d, (3 * step + 5) % 16),
-                _ => (c ^ (b | !d), (7 * step) % 16),
-            };
-            let rotated = a
-                .wrapping_add(function)
-                .wrapping_add(constants[step])
-                .wrapping_add(words[word])
-                .rotate_left(SHIFTS[step]);
-            a = d;
-            d = c;
-            c = b;
-            b = b.wrapping_add(rotated);
-        }
-        state[0] = state[0].wrapping_add(a);
-        state[1] = state[1].wrapping_add(b);
-        state[2] = state[2].wrapping_add(c);
-        state[3] = state[3].wrapping_add(d);
-    }
-    let mut digest = [0u8; 16];
-    for (index, word) in state.iter().enumerate() {
-        digest[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
-    }
-    digest
-}
-
 /// Rasterized artwork by key, rotation (whole degrees) and raster bucket.
-type RotationCache = Mutex<HashMap<(String, i16, u32), Rotated>>;
+type RotationCache = Mutex<ByteCache<(String, i16, u32), Rotated>>;
+static ROTATION_CACHE: OnceLock<RotationCache> = OnceLock::new();
 /// Bundled PNG bytes, decoded once per coarse kind.
 type EmbeddedCache = Mutex<HashMap<DesktopIconKind, Arc<Vec<u8>>>>;
+
+fn rotation_cache() -> &'static RotationCache {
+    ROTATION_CACHE.get_or_init(|| Mutex::new(ByteCache::new(ROTATION_CACHE_BYTES, CACHE_ENTRIES)))
+}
+
+pub(crate) fn take_evicted_images() -> Vec<Arc<Image>> {
+    ROTATION_CACHE.get().map_or_else(Vec::new, |cache| {
+        cache
+            .lock()
+            .unwrap()
+            .take_evicted()
+            .into_iter()
+            .map(|rotated| rotated.image)
+            .collect()
+    })
+}
+
+pub(crate) fn clear_surface_cache() -> Vec<Arc<Image>> {
+    SURFACE_EPOCH.fetch_add(1, Ordering::Relaxed);
+    let _ = icons::remove_cached_prefix(SURFACE_PREFIX);
+    let cache = rotation_cache();
+    let mut cache = cache.lock().unwrap();
+    let mut images: Vec<Arc<Image>> = cache
+        .remove_where(|key| !key.0.starts_with(SURFACE_PREFIX))
+        .into_iter()
+        .map(|rotated| rotated.image)
+        .collect();
+    images.extend(
+        cache
+            .take_evicted()
+            .into_iter()
+            .map(|rotated| rotated.image),
+    );
+    images
+}
 
 fn embedded_bytes(kind: DesktopIconKind) -> Arc<Vec<u8>> {
     static CACHE: OnceLock<EmbeddedCache> = OnceLock::new();
@@ -981,7 +837,7 @@ fn sample(source: &::image::RgbaImage, x: f32, y: f32) -> ::image::Rgba<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ::core::prelude::v1::test;
+    use core::prelude::v1::test;
 
     #[test]
     fn extensions_map_onto_the_artwork_families() {
@@ -1003,15 +859,6 @@ mod tests {
         assert_eq!(icon_name(FileKind::Pdf), "application-pdf");
         assert_eq!(icon_name(FileKind::Audio), "audio-x-generic");
         assert_eq!(icon_name(FileKind::Folder), "folder");
-    }
-
-    #[test]
-    fn tags_parse_into_a_short_deduplicated_list() {
-        assert_eq!(
-            parse_tags("工作, 重要 ,工作,,"),
-            vec!["工作".to_owned(), "重要".to_owned()]
-        );
-        assert!(parse_tags("  ").is_empty());
     }
 
     #[test]
@@ -1177,52 +1024,6 @@ mod tests {
     }
 
     #[test]
-    fn md5_matches_the_reference_vectors() {
-        assert_eq!(md5_hex(b""), "d41d8cd98f00b204e9800998ecf8427e");
-        assert_eq!(md5_hex(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
-        assert_eq!(
-            md5_hex(b"The quick brown fox jumps over the lazy dog"),
-            "9e107d9d372bb6826bd81d3542a419d6"
-        );
-    }
-
-    #[test]
-    fn file_uris_percent_encode_the_path_the_way_the_cache_hashes_it() {
-        assert_eq!(
-            file_uri(Path::new("/home/u/Pictures/a b.png")).unwrap(),
-            "file:///home/u/Pictures/a%20b.png"
-        );
-        assert_eq!(
-            file_uri(Path::new("/home/u/微信图片.png")).unwrap(),
-            "file:///home/u/%E5%BE%AE%E4%BF%A1%E5%9B%BE%E7%89%87.png"
-        );
-        assert_eq!(
-            file_uri(Path::new("/tmp/x,y(1)~.png")).unwrap(),
-            "file:///tmp/x%2Cy%281%29~.png"
-        );
-    }
-
-    #[test]
-    fn png_text_reads_the_thumbnail_metadata() {
-        // 1x1 PNG carrying `Thumb::MTime` before the pixel data.
-        let mut png: Vec<u8> = b"\x89PNG\r\n\x1a\n".to_vec();
-        let text = b"Thumb::MTime\0 1700000000";
-        png.extend_from_slice(&(text.len() as u32).to_be_bytes());
-        png.extend_from_slice(b"tEXt");
-        png.extend_from_slice(text);
-        png.extend_from_slice(&[0, 0, 0, 0]);
-        png.extend_from_slice(&0u32.to_be_bytes());
-        png.extend_from_slice(b"IDAT");
-        png.extend_from_slice(&[0, 0, 0, 0]);
-        assert_eq!(
-            png_text(&png, "Thumb::MTime").as_deref(),
-            Some(" 1700000000")
-        );
-        assert_eq!(png_text(&png, "Thumb::URI"), None);
-        assert_eq!(png_text(b"not a png", "Thumb::MTime"), None);
-    }
-
-    #[test]
     fn zero_rotation_reuses_the_source_without_re_encoding() {
         let mut encoded = std::io::Cursor::new(Vec::new());
         ::image::RgbaImage::from_pixel(32, 24, ::image::Rgba([9, 8, 7, 255]))
@@ -1234,59 +1035,6 @@ mod tests {
             rotated.image.id(),
             Image::from_bytes(ImageFormat::Png, bytes.as_ref().clone()).id(),
             "an upright card must not be decoded and re-encoded"
-        );
-    }
-
-    #[test]
-    fn the_gallery_prefers_the_smaller_preview_bucket() {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("photo.png");
-        std::fs::write(&source, b"the source is never decoded here").unwrap();
-        let key = md5_hex(file_uri(&source).unwrap().as_bytes());
-        let cache = root.path().join("thumbnails");
-        let make = |bucket: &str, colour: [u8; 4]| {
-            let bucket = cache.join(bucket);
-            std::fs::create_dir_all(&bucket).unwrap();
-            let mut encoded = std::io::Cursor::new(Vec::new());
-            ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba(colour))
-                .write_to(&mut encoded, ::image::ImageFormat::Png)
-                .unwrap();
-            let bytes = encoded.into_inner();
-            std::fs::write(bucket.join(format!("{key}.png")), &bytes).unwrap();
-            bytes
-        };
-        let large = make("large", [1, 1, 1, 255]);
-        let extra_large = make("x-large", [2, 2, 2, 255]);
-        assert_eq!(
-            cached_thumbnail(&cache, &source, &GALLERY_BUCKETS),
-            Some(large),
-            "the gallery must decode the 256px bucket, not the 512px one"
-        );
-        assert_eq!(
-            cached_thumbnail(&cache, &source, &THUMBNAIL_BUCKETS),
-            Some(extra_large),
-            "file icons still prefer the sharpest bucket"
-        );
-    }
-
-    #[test]
-    fn a_fresh_desktop_thumbnail_is_returned_from_the_cache() {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("photo.png");
-        std::fs::write(&source, b"the source is never decoded here").unwrap();
-        let key = md5_hex(file_uri(&source).unwrap().as_bytes());
-        let bucket = root.path().join("thumbnails/x-large");
-        std::fs::create_dir_all(&bucket).unwrap();
-        let mut encoded = std::io::Cursor::new(Vec::new());
-        ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([1, 2, 3, 255]))
-            .write_to(&mut encoded, ::image::ImageFormat::Png)
-            .unwrap();
-        let cached = encoded.into_inner();
-        std::fs::write(bucket.join(format!("{key}.png")), &cached).unwrap();
-        assert_eq!(
-            cached_thumbnail(&root.path().join("thumbnails"), &source, &THUMBNAIL_BUCKETS),
-            Some(cached),
-            "a fresh desktop thumbnail must be reused instead of decoding the picture"
         );
     }
 }

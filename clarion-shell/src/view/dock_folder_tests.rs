@@ -13,7 +13,7 @@ use super::dock_folder::{
 use super::*;
 use crate::app::testing;
 use crate::preferences::{DockPosition, FolderLayout};
-use clarion_launcher::catalog::AppCatalog;
+use clarion_app_catalog::AppCatalog;
 
 fn viewer_host(cx: &mut TestAppContext) -> (tempfile::TempDir, gpui::Entity<crate::app::Host>) {
     let root = tempfile::tempdir().unwrap();

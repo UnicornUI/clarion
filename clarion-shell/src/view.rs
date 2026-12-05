@@ -10,7 +10,7 @@ use crate::{
     },
     services,
 };
-use clarion_launcher::catalog::AppCategory;
+use clarion_app_catalog::AppCategory;
 use clarion_launcher::session::{BackspaceState, Mode, Session};
 use gpui::{prelude::*, *};
 use std::{
@@ -2913,16 +2913,14 @@ impl ShellView {
     fn dock_menu_action_rows(
         &self,
         app_id: &str,
-        actions: &[clarion_launcher::catalog::DesktopAction],
+        actions: &[clarion_app_catalog::DesktopAction],
         p: Palette,
     ) -> Vec<AnyElement> {
         actions
             .iter()
             .enumerate()
             .map(|(index, action)| {
-                let leading = action
-                    .icon_path
-                    .clone()
+                let leading = crate::icons::action_icon(action)
                     .map(|path| self.icon(Some(path), 16., p))
                     .unwrap_or_else(|| {
                         self.menu_glyph(
@@ -3026,7 +3024,7 @@ impl ShellView {
                     "launch-from-menu",
                     "打开应用",
                     Action::Launch(id.into()),
-                    Some(self.icon(app.icon_path.clone(), 16., p)),
+                    Some(self.icon(crate::icons::app_icon(app), 16., p)),
                     p,
                 ))
                 .child(self.dock_menu_row(
@@ -3070,7 +3068,7 @@ impl ShellView {
         &self,
         id: &str,
         index: usize,
-        recent: &crate::recent_documents::RecentDocument,
+        recent: &clarion_app_catalog::recent::RecentDocument,
         p: Palette,
     ) -> AnyElement {
         let selector = format!("dock-recent-{index}");

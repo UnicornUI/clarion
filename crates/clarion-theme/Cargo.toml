@@ -1,0 +1,15 @@
+[package]
+name = "clarion-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Icon theme selection and artwork resolution for Clarion"
+
+[dependencies]
+clarion-xdg = { path = "../clarion-xdg" }
+icon-cache = "0.1.2"
+walkdir = "2.5"
+
+[dev-dependencies]
+tempfile.workspace = true

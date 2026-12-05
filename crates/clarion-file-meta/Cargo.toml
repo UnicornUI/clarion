@@ -1,0 +1,15 @@
+[package]
+name = "clarion-file-meta"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "File MIME, tags and freedesktop thumbnail lookup for Clarion"
+
+[dependencies]
+libc = "0.2"
+mime_guess = "2.0.5"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile.workspace = true

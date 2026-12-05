@@ -43,7 +43,8 @@ size. This does not modify the compositor's established Shell arrangement.
 
 ## Catalog, search, icons and launch behavior
 
-`catalog.rs` scans `applications/**/*.desktop` in ordered, deduplicated XDG data
+The implementation lives in `crates/clarion-app-catalog` and is re-exported as
+`catalog`; its loader scans `applications/**/*.desktop` in ordered, deduplicated XDG data
 roots. An absolute `XDG_DATA_HOME` takes priority; otherwise an absolute HOME's
 `.local/share` is used. Absolute `XDG_DATA_DIRS` entries follow, with
 `/usr/local/share:/usr/share` as the default. Nested desktop IDs replace `/` with
@@ -69,16 +70,16 @@ Suggested filters the Shell's newest-first recent IDs against currently installe
 apps, preserving order and removing duplicates. Category sections initially show
 at most eight items and expose an expand/collapse control when needed.
 
-`icons.rs` reads GTK 3/4 icon-theme settings, follows theme inheritance with cycle
-protection, and falls back to `hicolor` and pixmaps. It resolves PNG/SVG files and
-caches filesystem/theme lookups. The catalog initially requests 128 physical
-pixels, suitable for a 64-logical-pixel icon at scale 2; it does not multiply that
-size again. Artwork from the first matching theme stays authoritative, while an
+`crates/clarion-theme` reads GTK 3/4 icon-theme settings, follows theme inheritance
+with cycle protection, and falls back to `hicolor` and pixmaps. It resolves PNG/SVG
+files and caches filesystem/theme lookups. The catalog requests 256 physical pixels
+and does not multiply that size again. Artwork from the first matching theme stays authoritative, while an
 adequate-size raster/vector in that theme is preferred. XPM is excluded because
 GPUI's decoder does not support it. Missing artwork uses a generic app tile.
 
-Launch passes one literal desktop-file path to `gio launch`. Before invoking an
-application, the helper checks user-manager presence and systemd-run capabilities.
+Launch lives in `crates/clarion-launcher/src/launch` and passes one literal
+desktop-file path to `gio launch`. Before invoking an application, the helper checks
+user-manager presence and systemd-run capabilities.
 Modern scope helpers must support `--expand-environment=no`; older supported
 helpers retain their direct-argv semantics. Probe output is retained up to 64 KiB,
 probes have a three-second limit and the launch helper has a ten-second limit.

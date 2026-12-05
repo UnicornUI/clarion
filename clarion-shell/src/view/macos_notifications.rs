@@ -102,7 +102,7 @@ impl ShellView {
                         .trim_end_matches(".desktop")
                         .eq_ignore_ascii_case(app)
             })
-            .and_then(|candidate| candidate.icon_path.clone())
+            .and_then(crate::icons::app_icon)
     }
 
     fn notification_app_icon(
@@ -1700,7 +1700,7 @@ mod tests {
             ("XDG_DATA_DIRS".into(), private),
         ]
         .into();
-        let catalog = clarion_launcher::catalog::AppCatalog::load(&environment).unwrap();
+        let catalog = clarion_app_catalog::AppCatalog::load(&environment).unwrap();
         let host = cx.update(|cx| crate::app::testing::test_host(cx, catalog, environment));
         host.update(cx, |host, _| {
             // Interaction tests need the column at its resting position rather

@@ -198,11 +198,7 @@ impl ShellView {
             ),
             scaled(36.),
             Palette {
-                fg: if dwindle {
-                    rgb(0xffffff).into()
-                } else {
-                    p.fg
-                },
+                fg: if dwindle { rgb(0xffffff).into() } else { p.fg },
                 ..p
             },
         );
@@ -254,18 +250,18 @@ impl ShellView {
             .w(px(row_width))
             .flex()
             .gap(px(GAP))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.status_pill(host, PillKind::Network, dark, p)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.status_pill(host, PillKind::Bluetooth, dark, p)),
-            );
+            .child(div().flex_1().min_w_0().child(self.status_pill(
+                host,
+                PillKind::Network,
+                dark,
+                p,
+            )))
+            .child(div().flex_1().min_w_0().child(self.status_pill(
+                host,
+                PillKind::Bluetooth,
+                dark,
+                p,
+            )));
         let quick = div()
             .w(px(row_width))
             .flex()
@@ -478,14 +474,10 @@ impl ShellView {
             let keyboard_action = action.clone();
             circle = circle
                 .cursor_pointer()
-                .hover(move |style| {
-                    if selected {
-                        style
-                    } else {
-                        style.bg(p.line)
-                    }
+                .hover(move |style| if selected { style } else { style.bg(p.line) })
+                .on_click(move |_, _, cx| {
+                    host.update(cx, |host, cx| host.handle(action.clone(), cx))
                 })
-                .on_click(move |_, _, cx| host.update(cx, |host, cx| host.handle(action.clone(), cx)))
                 .on_action({
                     let keyboard_host = keyboard_host.clone();
                     let action = keyboard_action.clone();
@@ -513,13 +505,7 @@ impl ShellView {
     /// The three top-left connectivity capsules. Their half-height radius and
     /// the 56px glyph badge share a centre, so the badge keeps an even inset
     /// from the capsule's rounded end.
-    fn status_pill(
-        &self,
-        host: &ViewState,
-        kind: PillKind,
-        dark: bool,
-        p: Palette,
-    ) -> AnyElement {
+    fn status_pill(&self, host: &ViewState, kind: PillKind, dark: bool, p: Palette) -> AnyElement {
         let network = &host.system.network;
         let (id, title, subtitle, symbol, selected) = match kind {
             PillKind::Network => (
@@ -536,10 +522,7 @@ impl ShellView {
             PillKind::Bluetooth => (
                 "controls-bluetooth",
                 "蓝牙",
-                network
-                    .bluetooth
-                    .clone()
-                    .unwrap_or_else(|| "已关闭".into()),
+                network.bluetooth.clone().unwrap_or_else(|| "已关闭".into()),
                 if network.bluetooth.is_some() {
                     "bluetooth-active-symbolic"
                 } else {
@@ -558,11 +541,7 @@ impl ShellView {
         // The badge background carries the on/off state; the glyph itself
         // stays neutral so an off tile never looks highlighted.
         let glyph_palette = Palette {
-            fg: if selected {
-                rgb(0xffffff).into()
-            } else {
-                p.fg
-            },
+            fg: if selected { rgb(0xffffff).into() } else { p.fg },
             ..p
         };
         let glyph = match kind {
@@ -657,34 +636,30 @@ impl ShellView {
             .filter(|title| !title.is_empty())
             .unwrap_or("未在播放")
             .to_owned();
-        let artist = media
-            .map(|media| media.artist.clone())
-            .unwrap_or_default();
+        let artist = media.map(|media| media.artist.clone()).unwrap_or_default();
         let enabled = media.is_some();
-        let art = media.and_then(|media| media.art_png.as_ref()).and_then(|bytes| {
-            use sha2::{Digest, Sha256};
-            let hash: [u8; 32] = Sha256::digest(bytes).into();
-            self.image_cache
-                .get(&format!("media-art:{}", icon_key(&hash)))
-                .cloned()
-        });
-        let mut info = div()
-            .flex()
-            .flex_col()
-            .gap(px(scaled(1.)))
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(text(title, 15., FontWeight::SEMIBOLD, p.fg)),
-            );
+        let art = media
+            .and_then(|media| media.art_png.as_ref())
+            .and_then(|bytes| {
+                use sha2::{Digest, Sha256};
+                let hash: [u8; 32] = Sha256::digest(bytes).into();
+                self.image_cache
+                    .get(&format!("media-art:{}", icon_key(&hash)))
+                    .cloned()
+            });
+        let mut info = div().flex().flex_col().gap(px(scaled(1.))).child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .child(text(title, 15., FontWeight::SEMIBOLD, p.fg)),
+        );
         if !artist.is_empty() {
-            info = info.child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(text(artist, 12., FontWeight::NORMAL, p.muted)),
-            );
+            info = info.child(div().min_w_0().overflow_hidden().child(text(
+                artist,
+                12.,
+                FontWeight::NORMAL,
+                p.muted,
+            )));
         }
         let controls = div()
             .w_full()
@@ -842,10 +817,7 @@ impl ShellView {
                 .hover(move |style| style.bg(p.line))
                 .on_click(move |_, _, cx| {
                     host.update(cx, |host, cx| {
-                        host.handle(
-                            Action::Backend(backend::Command::Media(control)),
-                            cx,
-                        )
+                        host.handle(Action::Backend(backend::Command::Media(control)), cx)
                     })
                 });
         }
@@ -854,7 +826,13 @@ impl ShellView {
 
     /// Prefer the theme's transport glyph; text glyphs keep the row readable on
     /// icon sets that ship no media artwork.
-    fn media_glyph(&self, symbol: &str, fallback: &'static str, size: f32, p: Palette) -> AnyElement {
+    fn media_glyph(
+        &self,
+        symbol: &str,
+        fallback: &'static str,
+        size: f32,
+        p: Palette,
+    ) -> AnyElement {
         let size = scaled(size);
         let path = crate::icons::resolve(symbol);
         match path {
@@ -963,7 +941,9 @@ impl ShellView {
                         } else {
                             rgba(0x00000010)
                         })
-                        .pl(px((scaled(SLIDER_TRACK_HEIGHT) - scaled(SLIDER_ICON_SIZE)) / 2.))
+                        .pl(px(
+                            (scaled(SLIDER_TRACK_HEIGHT) - scaled(SLIDER_ICON_SIZE)) / 2.
+                        ))
                         .flex()
                         .items_center()
                         .child(self.symbol(
@@ -1155,7 +1135,8 @@ impl RenderOnce for ControlSlider {
                                 Bounds::new(
                                     bounds.origin,
                                     size(
-                                        (thumb_x - bounds.left() + px(track / 2.)).min(bounds.size.width),
+                                        (thumb_x - bounds.left() + px(track / 2.))
+                                            .min(bounds.size.width),
                                         bounds.size.height,
                                     ),
                                 ),
@@ -1290,7 +1271,7 @@ mod tests {
     use std::collections::HashMap;
 
     use ::core::prelude::v1::test;
-    use clarion_launcher::catalog::AppCatalog;
+    use clarion_app_catalog::AppCatalog;
 
     use super::*;
     use crate::app::testing;
@@ -1336,9 +1317,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_control_center_rows_share_one_width_and_centre_their_transport(
-        cx: &mut TestAppContext,
-    ) {
+    fn the_control_center_rows_share_one_width_and_centre_their_transport(cx: &mut TestAppContext) {
         let (_root, host) = private_host(cx);
         host.update(cx, |host, cx| {
             host.system.brightness = Some(0.4);
@@ -1362,8 +1341,7 @@ mod tests {
         );
         let panel_center = 1920. - 12. - 399. / 2.;
         assert!(
-            (f32::from(capsule.origin.x) + f32::from(capsule.size.width) / 2. - panel_center)
-                .abs()
+            (f32::from(capsule.origin.x) + f32::from(capsule.size.width) / 2. - panel_center).abs()
                 <= 0.5,
             "the settings tab is centred over the panel"
         );
@@ -1498,8 +1476,7 @@ mod tests {
         // button sits midway between its neighbours and the group keeps equal
         // margins inside the card.
         assert_eq!(f32::from(prev.origin.y), f32::from(next.origin.y));
-        let span_center =
-            (f32::from(prev.origin.x) + f32::from(next.origin.x) + scaled(42.)) / 2.;
+        let span_center = (f32::from(prev.origin.x) + f32::from(next.origin.x) + scaled(42.)) / 2.;
         assert!(
             (f32::from(play.origin.x) + scaled(21.) - span_center).abs() <= 1.,
             "the play button sits in the middle of the transport"

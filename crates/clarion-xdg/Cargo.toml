@@ -1,0 +1,15 @@
+[package]
+name = "clarion-xdg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "XDG directories, safe config IO and validated cache envelopes for Clarion"
+
+[dependencies]
+anyhow.workspace = true
+libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
