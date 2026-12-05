@@ -1003,14 +1003,9 @@ impl ShellView {
                         div()
                             .whitespace_nowrap()
                             .debug_selector(|| "notification-date-weekday".into())
-                            .text_size(px(14.))
-                            .line_height(px(18.))
-                            .child(menu_text(
-                                weekday.to_string(),
-                                FontWeight::MEDIUM,
-                                p.muted,
-                                cx,
-                            )),
+                            .text_size(px(26.))
+                            .line_height(px(34.))
+                            .child(menu_text(weekday.to_string(), FontWeight::LIGHT, p.fg, cx)),
                     ),
             )
             .into_any_element();
@@ -2147,7 +2142,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_date_capsule_splits_the_day_and_the_weekday(cx: &mut TestAppContext) {
+    fn the_date_capsule_centers_equal_day_and_weekday_text(cx: &mut TestAppContext) {
         let (_directory, host) = private_host(cx);
         host.update(cx, |host, _| {
             host.notifications = Arc::new(vec![fixture(1, "Chat", false, 10)]);
@@ -2159,20 +2154,29 @@ mod tests {
         let text = visual
             .debug_bounds("notification-date-text")
             .expect("the date label is painted");
-        assert!(
-            text.left() - capsule.left() <= px(30.),
-            "the full date sits against the capsule's left edge"
-        );
         let weekday = visual
             .debug_bounds("notification-date-weekday")
             .expect("the weekday is painted");
         assert!(
+            text.left() - capsule.left() <= px(30.),
+            "the date sits against the capsule's left edge"
+        );
+        assert!(
             capsule.right() - weekday.right() <= px(30.),
             "the weekday sits against the capsule's right edge"
         );
+        assert_eq!(
+            text.size.height, weekday.size.height,
+            "the weekday uses the same text scale as the date"
+        );
+        assert!(
+            (text.center().y - capsule.center().y).abs() <= px(2.)
+                && (weekday.center().y - capsule.center().y).abs() <= px(2.),
+            "both labels are vertically centered in the capsule"
+        );
         assert!(
             text.right() < weekday.left(),
-            "the date and the weekday keep the row between them"
+            "the date and the weekday keep the gap between them"
         );
         assert!(
             capsule.size.height >= px(56.),

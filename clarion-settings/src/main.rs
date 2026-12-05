@@ -61,7 +61,7 @@ fn main() -> anyhow::Result<()> {
         .with_assets(SettingsAssets)
         .run(move |cx: &mut App| {
             input::TextInput::bind_keys(cx);
-            let bounds = Bounds::new(point(px(120.), px(80.)), size(px(1200.), px(860.)));
+            let bounds = Bounds::new(point(px(120.), px(80.)), size(px(1200.), px(900.)));
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,
@@ -95,7 +95,6 @@ fn main() -> anyhow::Result<()> {
         });
     Ok(())
 }
-
 
 struct SettingsAssets;
 

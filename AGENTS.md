@@ -316,7 +316,7 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
 - 唯一设置应用；共享逻辑在 `clarion-settings-core`（无损 KDL 编辑、校验、原子写入、
   重载请求、`CommonSettings`），Shell 偏好模型在 `clarion-preferences`（Shell 与设置
   应用共享，避免互相依赖）。
-- 视觉 token 在 `clarion-settings/src/theme.rs`；尺寸表：窗口 1200×860、
+- 视觉 token 在 `clarion-settings/src/theme.rs`；尺寸表：窗口 1200×900、
   侧栏 340、顶栏 70、导航胶囊 46/按钮 38、行高 50、窗口圆角 26、面板/卡片 16。
 - 分层：窗口半透明主题底色（约 2/3 不透明）→ 侧栏/详情 10% chrome 洗色 →
   卡片；顶栏不画填充，滚动视口从顶栏下方开始，保证顶部没有色差。
