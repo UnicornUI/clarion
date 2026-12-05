@@ -851,11 +851,11 @@ impl Host {
             dock_apps: self.dock_apps_arc(),
         }
     }
-    /// Point the capture service at the windows the Dock can show. While a
-    /// hover preview is open the set refreshes continuously; otherwise the
-    /// same command runs once for every live window, so opening a preview
-    /// finds its frames already decoded. Minimized windows are excluded: their
-    /// card deliberately shows the app icon instead.
+    /// Point the capture service at the windows the Dock is currently
+    /// previewing. `prefetch_dock_thumbnails` warms one app when the pointer
+    /// enters its tile; keeping every live window warm here made a restarted
+    /// Shell inherit a large thumbnail cache before the user opened anything.
+    /// Minimized windows are excluded: their card shows the app icon.
     fn sync_dock_thumbnails(&mut self, cx: &mut Context<Self>) {
         if self.panel_exit {
             // A closing preview keeps its frames until the fade ends.
@@ -865,21 +865,9 @@ impl Host {
             Some(Panel::Dock(id)) if self.dock_hover_popup && self.prefs.dock_hover_thumbnails => {
                 (self.dock_thumbnail_ids(id), true)
             }
-            _ => (self.live_dock_window_ids(), false),
+            _ => (Vec::new(), false),
         };
         self.set_thumbnail_targets(ids, live, false, cx);
-    }
-
-    /// Every non-minimized window the Dock can preview, across applications.
-    /// This is the set the warm cache follows, independent of the app whose
-    /// preview happens to be open.
-    fn live_dock_window_ids(&self) -> Vec<u64> {
-        self.dock_apps()
-            .iter()
-            .flat_map(|app| app.windows.iter())
-            .filter(|window| !window.is_minimized)
-            .map(|window| window.id)
-            .collect()
     }
 
     /// The visible cards of one app, in card order. Minimized windows are
@@ -927,16 +915,15 @@ impl Host {
         self.thumbnail_targets = ids.clone();
         self.thumbnail_live = live;
         self.thumbnail_generation = self.thumbnail_generation.wrapping_add(1);
-        // Keep frames for every live window, not only the app whose menu is
-        // open: that is what makes the next hover instantaneous. A closed
-        // window's frame leaves with the heartbeat window list.
-        let live_ids: std::collections::HashSet<u64> =
-            self.live_dock_window_ids().into_iter().collect();
+        // Only the current target set may keep decoded frames. A hover
+        // prefetch is a short-lived warm set; when the preview or panel goes
+        // away, the stale frames leave with it and release their atlas tiles.
+        let keep: std::collections::HashSet<u64> = ids.iter().copied().collect();
         let stale: Vec<u64> = self
             .thumbnails
             .keys()
             .copied()
-            .filter(|id| !live_ids.contains(id))
+            .filter(|id| !keep.contains(id))
             .collect();
         for id in stale {
             if let Some(image) = Arc::make_mut(&mut self.thumbnails).remove(&id) {
@@ -2096,7 +2083,7 @@ impl Host {
                     current: path.clone(),
                     history: Vec::new(),
                 });
-                self.request_folder_scan(path.clone(), cx);
+                self.request_folder_scan_for_surface(path.clone(), cx);
                 self.open(Panel::DockFolder { root: path }, cx);
             }
             Action::NavigateFolder(path) => self.navigate_folder(path, cx),
@@ -2516,6 +2503,7 @@ impl Host {
             self.tray_menu.clear();
             self.expanded_menus.clear();
             self.collapsing_menus.clear();
+            self.release_dock_folder_icons(cx);
             return;
         };
         self.exit_generation = self.exit_generation.wrapping_add(1);
@@ -2564,6 +2552,13 @@ impl Host {
         }
         if was_spotlight {
             self.release_wallpapers(cx);
+        }
+        self.release_dock_folder_icons(cx);
+    }
+
+    fn release_dock_folder_icons(&self, cx: &mut Context<Self>) {
+        for image in crate::file_icons::clear_surface_cache() {
+            image.remove_asset(cx);
         }
     }
     /// A failed desktop action shows its hint for this long; a later failure
@@ -2658,6 +2653,7 @@ impl Host {
         if let Some(window) = self.exiting.take() {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
+        self.release_dock_folder_icons(cx);
         self.changed(cx);
     }
     /// Launch one catalog application with paths, record the pair and dismiss

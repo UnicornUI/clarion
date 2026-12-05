@@ -1365,6 +1365,21 @@ fn hovering_a_dock_app_opens_its_window_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn ordinary_sync_does_not_warm_live_windows(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, _| {
+        host.desktop.windows = vec![window()];
+    });
+    host.update(cx, |host, cx| host.sync_dock_thumbnails(cx));
+    host.read_with(cx, |host, _| {
+        assert!(host.thumbnail_targets.is_empty());
+        assert!(host.thumbnails.is_empty());
+    });
+}
+
+#[gpui::test]
 fn minimized_windows_do_not_request_capture(cx: &mut TestAppContext) {
     let fixture = Fixture::new();
     let host = cx

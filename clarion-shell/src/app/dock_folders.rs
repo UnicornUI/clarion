@@ -146,7 +146,7 @@ impl Host {
         }
         navigation.history.push(navigation.current.clone());
         navigation.current = path.clone();
-        self.request_folder_scan(path, cx);
+        self.request_folder_scan_for_surface(path, cx);
         self.changed(cx);
     }
 
@@ -161,7 +161,7 @@ impl Host {
             navigation.current = previous;
             navigation.current.clone()
         };
-        self.request_folder_scan(current, cx);
+        self.request_folder_scan_for_surface(current, cx);
         self.changed(cx);
     }
 
@@ -206,6 +206,23 @@ impl Host {
     }
 
     pub(super) fn request_folder_scan(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.request_folder_scan_inner(path, false, cx);
+    }
+
+    pub(super) fn request_folder_scan_for_surface(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_folder_scan_inner(path, true, cx);
+    }
+
+    fn request_folder_scan_inner(
+        &mut self,
+        path: PathBuf,
+        warm_surface: bool,
+        cx: &mut Context<Self>,
+    ) {
         // Subfolders are not entries in `dock_folders`; they inherit the sort
         // settings of the nearest pinned ancestor. Without this fallback a
         // subfolder navigation would request no scan at all and render empty.
@@ -248,9 +265,23 @@ impl Host {
                 }
                 match result {
                     Ok(snapshot) => {
+                        let snapshot = Arc::new(snapshot);
                         host.dock_folder_cache
-                            .insert(path.clone(), Arc::new(snapshot));
+                            .insert(path.clone(), snapshot.clone());
                         host.dock_folder_errors.remove(&path);
+                        let panel_open = matches!(host.panel, Some(Panel::DockFolder { .. }))
+                            && host
+                                .folder_navigation
+                                .as_ref()
+                                .is_some_and(|navigation| navigation.current == path);
+                        if warm_surface && panel_open {
+                            let entries = snapshot.entries.clone();
+                            cx.background_executor()
+                                .spawn(async move {
+                                    crate::dock_folder::warm_surface_previews(&entries);
+                                })
+                                .detach();
+                        }
                     }
                     Err(error) => {
                         host.dock_folder_cache.remove(&path);

@@ -122,6 +122,22 @@ impl From<&Config> for DeviceSettings {
 }
 
 impl Backend {
+    /// Drop renderer-side staging and import caches after a layer surface goes
+    /// away. A fullscreen Shell panel (the Dock folder fan) leaves whole-output
+    /// colour conversion and import textures behind until the next periodic
+    /// sweep; trimming on destruction keeps a Shell restart from inheriting
+    /// that memory.
+    pub(crate) fn trim_after_surface_destroy(&mut self) {
+        let Self::Tty(tty) = self else {
+            return;
+        };
+        if let Some(native) = tty.native_renderer.as_mut() {
+            native.prune_import_caches();
+            let _ = native.trim_scratch_pool(32 * 1024 * 1024);
+            let _ = native.trim_color_scratch_pool(0);
+        }
+    }
+
     /// Publish a settings generation at a config/lifecycle transition. Device
     /// code retains an immutable snapshot and cannot mutate desktop settings.
     pub(crate) fn update_config_snapshot(&mut self, config: &Config) {

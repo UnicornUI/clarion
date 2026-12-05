@@ -2478,7 +2478,7 @@ impl ShellView {
                     .hover(move |row| row.bg(p.line))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(self.icon(icon, 36., p))
+                    .child(self.dock_icon(icon, 36., 72, p))
                     .child(
                         div()
                             .flex_1()
@@ -2649,7 +2649,7 @@ impl ShellView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(self.icon(icon, 72., p)),
+                                .child(self.dock_icon(icon, 72., 144, p)),
                         )
                         .child(
                             div()

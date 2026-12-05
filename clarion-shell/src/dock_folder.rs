@@ -104,13 +104,33 @@ pub fn scan_folder(
 /// only reads the icon caches and a folder full of pictures never decodes on
 /// the UI thread.
 pub fn warm_previews(entries: &[FolderEntry]) {
-    // The Dock's tile shows at most a few preview cards; the folder contents
-    // use the whole-frame variant.
+    // Only the Dock tile's small stack belongs in the hot cache. A scan can
+    // run at startup for every pinned folder, so it must not touch the popup
+    // surface cache before that folder is opened.
     warm_with(
         &entries[..entries.len().min(4)],
         crate::file_icons::prewarm_card,
     );
-    warm_with(entries, crate::file_icons::prewarm);
+}
+
+/// Warm one visible batch after the popup actually opens. The rest loads on
+/// demand and is released with the surface.
+pub fn warm_surface_previews(entries: &[FolderEntry]) {
+    const DOCK_PREVIEWS: usize = 4;
+    const VISIBLE_BATCH: usize = 12;
+    let first = DOCK_PREVIEWS.min(entries.len());
+    let last = VISIBLE_BATCH.min(entries.len());
+    if first < last {
+        let epoch = crate::file_icons::surface_epoch();
+        warm_with(&entries[first..last], |path| {
+            if crate::file_icons::surface_epoch() == epoch {
+                crate::file_icons::surface_prewarm(path);
+            }
+        });
+        if crate::file_icons::surface_epoch() != epoch {
+            let _ = crate::file_icons::clear_surface_cache();
+        }
+    }
 }
 
 fn warm_with<F>(entries: &[FolderEntry], warm: F)

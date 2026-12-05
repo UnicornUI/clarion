@@ -4189,6 +4189,15 @@ impl Render for ShellView {
             self.render_count += 1;
         }
         self.cache_images(cx);
+        for image in crate::icons::take_evicted_images() {
+            image.remove_asset(cx);
+        }
+        for image in crate::file_icons::take_evicted_images() {
+            image.remove_asset(cx);
+        }
+        for image in crate::icons::take_evicted_dock_images() {
+            cx.drop_image(image, None);
+        }
         let snapshot = self.state.clone();
         let host = snapshot.as_ref();
         let p = Palette::new(host);

@@ -23,19 +23,26 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
 
 use gpui::prelude::*;
 use gpui::*;
 
 use crate::desktop_icons::{self, DesktopIconKind};
 use crate::icons::{self, is_svg, RASTER};
+use crate::image_cache::ByteCache;
 
 /// Tags drawn on one icon; Finder shows a short row, not an endless strip.
 const MAX_TAG_DOTS: usize = 3;
-/// Rotated cards held in memory before the cache is dropped wholesale.
-const CACHE_LIMIT: usize = 512;
+const SURFACE_PREFIX: &str = "surface:";
+const CACHE_ENTRIES: usize = 512;
+static SURFACE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn surface_epoch() -> u64 {
+    SURFACE_EPOCH.load(Ordering::Relaxed)
+}
+const ROTATION_CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// Preview cards keep a 4:3 ratio, whatever the source frame was.
 const PREVIEW_ASPECT: f32 = 4. / 3.;
 /// How much larger than the icon box a preview card is drawn. The card is 4:3,
@@ -194,7 +201,17 @@ pub(crate) fn icon(
     size: f32,
     angle: f32,
 ) -> AnyElement {
-    icon_fit(path, is_dir, tags, size, size, angle, Fit::Card)
+    icon_fit(path, is_dir, tags, size, size, angle, Fit::Card, false)
+}
+
+pub(crate) fn surface_icon(
+    path: Option<&Path>,
+    is_dir: bool,
+    tags: &[String],
+    size: f32,
+    angle: f32,
+) -> AnyElement {
+    icon_fit(path, is_dir, tags, size, size, angle, Fit::Card, true)
 }
 
 /// The whole artwork inside the icon box. Pictures and videos keep their own
@@ -207,12 +224,23 @@ pub(crate) fn whole_icon(
     size: f32,
     angle: f32,
 ) -> AnyElement {
-    icon_fit(path, is_dir, tags, size, size, angle, Fit::Whole)
+    icon_fit(path, is_dir, tags, size, size, angle, Fit::Whole, false)
+}
+
+pub(crate) fn surface_whole_icon(
+    path: Option<&Path>,
+    is_dir: bool,
+    tags: &[String],
+    size: f32,
+    angle: f32,
+) -> AnyElement {
+    icon_fit(path, is_dir, tags, size, size, angle, Fit::Whole, true)
 }
 
 /// [`whole_icon`] in a box that need not be square, so a folder grid can give
 /// the picture the cell's full width and the height left over by its name.
-pub(crate) fn whole_icon_in(
+/// Surface cards release this artwork when their popup closes.
+pub(crate) fn surface_whole_icon_in(
     path: Option<&Path>,
     is_dir: bool,
     tags: &[String],
@@ -220,7 +248,7 @@ pub(crate) fn whole_icon_in(
     height: f32,
     angle: f32,
 ) -> AnyElement {
-    icon_fit(path, is_dir, tags, width, height, angle, Fit::Whole)
+    icon_fit(path, is_dir, tags, width, height, angle, Fit::Whole, true)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -231,20 +259,18 @@ enum Fit {
     Whole,
 }
 
-/// Prepare the artwork a folder card or grid cell will ask for. Call this from
-/// a background scan so the render path only reads the caches. This warms the
-/// whole-frame variant the grid and fan use; the Dock's small folder preview
-/// uses [`prewarm_card`] for its first few entries.
-pub(crate) fn prewarm(path: &Path) {
-    let kind = kind(path, false);
-    let _ = artwork(Some(path), kind, Fit::Whole);
-}
-
 /// Warm the cropped 4:3 variant the Dock's folder tile shows for its preview
-/// entries.
+/// entries. These few icons stay in the hot cache.
 pub(crate) fn prewarm_card(path: &Path) {
     let kind = kind(path, false);
-    let _ = artwork(Some(path), kind, Fit::Card);
+    let _ = artwork(Some(path), kind, Fit::Card, false);
+}
+
+/// Prepare the artwork a folder card or grid cell will ask for. The folder
+/// popup only asks for a small visible batch; the rest loads on demand.
+pub(crate) fn surface_prewarm(path: &Path) {
+    let kind = kind(path, false);
+    let _ = artwork(Some(path), kind, Fit::Whole, true);
 }
 
 fn icon_fit(
@@ -255,12 +281,13 @@ fn icon_fit(
     height: f32,
     angle: f32,
     fit: Fit,
+    surface: bool,
 ) -> AnyElement {
     let kind = match path {
         Some(path) => kind(path, is_dir),
         None => FileKind::Folder,
     };
-    let (key, bytes, preview) = artwork(path, kind, fit);
+    let (key, bytes, preview) = artwork(path, kind, fit, surface);
     // Rasterize near the painted size: the sprite atlas has no mipmaps, so a
     // 256px raster minified onto a small fan card would alias its edges.
     let target = (width.max(height) * 2.).ceil() as u32;
@@ -339,13 +366,31 @@ pub(crate) fn drag_icon(
     is_dir: bool,
     tags: &[String],
 ) -> Option<(u32, u32, Vec<u8>)> {
+    drag_icon_scoped(path, is_dir, tags, false)
+}
+
+pub(crate) fn surface_drag_icon(
+    path: Option<&Path>,
+    is_dir: bool,
+    tags: &[String],
+) -> Option<(u32, u32, Vec<u8>)> {
+    drag_icon_scoped(path, is_dir, tags, true)
+}
+
+fn drag_icon_scoped(
+    path: Option<&Path>,
+    is_dir: bool,
+    tags: &[String],
+    surface: bool,
+) -> Option<(u32, u32, Vec<u8>)> {
     let kind = match path {
         Some(path) => kind(path, is_dir),
         None => FileKind::Folder,
     };
-    let (_, bytes, _) = artwork(path, kind, Fit::Whole);
-    let image =
-        ::image::load_from_memory_with_format(&bytes, ::image::ImageFormat::Png).ok()?.to_rgba8();
+    let (_, bytes, _) = artwork(path, kind, Fit::Whole, surface);
+    let image = ::image::load_from_memory_with_format(&bytes, ::image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
     let (width, height) = image.dimensions();
     if width == 0 || height == 0 {
         return None;
@@ -368,16 +413,22 @@ pub(crate) fn drag_icon(
 }
 
 /// The artwork behind one entry: cache key plus PNG bytes.
-fn artwork(path: Option<&Path>, kind: FileKind, fit: Fit) -> (String, Arc<Vec<u8>>, bool) {
+fn artwork(
+    path: Option<&Path>,
+    kind: FileKind,
+    fit: Fit,
+    surface: bool,
+) -> (String, Arc<Vec<u8>>, bool) {
+    let scope = if surface { SURFACE_PREFIX } else { "" };
     if let Some(path) = path.filter(|_| kind != FileKind::Folder) {
         // A vector document shows its own drawing: the theme's generic image
         // mark would hide the artwork the file exists for.
         if kind == FileKind::Image && is_svg(path) {
             let whole = fit == Fit::Whole;
             let key = if whole {
-                format!("file:{}:whole", path.display())
+                format!("{scope}file:{}:whole", path.display())
             } else {
-                format!("file:{}", path.display())
+                format!("{scope}file:{}", path.display())
             };
             if let Some(bytes) = icons::cached(&key, || {
                 read_svg(path).map(|png| {
@@ -400,9 +451,9 @@ fn artwork(path: Option<&Path>, kind: FileKind, fit: Fit) -> (String, Arc<Vec<u8
             let cover = matches!(kind, FileKind::Image | FileKind::Video);
             let whole = cover && fit == Fit::Whole;
             let key = if whole {
-                format!("thumb:{}:whole", path.display())
+                format!("{scope}thumb:{}:whole", path.display())
             } else {
-                format!("thumb:{}", path.display())
+                format!("{scope}thumb:{}", path.display())
             };
             if let Some(bytes) = icons::cached(&key, || {
                 desktop_thumbnail(path).map(|png| {
@@ -686,7 +737,6 @@ struct Rotated {
 /// continuously. The bucket is a multiple of 32px, so the icon's grow-in also
 /// reuses entries instead of producing one raster per animation frame.
 fn rotated_artwork(key: &str, bytes: Arc<Vec<u8>>, angle: f32, target: u32) -> Rotated {
-    static CACHE: OnceLock<RotationCache> = OnceLock::new();
     let degrees = angle.round() as i16;
     let source = png_size(&bytes).unwrap_or((RASTER as u32, RASTER as u32));
     let longest = source.0.max(source.1).max(1);
@@ -696,8 +746,8 @@ fn rotated_artwork(key: &str, bytes: Arc<Vec<u8>>, angle: f32, target: u32) -> R
         .saturating_mul(32)
         .clamp(32, longest.max(32));
     let cache_key = (key.to_owned(), degrees, bucket);
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(cached) = cache.lock().unwrap().get(&cache_key).cloned() {
+    let cache = rotation_cache();
+    if let Some(cached) = cache.lock().unwrap().get(&cache_key) {
         return cached;
     }
     if degrees == 0 {
@@ -708,11 +758,11 @@ fn rotated_artwork(key: &str, bytes: Arc<Vec<u8>>, angle: f32, target: u32) -> R
             source,
             canvas: source,
         };
-        let mut cache = cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.insert(cache_key, rotated.clone());
+        let size = rotated.image.bytes.len();
+        cache
+            .lock()
+            .unwrap()
+            .insert(cache_key, rotated.clone(), size);
         return rotated;
     }
     let rotated = match render_artwork(&bytes, degrees as f32, bucket) {
@@ -727,11 +777,11 @@ fn rotated_artwork(key: &str, bytes: Arc<Vec<u8>>, angle: f32, target: u32) -> R
             canvas: source,
         },
     };
-    let mut cache = cache.lock().unwrap();
-    if cache.len() >= CACHE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(cache_key, rotated.clone());
+    let size = rotated.image.bytes.len();
+    cache
+        .lock()
+        .unwrap()
+        .insert(cache_key, rotated.clone(), size);
     rotated
 }
 

@@ -370,7 +370,7 @@ impl Render for FolderDragPreview {
         div()
             .debug_selector(|| "folder-drag-preview".into())
             .opacity(0.8)
-            .child(crate::file_icons::icon(
+            .child(crate::file_icons::surface_icon(
                 Some(&self.path),
                 self.is_dir,
                 &self.tags,
@@ -414,7 +414,13 @@ fn entry_icon(
     size: f32,
     angle: f32,
 ) -> AnyElement {
-    crate::file_icons::whole_icon(path, kind == FolderEntryKind::Directory, tags, size, angle)
+    crate::file_icons::surface_whole_icon(
+        path,
+        kind == FolderEntryKind::Directory,
+        tags,
+        size,
+        angle,
+    )
 }
 
 /// A folder entry whose picture box is not square: the grid gives the picture
@@ -428,7 +434,7 @@ fn entry_icon_box(
     height: f32,
     angle: f32,
 ) -> AnyElement {
-    crate::file_icons::whole_icon_in(
+    crate::file_icons::surface_whole_icon_in(
         path,
         kind == FolderEntryKind::Directory,
         tags,
@@ -1331,13 +1337,16 @@ impl ShellView {
                         // position through forwarded events.
                         // A native drag: the compositor routes the pointer, so
                         // other applications can accept the file too.
-                        let icon =
-                            crate::file_icons::drag_icon(Some(&drag.path), drag_is_dir, &drag_tags)
-                                .map(|(width, height, rgba)| gpui::FileDragIcon {
-                                    width,
-                                    height,
-                                    rgba,
-                                });
+                        let icon = crate::file_icons::surface_drag_icon(
+                            Some(&drag.path),
+                            drag_is_dir,
+                            &drag_tags,
+                        )
+                        .map(|(width, height, rgba)| gpui::FileDragIcon {
+                            width,
+                            height,
+                            rgba,
+                        });
                         let native = window.start_file_drag(vec![drag.path.clone()], icon);
                         if native {
                             drag_view.update(cx, |this, cx| this.begin_native_drag(window, cx));
@@ -1913,13 +1922,16 @@ impl ShellView {
                     // The popup becomes an invisible fullscreen drag layer so
                     // the preview follows the pointer everywhere; its pointer
                     // events are forwarded to the Dock.
-                    let icon =
-                        crate::file_icons::drag_icon(Some(&drag.path), drag_is_dir, &drag_tags)
-                            .map(|(width, height, rgba)| gpui::FileDragIcon {
-                                width,
-                                height,
-                                rgba,
-                            });
+                    let icon = crate::file_icons::surface_drag_icon(
+                        Some(&drag.path),
+                        drag_is_dir,
+                        &drag_tags,
+                    )
+                    .map(|(width, height, rgba)| gpui::FileDragIcon {
+                        width,
+                        height,
+                        rgba,
+                    });
                     let native = window.start_file_drag(vec![drag.path.clone()], icon);
                     if native {
                         drag_view.update(cx, |this, cx| this.begin_native_drag(window, cx));
@@ -2013,13 +2025,16 @@ impl ShellView {
                 move |drag, _offset, window, cx| {
                     // The grid popup becomes the same invisible fullscreen drag
                     // layer as the fan and list layouts.
-                    let icon =
-                        crate::file_icons::drag_icon(Some(&drag.path), drag_is_dir, &drag_tags)
-                            .map(|(width, height, rgba)| gpui::FileDragIcon {
-                                width,
-                                height,
-                                rgba,
-                            });
+                    let icon = crate::file_icons::surface_drag_icon(
+                        Some(&drag.path),
+                        drag_is_dir,
+                        &drag_tags,
+                    )
+                    .map(|(width, height, rgba)| gpui::FileDragIcon {
+                        width,
+                        height,
+                        rgba,
+                    });
                     let native = window.start_file_drag(vec![drag.path.clone()], icon);
                     if native {
                         drag_view.update(cx, |this, cx| this.begin_native_drag(window, cx));

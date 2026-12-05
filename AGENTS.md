@@ -155,8 +155,11 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `set_dark` 切明暗变体）、freedesktop 名称解析（`resolve`，按主题缓存）、随包回退
   （`asset`/`asset_svg`/`symbolic`）、resvg 光栅化与 PNG/Image 缓存
   （`artwork`/`image`/`trash`）以及主题目录探测都在这里；新图标来源应走这套 API。
+  内存缓存统一走 `image_cache::ByteCache`（字节预算 + 条目上限 + LRU）；淘汰出的
+  `Image`/`RenderImage` 在 `ShellView::render` 交还 GPUI 释放。
   Dock 图标走 `dock_image(path, physical_px)`：SVG 用 resvg 按目标尺寸重绘、位图用 Lanczos3
-  预缩放，再以 PNG 缓存；不要退回 `img(path)` 让 GPUI 固定 2x 栅格后再逐帧缩放。调用方的
+  预缩放，再解码成 `RenderImage` 缓存；中间 PNG 不再常驻，避免同一图标同时保留编码与
+  解码两份。不要退回 `img(path)` 让 GPUI 固定 2x 栅格后再逐帧缩放。调用方的
   `dock_raster` 把物理尺寸**只钉在「静止槽位」与「最大放大槽位」两端**（8px 档位在
   `dock_image` 内部再做）：放大动画每帧都变尺寸，若按当前尺寸取档，每帧都会生成新 Image、
   抢图集并使图标闪烁；两端之间都采样这两张。catalog 的图标解析基准同时提到 256px。
@@ -171,7 +174,11 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   （`PREVIEW_ASPECT`/`PREVIEW_RADIUS`），所以无论原始比例都填满同一个卡片框。
   PDF 保留整页比例，居中缩到图标框的 `PAGE_FILL`（0.90），视觉重量与主题类型图标一致，
   不会因为页面撑满而显得过大。所有素材都以 PNG 字节进缓存，按 `(键, 角度)` 旋转（扇形卡片与 Dock 层叠的
-  倾斜都走这条路径）。Finder 风格 tag 读 `user.xdg.tags`（逗号分隔），在图标左下画
+  倾斜都走这条路径）。Dock 文件夹扇形通过 `surface_*` 入口使用 `surface:` 前缀，
+  `Panel::DockFolder` 真正释放时清掉这部分缓存并交还 GPUI 解码资源；`warm_previews`
+  只热缓存 Dock 层叠图标的最多 4 张，扫描阶段不碰表面缓存；面板真正打开后
+  `warm_surface_previews` 才异步预热可见批次（第 4–12 张），其余按需加载，
+  不把整个文件夹的图片放进缓存。Finder 风格 tag 读 `user.xdg.tags`（逗号分隔），在图标左下画
   最多 3 个色点；`tag_color` 对常见颜色名做中英映射，其余按名字哈希取色。新增图标
   类型只需要补 `kind`/`icon_name` 两处。
 - 全屏启动台（`Panel::Apps`，`view/macos_launchpad.rs`）：**行少列多、左右翻页**。

@@ -26,12 +26,16 @@ use std::time::{Duration, Instant};
 
 use gpui::{Image, ImageFormat};
 
+use crate::image_cache::ByteCache;
+
 /// The pixel size artwork is rasterized at. Comfortably above the largest
 /// place the shell draws an icon (the desktop grid), so the GPU only ever
 /// scales down.
 pub(crate) const RASTER: f32 = 256.;
-/// Artwork held in memory before a cache is dropped wholesale.
-const CACHE_LIMIT: usize = 512;
+const CACHE_ENTRIES: usize = 512;
+const ARTWORK_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const IMAGE_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const DOCK_CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// How long a miss is trusted. Files apps may install the theme while the
 /// shell is running, so a miss must not stick for the whole session.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -268,33 +272,6 @@ fn comparable(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// `XDG_*_DIR="value"` entries from `user-dirs.dirs`, `$HOME` expanded.
-fn user_dirs(home: &Path) -> Vec<(String, String)> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
-    match std::fs::read_to_string(config.join("user-dirs.dirs")) {
-        Ok(text) => parse_user_dirs(&text, home),
-        Err(_) => Vec::new(),
-    }
-}
-
-fn parse_user_dirs(text: &str, home: &Path) -> Vec<(String, String)> {
-    let home = home.to_string_lossy();
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                return None;
-            }
-            let (key, value) = line.split_once('=')?;
-            let value = value.trim().trim_matches('"');
-            let value = value.replace("${HOME}", &home).replace("$HOME", &home);
-            Some((key.trim().to_owned(), value))
-        })
-        .collect()
-}
-
 // -------------------------------------------------------------- artwork ----
 
 /// One themed icon as encoded PNG bytes, ready for the rotation and preview
@@ -306,25 +283,35 @@ pub(crate) struct Artwork {
 }
 
 /// A derived-artwork key to its bytes, or a timed miss.
-type ArtworkCache = Mutex<HashMap<String, (Option<Arc<Vec<u8>>>, Instant)>>;
+type ArtworkCache = Mutex<ByteCache<String, (Option<Arc<Vec<u8>>>, Instant)>>;
+static ARTWORK_CACHE: OnceLock<ArtworkCache> = OnceLock::new();
+
+fn artwork_cache() -> &'static ArtworkCache {
+    ARTWORK_CACHE.get_or_init(|| Mutex::new(ByteCache::new(ARTWORK_CACHE_BYTES, CACHE_ENTRIES)))
+}
 
 /// Memoize derived artwork bytes under a caller-chosen key. A miss is retried
 /// after `RETRY_AFTER` because files apps fill caches while the shell runs.
 pub(crate) fn cached(key: &str, load: impl FnOnce() -> Option<Vec<u8>>) -> Option<Arc<Vec<u8>>> {
-    static CACHE: OnceLock<ArtworkCache> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some((bytes, at)) = cache.lock().unwrap().get(key) {
+    let cache = artwork_cache();
+    if let Some((bytes, at)) = cache.lock().unwrap().get(&key.to_owned()) {
         if bytes.is_some() || at.elapsed() < RETRY_AFTER {
-            return bytes.clone();
+            return bytes;
         }
     }
     let bytes = load().map(Arc::new);
+    let size = bytes.as_ref().map_or(0, |bytes| bytes.len());
     let mut cache = cache.lock().unwrap();
-    if cache.len() >= CACHE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(key.to_owned(), (bytes.clone(), Instant::now()));
+    cache.insert(key.to_owned(), (bytes.clone(), Instant::now()), size);
+    drop(cache.take_evicted());
     bytes
+}
+
+pub(crate) fn remove_cached_prefix(prefix: &str) -> Vec<Arc<Vec<u8>>> {
+    let mut cache = artwork_cache().lock().unwrap();
+    let removed = cache.remove_where(|key| !key.starts_with(prefix));
+    drop(cache.take_evicted());
+    removed.into_iter().filter_map(|(bytes, _)| bytes).collect()
 }
 
 /// The theme's artwork for one freedesktop name, rasterized to PNG and cached.
@@ -334,25 +321,42 @@ pub(crate) fn artwork(name: &str) -> Option<Artwork> {
     Some(Artwork { key, png })
 }
 
-/// The same artwork decoded for GPUI. Decoding is cached separately because
-/// `Image::from_bytes` takes ownership of its bytes.
+/// An icon theme image whose encoded bytes live only in the cached `Image`.
+/// A miss is retried after `RETRY_AFTER` for the same reason as [`cached`].
+type ImageCache = Mutex<ByteCache<String, (Option<Arc<Image>>, Instant)>>;
+static IMAGE_CACHE: OnceLock<ImageCache> = OnceLock::new();
+
+fn image_cache() -> &'static ImageCache {
+    IMAGE_CACHE.get_or_init(|| Mutex::new(ByteCache::new(IMAGE_CACHE_BYTES, CACHE_ENTRIES)))
+}
+
 pub(crate) fn image(name: &str) -> Option<Arc<Image>> {
-    static IMAGES: OnceLock<Mutex<HashMap<String, Arc<Image>>>> = OnceLock::new();
-    let artwork = artwork(name)?;
-    let images = IMAGES.get_or_init(Default::default);
-    if let Some(cached) = images.lock().unwrap().get(&artwork.key) {
-        return Some(cached.clone());
+    let key = format!("theme:{}:{name}", theme());
+    let images = image_cache();
+    if let Some((image, at)) = images.lock().unwrap().get(&key) {
+        if image.is_some() || at.elapsed() < RETRY_AFTER {
+            return image;
+        }
     }
-    let image = Arc::new(Image::from_bytes(
-        ImageFormat::Png,
-        artwork.png.as_ref().clone(),
-    ));
-    let mut images = images.lock().unwrap();
-    if images.len() >= CACHE_LIMIT {
-        images.clear();
-    }
-    images.insert(artwork.key, image.clone());
-    Some(image)
+    let image = resolve(name)
+        .and_then(|path| rasterize(&path))
+        .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+    let size = image.as_ref().map_or(0, |image| image.bytes.len());
+    images
+        .lock()
+        .unwrap()
+        .insert(key, (image.clone(), Instant::now()), size);
+    image
+}
+
+pub(crate) fn take_evicted_images() -> Vec<Arc<Image>> {
+    image_cache()
+        .lock()
+        .unwrap()
+        .take_evicted()
+        .into_iter()
+        .filter_map(|(image, _)| image)
+        .collect()
 }
 
 /// The Dock's trash from the theme's places (`user-trash[-full]`). A theme
@@ -451,22 +455,30 @@ fn dock_pixels(pixels: u32) -> u32 {
 /// A Dock icon rasterised for its actual physical size and cached as a GPUI
 /// image. Unlike the generic `img(path)` path this does not hand GPUI a fixed
 /// 2x SVG or a 128px PNG to rescale on every magnification frame.
+type DockImageCache = Mutex<ByteCache<String, Arc<gpui::RenderImage>>>;
+static DOCK_IMAGE_CACHE: OnceLock<DockImageCache> = OnceLock::new();
+
+fn dock_image_cache() -> &'static DockImageCache {
+    DOCK_IMAGE_CACHE.get_or_init(|| Mutex::new(ByteCache::new(DOCK_CACHE_BYTES, CACHE_ENTRIES)))
+}
+
+pub(crate) fn take_evicted_dock_images() -> Vec<Arc<gpui::RenderImage>> {
+    dock_image_cache().lock().unwrap().take_evicted()
+}
+
 pub(crate) fn dock_image(path: &Path, physical_px: u32) -> Option<Arc<gpui::RenderImage>> {
-    static IMAGES: OnceLock<Mutex<HashMap<String, Arc<gpui::RenderImage>>>> = OnceLock::new();
     let pixels = dock_pixels(physical_px);
     let key = format!("dock:{}:{pixels}", path.to_string_lossy());
-    let images = IMAGES.get_or_init(Default::default);
+    let images = dock_image_cache();
     if let Some(cached) = images.lock().unwrap().get(&key) {
-        return Some(cached.clone());
+        return Some(cached);
     }
-    let png = cached(&key, || {
-        let bytes = std::fs::read(path).ok()?;
-        if is_svg(path) {
-            render_svg_at(&bytes, pixels)
-        } else {
-            raster_at(&bytes, pixels)
-        }
-    })?;
+    let bytes = std::fs::read(path).ok()?;
+    let png = if is_svg(path) {
+        render_svg_at(&bytes, pixels)
+    } else {
+        raster_at(&bytes, pixels)
+    }?;
     // Decode here rather than handing GPUI an `Image`: that route parses the
     // PNG on an asset task, so the first frames after a cold cache draw
     // nothing and a hovering Dock flickers.

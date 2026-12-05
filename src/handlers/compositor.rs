@@ -624,6 +624,7 @@ impl CompositorHandler for State {
         if let Some(hook) = self.clarion.dmabuf_pre_commit_hook.remove(surface) {
             remove_pre_commit_hook(surface, &hook);
         }
+        self.backend.trim_after_surface_destroy();
     }
 }
 

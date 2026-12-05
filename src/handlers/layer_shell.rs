@@ -73,6 +73,7 @@ impl WlrLayerShellHandler for State {
         if let Some(output) = output {
             self.clarion.output_resized(&output);
         }
+        self.backend.trim_after_surface_destroy();
     }
 
     fn new_popup(&mut self, _parent: WlrLayerSurface, popup: PopupSurface) {
