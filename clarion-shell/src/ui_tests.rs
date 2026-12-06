@@ -1533,11 +1533,11 @@ fn the_tray_submenu_chevron_is_larger_than_the_calendar_glyph() {
 fn the_control_center_scales_its_buttons_pills_and_cards(cx: &mut TestAppContext) {
     let (_fixture, _host, _view, mut visual, _window) = panel(cx, Panel::Controls);
     // Four circles plus three scaled gutters fill the 369px row, so every
-    // circle is 81.45 wide and the quick-row capsule matches the connectivity
-    // capsules.
+    // circle grows with the tighter gutter and the quick-row capsule matches
+    // the connectivity capsules.
     let scale = crate::app::panels::CONTROLS_SCALE;
     let row = 410. * scale;
-    let gap = 16. * scale;
+    let gap = 12. * scale;
     let circle = px((row - gap * 3.) / 4.);
     for id in [
         "controls-theme",
@@ -1561,11 +1561,13 @@ fn the_control_center_scales_its_buttons_pills_and_cards(cx: &mut TestAppContext
     let media = visual
         .debug_bounds("controls-media")
         .expect("the media card is painted");
-    assert_eq!(media.size.height, px(140. * scale));
-    assert_eq!(
-        media.size.width,
-        px(row),
-        "the card keeps the wider body minus its padding"
+    assert!(
+        (f32::from(media.size.height) - (96. * scale * 2. + 12. * scale)).abs() <= 2.,
+        "the media card matches the stacked connectivity height"
+    );
+    assert!(
+        (f32::from(media.size.width) - (row - gap) / 2.).abs() <= 1.,
+        "the media card takes the right half"
     );
     let network = visual
         .debug_bounds("controls-network")

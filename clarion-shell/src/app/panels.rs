@@ -81,8 +81,8 @@ pub(crate) const CONTROLS_PADDING: f32 = 14.;
 pub(crate) const CONTROLS_RADIUS: f32 = 27.;
 /// The settings tab above the control center. Both the painted silhouette and
 /// the hit target read these, so the two cannot drift apart.
-pub(crate) const CONTROLS_SETTINGS_WIDTH: f32 = 96.;
-pub(crate) const CONTROLS_SETTINGS_HEIGHT: f32 = 30.;
+pub(crate) const CONTROLS_SETTINGS_WIDTH: f32 = 120.;
+pub(crate) const CONTROLS_SETTINGS_HEIGHT: f32 = 38.;
 /// The long settings pill floats fully above the sheet with a seam of air all
 /// the way round; it is a separate glass shape, not part of the panel outline.
 pub(crate) const CONTROLS_SETTINGS_GAP: f32 = 6.;
@@ -931,10 +931,9 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
         }
         Panel::Controls => {
             // Every bar popup below the status row is a modal window too: a
-            // click anywhere outside the visible rectangle dismisses it, and
-            // only the popup itself is frosted. The control center is centred
-            // on the button that opened it; the clamp pulls the rectangle
-            // back inside the output when the click sits near an edge.
+            // click anywhere outside the visible rectangle dismisses it.
+            // The control center is a top-right sheet, flush with the right
+            // edge; its vertical reveal starts at the menu-bar side.
             let ceiling = available.min(h * BAR_POPUP_MAX_HEIGHT_SHARE);
             // 694 is the 646-point sheet, the longer settings tab above it and
             // the liquid gap between them; a short output clamps the sheet.
@@ -942,10 +941,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 399f32.min(w - 24.),
                 (646. + CONTROLS_SETTINGS_HEIGHT + CONTROLS_SETTINGS_GAP).min(ceiling),
             );
-            let x = state.anchored.map_or(w - width - 12., |x| {
-                (x - width / 2.).clamp(8., (w - width - 8.).max(8.))
-            });
-            return modal_popup(w, h, x, top, width, height);
+            let x = w - width;
+            return modal_popup(w, h, x, bar + 2., width, height);
         }
         Panel::Battery => {
             // The battery popup is its own compact modal, dropped from the
@@ -1218,7 +1215,7 @@ mod tests {
                 px(646. + CONTROLS_SETTINGS_HEIGHT + CONTROLS_SETTINGS_GAP)
             )
         );
-        assert_eq!(f32::from(popup.origin.x), 1440. - 399. - 12.);
+        assert_eq!(f32::from(popup.origin.x), 1440. - 399.);
 
         let notifications = placement(&state, &Panel::Notifications, 1440., 1600.);
         let popup = notifications.popup.expect("the notification column");
@@ -1250,10 +1247,10 @@ mod tests {
         let popup = controls
             .popup
             .expect("the control center reports its popup");
-        assert_eq!(f32::from(popup.origin.x), 1440. - 399. - 12.);
+        assert_eq!(f32::from(popup.origin.x), 1440. - 399.);
         assert_eq!(
             f32::from(popup.origin.y),
-            state.prefs.bar_height as f32 + 8.
+            state.prefs.bar_height as f32 + 2.
         );
         assert!(controls.anchor.top && controls.anchor.right);
         let capture = placement(&state, &Panel::Screenshot, 1440., 900.);

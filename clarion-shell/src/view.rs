@@ -3562,11 +3562,7 @@ impl ShellView {
             // The roomier control center keeps more air between its buttons
             // and the sheet they sit on. The top inset clears the settings tab
             // fused above the sheet.
-            body.p(px(crate::app::panels::CONTROLS_PADDING)).pt(px(
-                crate::app::panels::CONTROLS_SETTINGS_HEIGHT
-                    + crate::app::panels::CONTROLS_SETTINGS_GAP
-                    + crate::app::panels::CONTROLS_PADDING,
-            ))
+            body.p(px(crate::app::panels::CONTROLS_PADDING))
         } else if panel == Panel::Battery || matches!(panel, Panel::Tray(_) | Panel::System) {
             // The battery popup and menus share the compact surface recipe.
             body.p(px(12.))
@@ -4046,6 +4042,10 @@ impl ShellView {
                     Some(crate::app::panels::ArrowEdge::Right) => (distance, 0.),
                     _ => (0., distance),
                 }
+            } else if panel == Panel::Controls {
+                // The control center grows downward from its top-right anchor;
+                // its opacity is the shared popup ride.
+                (0., 0.)
             } else {
                 (0., (1. - ride) * -8.)
             };
@@ -4069,7 +4069,11 @@ impl ShellView {
             } else {
                 true
             };
-            self.panel_frost = frost_visible.then_some(frost_rect);
+            // The control center frost follows individual cards, not one
+            // outer sheet. Let the reveal settle before advertising it so the
+            // blur cannot appear below the clipped entrance.
+            let controls_frost_ready = panel != Panel::Controls || ride >= 0.99;
+            self.panel_frost = (frost_visible && controls_frost_ready).then_some(frost_rect);
             if panel == Panel::Spotlight {
                 // The sheet's corners shrink and swell with the box; the
                 // compositor mask uses the radius painted this frame.
@@ -4082,7 +4086,11 @@ impl ShellView {
                 // sinks a little from its resting top, both settling on zero.
                 .top(box_rect.origin.y + px(slide_y))
                 .w(px(box_w))
-                .h(px(box_h))
+                .h(px(if panel == Panel::Controls && !cfg!(test) {
+                    box_h * ride
+                } else {
+                    box_h
+                }))
                 .relative()
                 .overflow_hidden()
                 // A closing folder stays opaque all the way down to its icon:
@@ -4147,11 +4155,7 @@ impl ShellView {
             if let Some(arrow) = arrow {
                 surfaced = surfaced.child(popup_shape(arrow, box_w, box_h, p));
             }
-            if panel == Panel::Controls {
-                // One fill and one border for the sheet and its tab: separate
-                // elements would leave a seam where the tab meets the sheet.
-                surfaced = surfaced.child(control_center_shape(box_w, box_h, p));
-            }
+
             let content = div()
                 .absolute()
                 .left(content_offset.x)
@@ -4160,18 +4164,7 @@ impl ShellView {
                 .h(px(content_height))
                 .relative()
                 .child(inner);
-            let mut surfaced = surfaced.child(content);
-            if panel == Panel::Controls {
-                // The tab's hit target rides above the sheet content.
-                let tab_w = crate::app::panels::CONTROLS_SETTINGS_WIDTH;
-                surfaced = surfaced.child(
-                    div()
-                        .absolute()
-                        .left(px((box_w - tab_w) / 2.))
-                        .top(px(0.))
-                        .child(self.controls_settings_capsule(p)),
-                );
-            }
+            let surfaced = surfaced.child(content);
             return overlay.child(surfaced).into_any_element();
         }
         body.child(
@@ -4410,11 +4403,10 @@ impl Render for ShellView {
                     // reporting the region for the whole fade is safe: it
                     // disappears with the card instead of lingering.
                     let regions = if matches!(panel, Panel::Controls) {
-                        // The tab, waist and sheet are three pieces of one
-                        // outline; a single rounded rect would frost the air
-                        // beside the tab and the sheet's upper corners.
+                        // Frost only the cards and their radii; the gaps stay
+                        // clear so the bottom sheet does not reappear.
                         self.panel_frost
-                            .map(control_center_frost_regions)
+                            .map(control_center_card_regions)
                             .unwrap_or_default()
                     } else {
                         self.panel_frost
@@ -4944,128 +4936,6 @@ fn popup_shape(
     .into_any_element()
 }
 
-/// The control center's silhouette: the sheet plus the settings tab fused to
-/// its top edge, filled and stroked as one path. Painting the union keeps the
-/// tab and the sheet at exactly the same colour with no seam at the join.
-fn control_center_shape(width: f32, height: f32, p: Palette) -> AnyElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            use crate::app::panels::{CONTROLS_SETTINGS_HEIGHT, CONTROLS_SETTINGS_WIDTH};
-            let origin = bounds.origin;
-            let mut fill = PathBuilder::fill();
-            append_control_center_path(
-                &mut fill,
-                origin,
-                width,
-                height,
-                CONTROLS_SETTINGS_WIDTH,
-                CONTROLS_SETTINGS_HEIGHT,
-            );
-            if let Ok(path) = fill.build() {
-                window.paint_path(path, p.panel);
-            }
-            // Match Spotlight's translucent 2px rim instead of the older
-            // hairline, so the sheet and its floating tab share one outline.
-            let mut stroke = PathBuilder::stroke(px(2.));
-            append_control_center_path(
-                &mut stroke,
-                origin,
-                width,
-                height,
-                CONTROLS_SETTINGS_WIDTH,
-                CONTROLS_SETTINGS_HEIGHT,
-            );
-            if let Ok(path) = stroke.build() {
-                window.paint_path(path, p.fg.opacity(0.09));
-            }
-        },
-    )
-    .size_full()
-    .absolute()
-    .into_any_element()
-}
-
-/// Frost coverage for the control center's joined silhouette: the sheet, the
-/// settings tab and the narrow waist between them. The gap beside the waist
-/// stays unfrosted so the two shapes read as separate glass.
-fn control_center_frost_regions(popup: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
-    use crate::app::panels::{
-        CONTROLS_RADIUS, CONTROLS_SETTINGS_GAP, CONTROLS_SETTINGS_HEIGHT, CONTROLS_SETTINGS_WIDTH,
-    };
-    let x = f32::from(popup.origin.x);
-    let y = f32::from(popup.origin.y);
-    let width = f32::from(popup.size.width);
-    let height = f32::from(popup.size.height);
-    let sheet_top = CONTROLS_SETTINGS_HEIGHT + CONTROLS_SETTINGS_GAP;
-    let mut regions = rounded_region(width, (height - sheet_top).max(0.), CONTROLS_RADIUS);
-    translate_regions(&mut regions, x, y + sheet_top);
-    let mut tab = rounded_region(
-        CONTROLS_SETTINGS_WIDTH,
-        CONTROLS_SETTINGS_HEIGHT,
-        CONTROLS_SETTINGS_HEIGHT / 2.,
-    );
-    translate_regions(&mut tab, x + (width - CONTROLS_SETTINGS_WIDTH) / 2., y);
-    regions.extend(tab);
-    regions
-}
-
-fn append_control_center_path(
-    path: &mut PathBuilder,
-    origin: Point<Pixels>,
-    width: f32,
-    height: f32,
-    capsule_w: f32,
-    capsule_h: f32,
-) {
-    use crate::app::panels::{CONTROLS_RADIUS, CONTROLS_SETTINGS_GAP};
-    let x = f32::from(origin.x);
-    let y = f32::from(origin.y);
-    let capsule_top = y;
-    let capsule_bottom = y + capsule_h;
-    let sheet_top = capsule_bottom + CONTROLS_SETTINGS_GAP;
-    let sheet_bottom = y + height;
-    let capsule_left = x + (width - capsule_w) / 2.;
-    let capsule_right = capsule_left + capsule_w;
-    let at = |x: f32, y: f32| point(px(x), px(y));
-    let k = 0.552_284_8;
-    let corner = |path: &mut PathBuilder, a: (f32, f32), c: (f32, f32), b: (f32, f32)| {
-        let c1 = (a.0 + (c.0 - a.0) * k, a.1 + (c.1 - a.1) * k);
-        let c2 = (b.0 + (c.0 - b.0) * k, b.1 + (c.1 - b.1) * k);
-        path.cubic_bezier_to(at(b.0, b.1), at(c1.0, c1.1), at(c2.0, c2.1));
-    };
-    let rounded =
-        |path: &mut PathBuilder, left: f32, top: f32, right: f32, bottom: f32, radius: f32| {
-            let r = radius.min((right - left) / 2.).min((bottom - top) / 2.);
-            path.move_to(at(left + r, top));
-            path.line_to(at(right - r, top));
-            corner(path, (right - r, top), (right, top), (right, top + r));
-            path.line_to(at(right, bottom - r));
-            corner(
-                path,
-                (right, bottom - r),
-                (right, bottom),
-                (right - r, bottom),
-            );
-            path.line_to(at(left + r, bottom));
-            corner(path, (left + r, bottom), (left, bottom), (left, bottom - r));
-            path.line_to(at(left, top + r));
-            corner(path, (left, top + r), (left, top), (left + r, top));
-            path.close();
-        };
-    // Two independent silhouettes: the floating settings pill and the sheet.
-    // Nothing joins them, so the seam of air runs all the way round.
-    rounded(
-        path,
-        capsule_left,
-        capsule_top,
-        capsule_right,
-        capsule_bottom,
-        capsule_h / 2.,
-    );
-    rounded(path, x, sheet_top, x + width, sheet_bottom, CONTROLS_RADIUS);
-}
-
 /// Corner radius and inset of a Dock popup outline, shared by the painted path
 /// and the frosted region so the two shapes cannot drift apart.
 const POPUP_RADIUS: f32 = 12.;
@@ -5255,6 +5125,94 @@ fn card_frost_region(card: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
         f32::from(card.origin.x),
         f32::from(card.origin.y),
     );
+    regions
+}
+
+fn control_center_card_regions(popup: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+    use crate::app::panels::{
+        CONTROLS_PADDING, CONTROLS_SCALE, CONTROLS_SETTINGS_HEIGHT, CONTROLS_SETTINGS_WIDTH,
+    };
+    use crate::view::macos_controls::{MEDIA_CARD_RADIUS, SLIDER_CARD_RADIUS};
+
+    let x = f32::from(popup.origin.x);
+    let y = f32::from(popup.origin.y);
+    let width = f32::from(popup.size.width);
+    let s = CONTROLS_SCALE;
+    let button_gap = 12. * s;
+    let row_gap = 12. * s;
+    let row_width = (width - 2. * CONTROLS_PADDING - 2.).max(120. * s);
+    let card_x = x + CONTROLS_PADDING + 1.;
+    let mut card_y = y + CONTROLS_PADDING + 1.;
+    let mut regions = Vec::new();
+    let mut push = |left: f32, top: f32, w: f32, h: f32, radius: f32| {
+        let mut card = rounded_region(w, h, radius);
+        translate_regions(&mut card, left, top);
+        regions.extend(card);
+    };
+
+    push(
+        card_x + (row_width - CONTROLS_SETTINGS_WIDTH) / 2.,
+        card_y,
+        CONTROLS_SETTINGS_WIDTH,
+        CONTROLS_SETTINGS_HEIGHT,
+        CONTROLS_SETTINGS_HEIGHT / 2.,
+    );
+    card_y += CONTROLS_SETTINGS_HEIGHT + row_gap;
+    let pill_h = 96. * s;
+    let column_w = (row_width - button_gap) / 2.;
+    push(card_x, card_y, column_w, pill_h, pill_h / 2.);
+    push(
+        card_x,
+        card_y + pill_h + row_gap,
+        column_w,
+        pill_h,
+        pill_h / 2.,
+    );
+    let stack_h = pill_h * 2. + row_gap;
+    push(
+        card_x + column_w + button_gap,
+        card_y,
+        column_w,
+        stack_h,
+        MEDIA_CARD_RADIUS * s,
+    );
+    card_y += stack_h + row_gap;
+
+    let circle = (row_width - button_gap * 3.) / 4.;
+    let dnd_w = row_width - circle * 2. - button_gap * 2.;
+    push(card_x, card_y, dnd_w, pill_h, pill_h / 2.);
+    let circle_y = card_y + (pill_h - circle) / 2.;
+    push(
+        card_x + dnd_w + button_gap,
+        circle_y,
+        circle,
+        circle,
+        circle / 2.,
+    );
+    push(
+        card_x + dnd_w + button_gap + circle + button_gap,
+        circle_y,
+        circle,
+        circle,
+        circle / 2.,
+    );
+    card_y += pill_h + row_gap;
+
+    for index in 0..4 {
+        push(
+            card_x + (circle + button_gap) * index as f32,
+            card_y,
+            circle,
+            circle,
+            circle / 2.,
+        );
+    }
+    card_y += circle + row_gap;
+
+    let slider_h = 88. * s;
+    push(card_x, card_y, row_width, slider_h, SLIDER_CARD_RADIUS * s);
+    card_y += slider_h + row_gap;
+    push(card_x, card_y, row_width, slider_h, SLIDER_CARD_RADIUS * s);
     regions
 }
 

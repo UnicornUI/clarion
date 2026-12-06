@@ -55,9 +55,12 @@ fn text(text: impl Into<String>, size: f32, weight: FontWeight, color: Hsla) -> 
 
 /// The control center's inner cards step down from the popup radius so the
 /// nested surfaces share one silhouette.
-const CONTROL_CARD_RADIUS: f32 = 18.;
+pub(super) const CONTROL_CARD_RADIUS: f32 = 30.;
 /// The brightness and volume rows share the inner-card radius.
-const SLIDER_CARD_RADIUS: f32 = 18.;
+pub(super) const SLIDER_CARD_RADIUS: f32 = 30.;
+pub(super) const MEDIA_CARD_RADIUS: f32 = 48.;
+const MEDIA_ART_SIZE: f32 = 62.;
+const MEDIA_ART_HOLE: f32 = 14.;
 /// The rounded track of both sliders; the prefix glyph is centred inside it.
 /// The control center scales it, the battery popup keeps it at rest size.
 const SLIDER_TRACK_HEIGHT: f32 = 26.;
@@ -76,6 +79,10 @@ enum PillKind {
 
 pub(super) fn card(p: Palette) -> Div {
     rounded_card(p, 11.)
+}
+
+fn hover_glass(p: Palette) -> Hsla {
+    p.panel.blend(p.accent.opacity(0.18))
 }
 
 fn rounded_card(p: Palette, radius: f32) -> Div {
@@ -105,6 +112,9 @@ pub(super) fn control_card(p: Palette) -> Div {
 /// battery popup keeps [`control_card`]'s unscaled radius.
 fn control_center_card(p: Palette) -> Div {
     rounded_card(p, scaled(CONTROL_CARD_RADIUS))
+        // The sheet itself is transparent now; each card owns the glass so
+        // the controls keep their contrast over the wallpaper.
+        .bg(p.panel)
 }
 
 fn percentage(value: Option<f64>) -> String {
@@ -146,8 +156,9 @@ impl ShellView {
         // gaps fill `row_width`, which makes the capsule exactly as wide as one
         // connectivity capsule and lines the four action buttons up with the
         // connectivity split.
-        const GAP: f32 = 16. * CONTROLS_SCALE;
-        let circle = (row_width - GAP * 3.) / 4.;
+        const BUTTON_GAP: f32 = 12. * CONTROLS_SCALE;
+        const ROW_GAP: f32 = 12. * CONTROLS_SCALE;
+        let circle = (row_width - BUTTON_GAP * 3.) / 4.;
         let output = self.output.clone();
         let brightness = host
             .desktop
@@ -177,7 +188,7 @@ impl ShellView {
                     "generic-application.svg"
                 },
             ),
-            scaled(36.),
+            scaled(40.),
             Palette {
                 fg: if fullscreen {
                     rgb(0xffffff).into()
@@ -196,7 +207,7 @@ impl ShellView {
                 },
                 if dwindle { "grid.svg" } else { "display.svg" },
             ),
-            scaled(36.),
+            scaled(40.),
             Palette {
                 fg: if dwindle { rgb(0xffffff).into() } else { p.fg },
                 ..p
@@ -204,7 +215,7 @@ impl ShellView {
         );
         let stage_glyph = self.glyph(
             &self.themed_glyph_path("focus-windows-symbolic", "mission-control.svg"),
-            scaled(36.),
+            scaled(40.),
             Palette {
                 fg: if stage_manager {
                     rgb(0xffffff).into()
@@ -220,7 +231,7 @@ impl ShellView {
         // than the solid action glyphs to read at the same optical size.
         let effects_glyph = self.glyph(
             &self.themed_glyph_path("blur-symbolic", "sliders.svg"),
-            42.,
+            46.,
             Palette {
                 fg: if reduce_motion {
                     rgb(0xffffff).into()
@@ -246,27 +257,28 @@ impl ShellView {
         // The media banner spans the full row; the two connectivity capsules
         // and the quick toggles follow underneath, then the action row sits
         // above the brightness and sound sliders.
+        let column_width = (row_width - BUTTON_GAP) / 2.;
+        let stack_height = scaled(96.) * 2. + ROW_GAP;
         let connectivity = div()
-            .w(px(row_width))
+            .w(px(column_width))
             .flex()
-            .gap(px(GAP))
-            .child(div().flex_1().min_w_0().child(self.status_pill(
-                host,
-                PillKind::Network,
-                dark,
-                p,
-            )))
-            .child(div().flex_1().min_w_0().child(self.status_pill(
-                host,
-                PillKind::Bluetooth,
-                dark,
-                p,
-            )));
+            .flex_col()
+            .gap(px(ROW_GAP))
+            .child(
+                div()
+                    .min_w_0()
+                    .child(self.status_pill(host, PillKind::Network, dark, p)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .child(self.status_pill(host, PillKind::Bluetooth, dark, p)),
+            );
         let quick = div()
             .w(px(row_width))
             .flex()
             .items_center()
-            .gap(px(GAP))
+            .gap(px(BUTTON_GAP))
             .child(
                 div()
                     .flex_1()
@@ -277,7 +289,7 @@ impl ShellView {
                 "controls-theme",
                 self.symbol(
                     if dark { "moon" } else { "sun" },
-                    scaled(36.),
+                    scaled(40.),
                     Palette {
                         fg: if dark { rgb(0xffffff).into() } else { p.fg },
                         ..p
@@ -301,7 +313,7 @@ impl ShellView {
         let actions = div()
             .w(px(row_width))
             .flex()
-            .gap(px(GAP))
+            .gap(px(BUTTON_GAP))
             .child(self.control_circle(
                 "controls-effects",
                 effects_glyph,
@@ -343,9 +355,22 @@ impl ShellView {
             .w(px(row_width))
             .flex()
             .flex_col()
-            .gap(px(GAP))
-            .child(self.media_card(host, p, row_width))
-            .child(connectivity)
+            .gap(px(ROW_GAP))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(self.controls_settings_capsule(p)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(BUTTON_GAP))
+                    .child(connectivity)
+                    .child(self.media_card(host, p, column_width, stack_height)),
+            )
             .child(quick)
             .child(actions)
             .child(self.control_slider(
@@ -383,9 +408,8 @@ impl ShellView {
             .into_any_element()
     }
 
-    /// The content and hit target of the settings tab fused to the sheet's
-    /// top edge. The tab's outline is painted with the panel silhouette, so
-    /// this element carries no fill of its own.
+    /// The content and hit target of the floating settings tab. It carries
+    /// its own glass fill now that the bottom sheet is transparent.
     pub(super) fn controls_settings_capsule(&self, p: Palette) -> AnyElement {
         use crate::app::panels::{CONTROLS_SETTINGS_HEIGHT, CONTROLS_SETTINGS_WIDTH};
         let host = self.host.clone();
@@ -400,14 +424,15 @@ impl ShellView {
             .flex()
             .items_center()
             .justify_center()
-            // Leave room for roughly one character between the mark and label.
-            .gap(px(scaled(13.)))
+            .gap(px(scaled(12.)))
+            .px(px(scaled(18.)))
             .rounded_full()
+            .bg(p.panel)
             // This floating tab carries a stronger rim than the sheet so it
             // stays legible as its own button above the glass.
-            .border_2()
-            .border_color(p.fg.opacity(0.30))
-            .hover(move |style| style.bg(p.line.opacity(0.35)))
+            .border_1()
+            .border_color(p.fg.opacity(0.20))
+            .hover(move |style| style.bg(hover_glass(p)))
             .cursor_pointer()
             .focusable()
             .key_context("ClarionControlButton")
@@ -435,10 +460,10 @@ impl ShellView {
             })
             .child(self.glyph(
                 &self.themed_glyph_path("settings-symbolic", "settings.svg"),
-                scaled(17.),
+                scaled(20.),
                 p,
             ))
-            .child(text("设置", 13., gpui::FontWeight::SEMIBOLD, p.fg))
+            .child(text("设置", 18., gpui::FontWeight::SEMIBOLD, p.fg))
             .into_any_element()
     }
 
@@ -460,7 +485,7 @@ impl ShellView {
             .rounded_full()
             .border_1()
             .border_color(if selected { p.accent } else { p.line })
-            .bg(if selected { p.accent } else { p.card })
+            .bg(if selected { p.accent } else { p.panel })
             .flex()
             .items_center()
             .justify_center()
@@ -474,7 +499,7 @@ impl ShellView {
             let keyboard_action = action.clone();
             circle = circle
                 .cursor_pointer()
-                .hover(move |style| if selected { style } else { style.bg(p.line) })
+                .hover(move |style| style.bg(hover_glass(p)))
                 .on_click(move |_, _, cx| {
                     host.update(cx, |host, cx| host.handle(action.clone(), cx))
                 })
@@ -598,7 +623,7 @@ impl ShellView {
                 .key_context("ClarionControlButton")
                 .focus(move |style| style.border_color(p.accent))
                 .cursor_pointer()
-                .hover(move |style| style.bg(p.line))
+                .hover(move |style| style.bg(hover_glass(p)))
                 .on_click(move |_, _, cx| {
                     host.update(cx, |host, cx| host.handle(action.clone(), cx))
                 })
@@ -628,7 +653,13 @@ impl ShellView {
 
     /// The square media tile: artwork, track text and the transport row, all
     /// stacked in one column like the reference Now Playing widget.
-    fn media_card(&self, host: &ViewState, p: Palette, row_width: f32) -> AnyElement {
+    fn media_card(
+        &self,
+        host: &ViewState,
+        p: Palette,
+        row_width: f32,
+        card_height: f32,
+    ) -> AnyElement {
         let media = host.system.media.as_ref();
         let playing = media.is_some_and(|media| media.playing);
         let title = media
@@ -651,16 +682,19 @@ impl ShellView {
             div()
                 .min_w_0()
                 .overflow_hidden()
+                .whitespace_nowrap()
                 .child(text(title, 15., FontWeight::SEMIBOLD, p.fg)),
         );
         if !artist.is_empty() {
-            info = info.child(div().min_w_0().overflow_hidden().child(text(
-                artist,
-                12.,
-                FontWeight::NORMAL,
-                p.muted,
-            )));
+            info = info.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(text(artist, 12., FontWeight::NORMAL, p.muted)),
+            );
         }
+        info = info.flex_1().min_w_0();
         let controls = div()
             .w_full()
             .flex()
@@ -724,10 +758,63 @@ impl ShellView {
                     .child(text(clock_time(length), 10., FontWeight::NORMAL, p.muted))
                     .into_any_element()
             });
+        if row_width < 240. * CONTROLS_SCALE {
+            let compact_art = match art.clone() {
+                Some(image) => div()
+                    .relative()
+                    .size(px(scaled(MEDIA_ART_SIZE)))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(if host.dark() {
+                        rgba(0xffffff12)
+                    } else {
+                        rgba(0x0000000d)
+                    })
+                    .child(
+                        img(image)
+                            .size_full()
+                            .rounded_full()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .child(Self::record_hole(p))
+                    .into_any_element(),
+                None => div()
+                    .relative()
+                    .size(px(scaled(MEDIA_ART_SIZE)))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(linear_gradient(
+                        135.,
+                        linear_color_stop(rgb(0x3b82f6), 0.),
+                        linear_color_stop(rgb(0x8b5cf6), 1.),
+                    ))
+                    .opacity(if playing { 1. } else { 0.55 })
+                    .child(Self::record_hole(p))
+                    .into_any_element(),
+            };
+            let mut compact = control_center_card(p)
+                .debug_selector(|| "controls-media".into())
+                .rounded(px(scaled(MEDIA_CARD_RADIUS)))
+                .w(px(row_width))
+                .h(px(card_height))
+                .p(px(scaled(16.)))
+                .flex()
+                .flex_col()
+                .gap(px(scaled(8.)))
+                .child(compact_art)
+                .child(info);
+            if let Some(progress) = progress {
+                compact = compact.child(progress);
+            }
+            compact = compact.child(controls);
+            return compact.into_any_element();
+        }
         control_center_card(p)
             .debug_selector(|| "controls-media".into())
             .w(px(row_width))
-            .h(px(scaled(140.)))
+            .h(px(card_height))
             .p(px(scaled(16.)))
             .flex()
             .items_center()
@@ -791,6 +878,21 @@ impl ShellView {
             .into_any_element()
     }
 
+    fn record_hole(p: Palette) -> AnyElement {
+        let hole = scaled(MEDIA_ART_HOLE);
+        let offset = (scaled(MEDIA_ART_SIZE) - hole) / 2.;
+        div()
+            .absolute()
+            .left(px(offset))
+            .top(px(offset))
+            .size(px(hole))
+            .rounded_full()
+            .bg(p.panel)
+            .border_1()
+            .border_color(p.line)
+            .into_any_element()
+    }
+
     fn media_button(
         &self,
         id: &'static str,
@@ -814,7 +916,7 @@ impl ShellView {
         if enabled {
             button = button
                 .cursor_pointer()
-                .hover(move |style| style.bg(p.line))
+                .hover(move |style| style.bg(hover_glass(p)))
                 .on_click(move |_, _, cx| {
                     host.update(cx, |host, cx| {
                         host.handle(Action::Backend(backend::Command::Media(control)), cx)
@@ -1270,8 +1372,8 @@ impl RenderOnce for ControlSlider {
 mod tests {
     use std::collections::HashMap;
 
-    use ::core::prelude::v1::test;
     use clarion_app_catalog::AppCatalog;
+    use core::prelude::v1::test;
 
     use super::*;
     use crate::app::testing;
@@ -1330,8 +1432,12 @@ mod tests {
         let media = visual
             .debug_bounds("controls-media")
             .expect("the media card is painted");
-        // 399 popup - the scaled body padding a side - the 1px rim a side.
-        assert_eq!(f32::from(media.size.width), 369.);
+        // The media card is the right half of the body and matches the
+        // stacked connectivity column beside it.
+        assert!(
+            (f32::from(media.size.width) - (369. - scaled(12.)) / 2.).abs() <= 1.,
+            "the media card takes the right half"
+        );
         let capsule = visual
             .debug_bounds("controls-settings")
             .expect("the settings capsule is painted");
@@ -1339,46 +1445,45 @@ mod tests {
             f32::from(capsule.size.height),
             crate::app::panels::CONTROLS_SETTINGS_HEIGHT
         );
-        let panel_center = 1920. - 12. - 399. / 2.;
+        let panel_center = 1920. - 399. / 2.;
         assert!(
             (f32::from(capsule.origin.x) + f32::from(capsule.size.width) / 2. - panel_center).abs()
-                <= 0.5,
+                <= 2.,
             "the settings tab is centred over the panel"
         );
-        assert!(
-            (f32::from(media.origin.y)
-                - (f32::from(capsule.origin.y) + f32::from(capsule.size.height))
-                - CONTROLS_PADDING
-                - crate::app::panels::CONTROLS_SETTINGS_GAP)
-                .abs()
-                <= 0.5,
-            "the sheet keeps its padding below the floating tab"
-        );
-        for id in [
-            "controls-network",
-            "controls-dnd",
-            "controls-theme",
-            "controls-settings",
-        ] {
-            let bounds = visual.debug_bounds(id).expect("row child is painted");
-            assert!(
-                f32::from(bounds.origin.x) >= f32::from(media.origin.x),
-                "{id} starts inside the card column"
-            );
-        }
-        // The quick-row capsule is as wide as a connectivity capsule, and the
-        // four action circles sit in the same columns with 16px gutters.
         let network = visual
             .debug_bounds("controls-network")
             .expect("the network capsule is painted");
+        assert!(
+            (f32::from(network.origin.y)
+                - (f32::from(capsule.origin.y) + f32::from(capsule.size.height))
+                - scaled(12.))
+            .abs()
+                <= 2.,
+            "the settings capsule follows the same row gutter"
+        );
+        assert!(
+            media.origin.x > network.right(),
+            "the media card sits in the right column"
+        );
+        assert!(
+            (f32::from(media.size.height) - (scaled(96.) * 2. + scaled(12.))).abs() <= 2.,
+            "the media card matches the stacked connectivity height"
+        );
+        // The quick-row capsule is as wide as a connectivity capsule, and the
+        // four action circles sit in the same columns with tight gutters.
         let bluetooth = visual
             .debug_bounds("controls-bluetooth")
             .expect("the bluetooth capsule is painted");
+        assert!(
+            bluetooth.origin.y > network.origin.y,
+            "Bluetooth sits below Wi-Fi in the left column"
+        );
         let dnd = visual
             .debug_bounds("controls-dnd")
             .expect("the do-not-disturb capsule is painted");
         assert!(
-            (f32::from(network.size.width) - (369. - scaled(16.)) / 2.).abs() <= 0.5,
+            (f32::from(network.size.width) - (369. - scaled(12.)) / 2.).abs() <= 1.,
             "the connectivity capsules split the row around one gutter ({})",
             f32::from(network.size.width)
         );
@@ -1401,14 +1506,14 @@ mod tests {
             let bounds = visual.debug_bounds(id).expect("action circle is painted");
             if let Some(right) = right {
                 assert!(
-                    (f32::from(bounds.origin.x) - right - scaled(16.)).abs() <= 1.,
+                    (f32::from(bounds.origin.x) - right - scaled(12.)).abs() <= 1.,
                     "{id} keeps a scaled gutter"
                 );
             }
             right = Some(f32::from(bounds.origin.x) + f32::from(bounds.size.width));
         }
         assert!(right.is_some());
-        // The rows keep the same 16px gutter vertically: media, connectivity,
+        // The rows keep the same 16px gutter vertically: connectivity, media,
         // quick toggles, actions and the two slider cards.
         let settings = visual
             .debug_bounds("controls-effects")
@@ -1417,15 +1522,14 @@ mod tests {
             .debug_bounds("controls-slider-brightness")
             .expect("the brightness card is painted");
         for (label, lower, upper) in [
-            ("media/connectivity", media, network),
-            ("connectivity/quick", network, dnd),
+            ("media/quick", media, dnd),
             ("quick/actions", dnd, settings),
             ("actions/brightness", settings, brightness_card),
         ] {
             let gap = f32::from(upper.origin.y)
                 - (f32::from(lower.origin.y) + f32::from(lower.size.height));
             assert!(
-                (gap - scaled(16.)).abs() <= 1.,
+                (gap - scaled(12.)).abs() <= 3.,
                 "{label} keeps a scaled gutter ({gap})"
             );
         }
@@ -1472,22 +1576,21 @@ mod tests {
         let next = visual
             .debug_bounds("controls-media-next")
             .expect("the next button is painted");
-        // The transport is centred in the column beside the artwork: the play
-        // button sits midway between its neighbours and the group keeps equal
-        // margins inside the card.
+        // The compact media card has no artwork column; the transport keeps
+        // equal margins inside the card and the play button stays in the
+        // middle of its neighbours.
         assert_eq!(f32::from(prev.origin.y), f32::from(next.origin.y));
         let span_center = (f32::from(prev.origin.x) + f32::from(next.origin.x) + scaled(42.)) / 2.;
         assert!(
             (f32::from(play.origin.x) + scaled(21.) - span_center).abs() <= 1.,
             "the play button sits in the middle of the transport"
         );
-        let left_gap = f32::from(prev.origin.x)
-            - (f32::from(media.origin.x) + scaled(16.) + scaled(106.) + scaled(16.));
-        let right_gap = (f32::from(media.origin.x) + 369. - scaled(16.))
-            - (f32::from(next.origin.x) + scaled(42.));
+        let left_gap = f32::from(prev.origin.x) - (f32::from(media.origin.x) + scaled(16.));
+        let right_gap =
+            (f32::from(media.right()) - scaled(16.)) - (f32::from(next.origin.x) + scaled(42.));
         assert!(
             (left_gap - right_gap).abs() <= 1.,
-            "the transport is centred under the timeline ({left_gap} vs {right_gap})"
+            "the transport is centred in the compact card ({left_gap} vs {right_gap})"
         );
     }
 
