@@ -428,6 +428,7 @@ pub struct DesktopView {
     entries: Vec<DesktopEntry>,
     directory: Option<PathBuf>,
     wallpaper: Option<Arc<Image>>,
+    external_wallpaper: bool,
     wallpaper_previous: Option<Arc<Image>>,
     wallpaper_transition: WallpaperTransition,
     wallpaper_transition_duration: Duration,
@@ -624,6 +625,7 @@ impl DesktopView {
             entries: Vec::new(),
             directory: None,
             wallpaper: None,
+            external_wallpaper: false,
             wallpaper_previous: None,
             wallpaper_transition,
             wallpaper_transition_duration,
@@ -819,6 +821,10 @@ impl DesktopView {
     /// atomic preference saving happen on the desktop worker.
     pub fn set_wallpaper(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.enqueue(Work::Wallpaper(path), cx);
+    }
+
+    pub(crate) fn set_external_wallpaper(&mut self, external: bool) {
+        self.external_wallpaper = external;
     }
 
     pub fn set_wallpaper_transition(
@@ -1546,6 +1552,7 @@ impl Focusable for DesktopView {
 }
 
 impl DesktopView {
+    #[allow(dead_code)]
     fn wallpaper_layer(&mut self, window: &mut Window, width: f32, height: f32) -> AnyElement {
         let mut progress = self
             .wallpaper_transition_started
@@ -1696,7 +1703,11 @@ impl Render for DesktopView {
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(rgb(0x202634))
+            .bg(if self.external_wallpaper {
+                rgba(0x20263400)
+            } else {
+                rgb(0x202634)
+            })
             .text_color(rgb(0xf1f5fa))
             .font_family("Noto Sans")
             .key_context("ClarionDesktop")
@@ -1839,9 +1850,7 @@ impl Render for DesktopView {
                     this.open_menu(event.position, window, cx);
                 }),
             );
-        if self.wallpaper.is_some() {
-            root = root.child(self.wallpaper_layer(window, width, height));
-        } else {
+        if !self.external_wallpaper {
             root = root.child(
                 div()
                     .absolute()
@@ -2757,10 +2766,12 @@ fn trash_entry(directory: &Path, path: &Path, environment: &HashMap<String, Stri
     trash_entries(directory, &[path.to_path_buf()], environment)
 }
 
+#[cfg(test)]
 fn image_data(path: &Path) -> Result<Arc<Image>> {
     decode_image(path, MAX_IMAGE_BYTES, 3840, 2160, 0)
 }
 
+#[cfg(test)]
 fn decode_image(
     path: &Path,
     byte_limit: u64,
@@ -2791,6 +2802,7 @@ fn decode_image(
 }
 
 type WallpaperKey = (PathBuf, u64, Option<SystemTime>);
+#[cfg(test)]
 fn wallpaper(
     environment: &HashMap<String, String>,
     cache: &mut Option<(WallpaperKey, Arc<Image>)>,
@@ -2811,10 +2823,20 @@ fn wallpaper(
     Ok((Some(key), Some(image)))
 }
 
+fn validate_wallpaper(path: &Path) -> Result<()> {
+    anyhow::ensure!(path.is_absolute(), "图像必须使用绝对路径");
+    let bytes = read_regular_with_flags(path, MAX_IMAGE_BYTES, 0)?;
+    let reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
+    let (width, height) = reader.into_dimensions()?;
+    anyhow::ensure!(
+        u64::from(width) * u64::from(height) <= 32 * 1024 * 1024,
+        "壁纸像素尺寸过大"
+    );
+    Ok(())
+}
+
 fn save_wallpaper(environment: &HashMap<String, String>, path: &Path) -> Result<()> {
-    // Validate and decode before writing anything. The actual snapshot reuses
-    // the cached result after saving; unknown wallpaper fields survive.
-    image_data(path)?;
+    validate_wallpaper(path)?;
     clarion_preferences::wallpaper::save(environment, path)
 }
 
@@ -2865,20 +2887,12 @@ fn worker(
             return;
         }
     };
-    let mut cache = None;
-    // Publish the current wallpaper before walking the desktop directory. The
-    // file scan can take much longer than one image decode, and the background
-    // surface should be the first thing the compositor can show.
-    let (_, image, wallpaper_error) = match wallpaper(&environment, &mut cache) {
-        Ok((key, image)) => (key, image, None),
-        Err(error) => (None, None, Some(format!("壁纸暂时不可用：{error}"))),
-    };
     if updates
         .try_send(Update::Snapshot(DesktopSnapshot {
             directory: Some(directory.clone()),
             entries: Vec::new(),
-            wallpaper: image,
-            error: wallpaper_error,
+            wallpaper: None,
+            error: None,
         }))
         .is_err_and(|error| matches!(error, async_channel::TrySendError::Closed(_)))
     {
@@ -2936,23 +2950,13 @@ fn worker(
         };
         let order = load_desktop_order(&environment, &directory);
         apply_desktop_order(&mut entries, &order);
-        let (key, image, wallpaper_error) = match wallpaper(&environment, &mut cache) {
-            Ok((key, image)) => (key, image, None),
-            Err(error) => {
-                let (key, image) = cache
-                    .as_ref()
-                    .map(|(key, image)| (Some(key.clone()), Some(image.clone())))
-                    .unwrap_or_default();
-                (key, image, Some(format!("壁纸暂时不可用：{error}")))
-            }
-        };
-        let error = operation_error.or(scan_error).or(wallpaper_error);
-        let signature = (entries.clone(), key.clone(), error.clone());
+        let error = operation_error.or(scan_error);
+        let signature = (entries.clone(), None, error.clone());
         if forced || previous.as_ref() != Some(&signature) {
             let snapshot = DesktopSnapshot {
                 directory: Some(directory.clone()),
                 entries,
-                wallpaper: image,
+                wallpaper: None,
                 error,
             };
             match updates.try_send(Update::Snapshot(snapshot)) {
@@ -3431,6 +3435,7 @@ mod tests {
                 entries,
                 directory: Some(directory.to_path_buf()),
                 wallpaper: None,
+                external_wallpaper: false,
                 wallpaper_previous: None,
                 wallpaper_transition: WallpaperTransition::None,
                 wallpaper_transition_duration: Duration::ZERO,
@@ -3938,6 +3943,7 @@ mod tests {
                 entries,
                 directory: Some(directory.clone()),
                 wallpaper: None,
+                external_wallpaper: false,
                 wallpaper_previous: None,
                 wallpaper_transition: WallpaperTransition::None,
                 wallpaper_transition_duration: Duration::ZERO,

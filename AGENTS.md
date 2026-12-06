@@ -128,7 +128,8 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   不再兼任折叠开关。
   同时 `Host::focus_app_named` 把已在运行的同名应用 `FocusWindow` 到前台——通知点击发生在
   shell 表面，应用自己发起的激活拿不到合法 serial，所以恢复+聚焦必须由 shell 做。
-- `clarion-shell/src/desktop.rs`：桌面图标网格、右键菜单、重命名/新建/移入废纸篓、壁纸。
+- `clarion-shell/src/desktop.rs`：桌面图标网格、右键菜单、重命名/新建/移入废纸篓；
+  壁纸已移到 `wallpaper_surface.rs`，DesktopView 只绘制图标并保持透明。
   右键菜单支持复制/剪切/粘贴（Shell 内部文件剪贴板，`super-c/x/v`）；动作行带前缀图标，
   图标列始终预留以保证文字对齐，快捷键提示右对齐；菜单内容四周使用相同内边距。同一套菜单
   也用于 Dock 固定目录弹窗里的条目（`entry_contents`），复制/剪切可作用于桌面目录外的
@@ -149,6 +150,11 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   快速查看（`super-y` 与右键「快速查看」）交给 GNOME Sushi（`backend::Command::PreviewFile`
   启动 `org.gnome.NautilusPreviewer.desktop`），shell 不再画自己的大预览面板；打开或预览
   失败通过 `notify-send` 走系统通知，只有通知本身不可用才回退到 shell 的错误横幅。
+- `clarion-shell/src/wallpaper_surface.rs`：壳进程内的轻量壁纸层。使用独立 Wayland 连接，
+  为每个输出建 Background layer 的 `wl_shm` surface，输入 region 为空；图片解码后
+  写入输出尺寸 buffer，提交后不保留像素。DesktopView 在 Bottom layer 且背景透明，
+  所以图标仍在壁纸上；壁纸过渡由这里的 CPU 像素帧完成，首次启动从黑色帧过渡，
+  静态时只保留一张输出尺寸 buffer。
 - `clarion-shell/src/desktop_icons.rs`：随包 PNG 图标（含 PNG 旋转）；`assets/icons/` 是
   随包图标，新增图标要在 `assets/icons/README.md` 补授权说明。
 - `clarion-shell/src/icons.rs`：全 Shell 的图标主题入口。主题选择（GTK/KDE 设置、

@@ -51,11 +51,14 @@ pub struct BarBand {
 
 /// Share of the image height a menu bar covers on a typical output. The bar
 /// only needs the strip's tint, not an exact crop.
+#[cfg(test)]
 const BAR_BAND_SHARE: f32 = 0.06;
+#[cfg(test)]
 const BAR_BAND_WIDTH: u32 = 96;
 
 /// Average the top strip of the wallpaper. The decode runs on a worker thread;
 /// an unreadable image simply leaves the bar untinted.
+#[cfg(test)]
 pub fn bar_band(path: &Path) -> Option<BarBand> {
     let image = ImageReader::open(path)
         .ok()?
@@ -128,7 +131,12 @@ pub fn roots(environment: &std::collections::HashMap<String, String>) -> Vec<Pat
             roots.push(parent.to_path_buf());
         }
     }
-    for relative in ["Pictures/Wallpapers", "Pictures/wallpapers", "Pictures", "壁纸"] {
+    for relative in [
+        "Pictures/Wallpapers",
+        "Pictures/wallpapers",
+        "Pictures",
+        "壁纸",
+    ] {
         let candidate = home.join(relative);
         if candidate.is_dir() && !roots.contains(&candidate) {
             roots.push(candidate);
@@ -330,7 +338,9 @@ mod tests {
 
     fn write_png(path: &Path, colour: [u8; 3]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        RgbImage::from_pixel(32, 24, Rgb(colour)).save(path).unwrap();
+        RgbImage::from_pixel(32, 24, Rgb(colour))
+            .save(path)
+            .unwrap();
     }
 
     #[test]

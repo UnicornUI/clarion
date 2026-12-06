@@ -21,6 +21,7 @@ mod startup;
 mod system_info;
 mod thumbnails;
 mod view;
+mod wallpaper_surface;
 mod wallpapers;
 
 use clap::Parser;
@@ -49,7 +50,15 @@ pub struct Options {
     pub no_wallpaper: bool,
 }
 
+fn limit_glibc_arenas() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+    }
+}
+
 fn main() -> anyhow::Result<()> {
+    limit_glibc_arenas();
     let options = Options::parse();
     if options.check {
         let env = std::env::vars().collect();

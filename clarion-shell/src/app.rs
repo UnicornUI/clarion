@@ -460,11 +460,10 @@ pub struct Host {
     /// may finish in its worker, but it cannot publish batches or clear state.
     wallpaper_scan_generation: u64,
     pub current_wallpaper: Option<PathBuf>,
+    wallpaper_surface: Option<crate::wallpaper_surface::WallpaperSurface>,
     /// The colour of the wallpaper strip behind the bar, sampled so the scrim
     /// borrows the desktop instead of fighting it.
     pub bar_band: Option<crate::wallpapers::BarBand>,
-    /// Newest bar-band sampling request; older decodes are discarded.
-    bar_band_generation: u64,
     /// Streamed wallpaper batches waiting for their predecessors, so the
     /// gallery fills in walk order even when decodes finish out of order.
     wallpaper_batches: crate::wallpapers::Batches,
@@ -620,6 +619,20 @@ pub fn run(options: Options) -> anyhow::Result<()> {
             DesktopView::bind_keys(cx);
             crate::view::bind_keys(cx);
             let startup_wallpaper = crate::wallpapers::current_wallpaper(&environment);
+            let wallpaper_surface = if preview || options.no_wallpaper {
+                None
+            } else {
+                crate::wallpaper_surface::WallpaperSurface::start(
+                    environment.clone(),
+                    startup_wallpaper.clone(),
+                    if prefs.reduce_motion {
+                        WallpaperTransition::None
+                    } else {
+                        prefs.wallpaper_transition
+                    },
+                    Duration::from_secs_f64(prefs.wallpaper_transition_duration),
+                )
+            };
             let launch_history = Arc::new(LaunchHistory::load(&environment));
             let host = cx.new(|_| Host {
                 prefs,
@@ -640,8 +653,8 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 wallpaper_scanning: false,
                 wallpaper_scan_generation: 0,
                 current_wallpaper: None,
+                wallpaper_surface,
                 bar_band: None,
-                bar_band_generation: 0,
                 wallpaper_batches: Default::default(),
                 notifications: Arc::new(vec![]),
                 tray: Arc::new(vec![]),
@@ -718,7 +731,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
             });
             host.update(cx, |host, cx| {
                 host.current_wallpaper = startup_wallpaper.clone();
-                host.refresh_bar_band(startup_wallpaper, cx);
+                let _ = cx;
             });
             let retained = host.clone();
             cx.spawn(async move |cx| {
@@ -1153,6 +1166,7 @@ impl Host {
                 self.ensure_chrome(&output, cx);
             }
             DesktopAction::Wallpaper(Some(path)) => {
+                self.sync_wallpaper_surface(Some(path.clone()));
                 for output in self.outputs.values() {
                     if let Some(desktop) = output.desktop {
                         let path = path.clone();
@@ -1430,7 +1444,7 @@ impl Host {
             },
             backend::Event::SetWallpaper(path) => {
                 self.current_wallpaper = Some(path.clone());
-                self.refresh_bar_band(Some(path.clone()), cx);
+                self.sync_wallpaper_surface(Some(path.clone()));
                 for output in self.outputs.values() {
                     if let Some(desktop) = output.desktop {
                         let path = path.clone();
@@ -1566,6 +1580,11 @@ impl Host {
         self.changed_inner(cx, true);
     }
     fn changed_inner(&mut self, cx: &mut Context<Self>, notify_dock: bool) {
+        if let Some(surface) = &self.wallpaper_surface {
+            while let Some(band) = surface.take_band() {
+                self.bar_band = Some(band);
+            }
+        }
         // The icon theme follows the shell appearance: dark uses the theme's
         // `-dark` variant. Icon resolution only ever asks for "the current
         // theme", so this is the single place that picks the variant.
@@ -1635,6 +1654,7 @@ impl Host {
                     );
                 });
             }
+            self.sync_wallpaper_surface(self.current_wallpaper.clone());
             if let Some(dock) = view.dock {
                 let _ = dock.update(cx, |v, window, cx| {
                     v.state = state.clone();
@@ -1770,31 +1790,18 @@ impl Host {
         .detach();
     }
 
-    /// Sample the strip behind the menu bar on a worker thread. A missing or
-    /// unreadable wallpaper leaves the bar on its plain theme tint.
-    fn refresh_bar_band(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.bar_band_generation = self.bar_band_generation.wrapping_add(1);
-        let generation = self.bar_band_generation;
-        let Some(path) = path else {
-            if self.bar_band.take().is_some() {
-                self.changed(cx);
-            }
-            return;
-        };
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |host, cx| {
-            let band = executor
-                .spawn(async move { crate::wallpapers::bar_band(&path) })
-                .await;
-            let _ = host.update(cx, |host, cx| {
-                // A slower decode must not overwrite a newer wallpaper.
-                if host.bar_band_generation == generation && host.bar_band != band {
-                    host.bar_band = band;
-                    host.changed(cx);
-                }
-            });
-        })
-        .detach();
+    fn sync_wallpaper_surface(&self, path: Option<PathBuf>) {
+        if let Some(surface) = &self.wallpaper_surface {
+            surface.set(
+                path,
+                if self.prefs.reduce_motion {
+                    WallpaperTransition::None
+                } else {
+                    self.prefs.wallpaper_transition
+                },
+                Duration::from_secs_f64(self.prefs.wallpaper_transition_duration),
+            );
+        }
     }
 
     /// Scan the picture folders once per gallery visit. The existing scan is
@@ -1867,11 +1874,7 @@ impl Host {
         self.wallpaper_scanning = false;
         self.wallpaper_batches = Default::default();
         if let Some(current) = crate::wallpapers::current_wallpaper(environment) {
-            let resample = self.current_wallpaper.as_ref() != Some(&current);
-            self.current_wallpaper = Some(current.clone());
-            if resample {
-                self.refresh_bar_band(Some(current), cx);
-            }
+            self.current_wallpaper = Some(current);
         }
         // A scan that outlived its gallery should not leave the decoded
         // thumbnails resident for the rest of the session.
@@ -2239,7 +2242,7 @@ impl Host {
             Action::ScanWallpapers => self.scan_wallpapers(cx),
             Action::ApplyWallpaper(path) => {
                 self.current_wallpaper = Some(path.clone());
-                self.refresh_bar_band(Some(path.clone()), cx);
+                self.sync_wallpaper_surface(Some(path.clone()));
                 self.desktop_action(DesktopAction::Wallpaper(Some(path)), cx);
                 self.close(cx);
             }
@@ -3654,6 +3657,7 @@ impl Host {
         let output = name.to_owned();
         let appearance = self.prefs.surface_appearance();
         let (reserved_top, reserved_bottom, reserved_left, reserved_right) = reserved;
+        let external_wallpaper = self.wallpaper_surface.is_some();
         cx.open_window(
             window_options(
                 "clarion-desktop",
@@ -3664,7 +3668,7 @@ impl Host {
                 -1,
                 LayerShellKeyboardInteractivity::OnDemand,
                 LayerShellMargins::default(),
-                LayerShellLayer::Background,
+                LayerShellLayer::Bottom,
             ),
             move |_, cx| {
                 cx.new(|cx| {
@@ -3692,6 +3696,7 @@ impl Host {
                         reserved_right,
                         cx,
                     );
+                    view.set_external_wallpaper(external_wallpaper);
                     view
                 })
             },
@@ -3866,7 +3871,11 @@ impl Host {
             || self.options.no_wallpaper
             || desktop_beat_finished
             || self.idle_since.elapsed() > crate::startup::DESKTOP_FALLBACK;
-        if !desktop_ready {
+        let wallpaper_ready = self
+            .wallpaper_surface
+            .as_ref()
+            .map_or(true, |surface| surface.ready());
+        if !desktop_ready || !wallpaper_ready {
             return;
         }
         // Bar only needs the wallpaper frame and output geometry. Dock also

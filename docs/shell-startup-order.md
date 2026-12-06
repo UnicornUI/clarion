@@ -28,6 +28,18 @@ socket 检查真实 READY，同时核对自有嵌套输出上的栏角色；它�
 Dock 和 Bar 各自播放入场动画。`--no-wallpaper` 没有 DesktopView，直接由 chrome
 门控创建 Bar/Dock；`--preview` 使用测试数据并跳过真实服务连接。
 
+壁纸不再由 `DesktopView` 的 GPUI `Image` 绘制。`wallpaper_surface` 在 Shell 进程内建立
+独立的 Wayland 连接，为每个输出创建一个 Background layer 的 `wl_shm` surface；
+`DesktopView` 改为透明并移到 Bottom layer，只绘制桌面图标。原始 surface 首次 buffer
+commit 后 `WallpaperSurface::ready` 才放行 Bar/Dock；如果没有壁纸或 surface 不可用，
+有界兜底仍然生效。壁纸 buffer 提交后不再由 Shell 持有像素，静态壁纸只保留 compositor
+中的一份输出尺寸 buffer。
+
+壁纸解码和 Wayland 事件在 Shell 的单个 `clarion-wallpaper` 线程中完成；bar 顶部颜色
+直接从同一份解码像素计算并回传，避免每次切换再完整解码一次。Shell 启动时把 glibc
+arena 限制为 1，并在壁纸切换释放解码像素后调用 `malloc_trim(0)`，避免 glibc 的分线程
+arena 把已经释放的 4K 图像长期留在 RSS 中。
+
 `scripts/test-native-shell.py` 在 READY 后记录首帧时间、Shell PSS、线程数和线程名，
 输出 `startup-metrics.json`。同一台机器上用相同 compositor、相同 renderer 分别运行
 旧/新 Shell，再用 `scripts/compare-shell-startup.py old/report.json new/report.json`
@@ -44,8 +56,9 @@ Dock 和 Bar 各自播放入场动画。`--no-wallpaper` 没有 DesktopView，�
 `wallpaper_transition_duration` 控制时长（秒，0.05–5）。当前设置只暴露实际实现的
 效果：`none`、`fade`、`left`、`right`、`top`、`bottom`、`wipe`、`grow`、`random`。
 `simple`、`wave`、`center`、`any`、`outer` 在枚举中保留为注释项，暂不显示；以后需要
-再实现。`random` 从四向/fade 中按图片选择。旧图只在过渡期间保留，进度结束后立即
-释放。
+再实现。`random` 从四向/fade 中按图片选择。过渡由 `wallpaper_surface` 在输出像素上
+生成帧；切换壁纸时旧图只在过渡期间保留，进度结束后立即释放。首次启动没有旧图，
+过渡从黑色首帧开始，结束后只保留输出尺寸的新壁纸 buffer。
 
 ## 历史原因与验证边界
 
