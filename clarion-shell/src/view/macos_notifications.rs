@@ -1121,7 +1121,12 @@ impl ShellView {
         let slide = slide_offset(ride, pw);
 
         let mut animating = false;
-        let mut cards = div().flex().flex_col().gap(px(CARD_GAP)).pb(px(2.));
+        let mut cards = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(CARD_GAP))
+            .pb(px(2.));
         if host.notifications.is_empty() {
             let empty = div()
                 .w_full()
@@ -1179,7 +1184,7 @@ impl ShellView {
             // instead put the card inside a box shorter than itself, and the
             // scrolling column clips that box: the pile froze as a sliver.
             if progress < 0.999 {
-                cards = cards.child(div().opacity(progress).child(stack));
+                cards = cards.child(div().w_full().opacity(progress).child(stack));
             } else {
                 cards = cards.child(stack);
             }
@@ -1968,6 +1973,12 @@ mod tests {
         let folded = visual
             .debug_bounds("notification-stack-Chat")
             .expect("the chat stack is painted");
+        assert_eq!(
+            folded.size.width,
+            px(crate::app::panels::NOTIFICATION_CENTER_WIDTH
+                - 2. * crate::app::panels::NOTIFICATION_MARGIN),
+            "a folded stack keeps the full notification column width"
+        );
         assert_eq!(
             folded.size.height,
             first.size.height + px(STACK_STEP) + px(GROUP_HEADER) + px(GROUP_GAP)
