@@ -156,6 +156,8 @@ pub enum Command {
     /// the wallpaper beat, so the session bus is not touched during background
     /// startup.
     EnsureBus,
+    /// Start and register the polkit authentication agent.
+    EnsurePolkit,
     Copy(String),
     Pin(String),
     Delete(String),
@@ -309,7 +311,7 @@ async fn route(
         );
         let polkit_command = matches!(
             command,
-            Command::AuthSubmit { .. } | Command::AuthCancel { .. }
+            Command::EnsurePolkit | Command::AuthSubmit { .. } | Command::AuthCancel { .. }
         );
         if clipboard_command && !clipboard_started {
             let Some(receiver) = clipboard_rx.take() else {

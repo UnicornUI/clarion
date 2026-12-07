@@ -3844,6 +3844,7 @@ impl Host {
             return;
         }
         self.service.send(services::Command::EnsureBus);
+        self.service.send(services::Command::EnsurePolkit);
         self.bus_requested_at = Some(Instant::now());
     }
 

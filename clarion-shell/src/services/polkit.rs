@@ -234,6 +234,7 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
     if service.handle(Incoming::Command(first)).await {
         return Ok(());
     }
+    service.check_authority().await;
     service.run(rx, commands).await;
     Ok(())
 }
