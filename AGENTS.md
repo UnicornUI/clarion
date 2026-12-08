@@ -74,7 +74,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `clarion-*.patch`）、`Cargo.toml` 的 `[patch]` 与 `rev`、以及上面的 third_party 段由
   `python3 -m pytest -q scripts/test_vendor_records.py` 交叉核对（fork 的基线版本、上游 rev、
   patch 涉及的文件是否还在）。改其中任一处先跑它；它失败就说明记录已经落后于代码。
-- 全量测试基线：`clarion-shell` **494 passed / 2 ignored**（2026-12-08 实测；工作区 `cargo test --locked` 为 1210 passed / 198 ignored）。已知顺序相关 flake：
+- 全量测试基线：`clarion-shell` **502 passed / 2 ignored**（2026-12-08 实测；工作区 `cargo test --locked` 为 1210 passed / 198 ignored）。已知顺序相关 flake：
   `view::dock_folder_tests::dragging_a_file_over_an_open_folder_magnifies_the_app_under_it`
   在整套并行跑时失败、单独运行通过，未改动的基线同样复现，不要当成新回归。
 - clippy 有既有基线警告（bin 5 条），不要新增；不要为了消警告去改无关代码。
@@ -90,7 +90,11 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   放大的单箭头（`tray-overflow`），折叠时朝右、展开后朝左（`TrayFold` 的 `Motion` 动画，箭头随进度旋转），点它把全部图标直接铺开在
   栏内（`Host.tray_expanded`，不弹面板），再点收回；折叠时只画前 5 个。
 - `clarion-shell/src/view/macos_dock.rs`：Dock 几何、magnifier、拖拽重排、文件夹
-  tile、Dock 弹窗（溢出、右键菜单、启动台入口）。
+  tile、Dock 弹窗（溢出、右键菜单、启动台入口）。Dock 弹窗（应用右键、废纸篓、溢出、
+  文件夹、文件夹配置）锚定在**实时图标矩形**上：Dock 每帧把目标槽位（含 magnifier 的
+  `lift` 与 reveal `slide`）写进 `ViewState::dock_anchor`，Panel 据此重算 popup/arrow/
+  frost/zoom；弹窗打开期间该图标保持放大（真实拖拽目标优先），所以菜单跟着图标动画移动，
+  而不是停在点击时的静止坐标。弹窗打开后的短暂窗口和 `animating` 期间会持续请求动画帧。
 - `clarion-shell/src/view/dock_folder.rs`：文件夹扇形（独立的全屏 panel 窗口，
   `Panel::DockFolder`），卡片布局、层叠、收回动画、磨砂区域。开合用 `fan_open_progress` /
   `fan_close_progress` 的曲线，落位不是把最终坐标线性插值（那只会缩小一个刚性副本），而是

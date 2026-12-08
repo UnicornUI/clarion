@@ -1205,6 +1205,60 @@ fn right_clicking_the_trash_opens_its_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_open_dock_menu_publishes_the_live_magnified_tile(cx: &mut TestAppContext) {
+    let mut fixture = Fixture::new(cx, false);
+    let tile = fixture
+        .visual
+        .debug_bounds(APP_SELECTOR)
+        .expect("the app tile is painted");
+    fixture
+        .visual
+        .simulate_mouse_move(tile.center(), None, Modifiers::default());
+    fixture.advance_motion(Duration::from_millis(300));
+    let magnified = fixture
+        .visual
+        .debug_bounds(APP_SELECTOR)
+        .expect("the app tile is painted");
+    assert!(
+        magnified.size.width > tile.size.width + px(1.),
+        "the pointer magnifies the tile before the menu opens"
+    );
+
+    fixture
+        .visual
+        .simulate_mouse_down(magnified.center(), MouseButton::Right, Modifiers::default());
+    fixture
+        .visual
+        .simulate_mouse_up(magnified.center(), MouseButton::Right, Modifiers::default());
+    fixture.visual.run_until_parked();
+    let output = {
+        let host = fixture.host.clone();
+        fixture
+            .visual
+            .cx
+            .update(|cx| testing::output_name(&host, cx))
+    };
+    fixture.host.read_with(&fixture.visual, |host, _| {
+        assert_eq!(
+            host.snapshot().panel,
+            Some(Panel::Dock(APP_ID.into())),
+            "the right-click opens the app's click menu"
+        );
+    });
+    let anchor = fixture
+        .view
+        .read_with(&fixture.visual, |view, _| view.state.dock_anchor())
+        .expect("the Dock publishes its live tile");
+    assert_eq!(anchor.panel, Panel::Dock(APP_ID.into()));
+    assert_eq!(anchor.output, output);
+    assert!(
+        anchor.rect.size.width > px(48.) + px(1.),
+        "the anchored tile stays magnified under the menu: {:?}",
+        anchor.rect.size
+    );
+}
+
+#[gpui::test]
 fn dropping_a_folder_on_trash_does_not_pin_it(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("Pinned");

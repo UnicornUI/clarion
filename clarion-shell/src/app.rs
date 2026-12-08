@@ -309,6 +309,27 @@ pub struct FolderNavigation {
     pub current: PathBuf,
     pub history: Vec<PathBuf>,
 }
+
+/// The live rectangle of the Dock tile a popup points at, in output
+/// coordinates. The Dock writes it on every animated frame; the panel reads it
+/// directly instead of waiting for a Host snapshot, so a menu can follow the
+/// magnifier, the reveal slide and the folder zoom without moving any window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockAnchor {
+    /// The output whose Dock owns the tile.
+    pub output: String,
+    /// The popup this anchor belongs to. A stale frame can never place a
+    /// different menu.
+    pub panel: Panel,
+    /// The icon's painted rectangle, already including magnification lift.
+    pub rect: Bounds<Pixels>,
+    /// The Dock is still moving this tile (magnifier, reveal, folder drop).
+    pub animating: bool,
+}
+
+/// Shared between the Dock that publishes and the panel that follows.
+pub(crate) type DockAnchorCell = Arc<std::sync::Mutex<Option<DockAnchor>>>;
+
 #[derive(Clone)]
 pub struct ViewState {
     pub prefs: Preferences,
@@ -404,6 +425,9 @@ pub struct ViewState {
     /// Recently opened documents and projects the click menu offers for its
     /// application, newest first. Empty for every other panel.
     pub dock_recents: Arc<Vec<clarion_app_catalog::recent::RecentDocument>>,
+    /// The Dock's live tile rectangle for the open popup. Shared with the Dock
+    /// view, so updates do not rebuild this snapshot on every animation frame.
+    pub(crate) dock_anchor: DockAnchorCell,
     dock_apps: Arc<Vec<DockApp>>,
 }
 impl ViewState {
@@ -417,6 +441,23 @@ impl ViewState {
     /// not clone every app, window and icon path twice per frame.
     pub fn dock_apps_ref(&self) -> &[DockApp] {
         self.dock_apps.as_slice()
+    }
+    /// The Dock's latest live tile rectangle, if one is published.
+    pub(crate) fn dock_anchor(&self) -> Option<DockAnchor> {
+        self.dock_anchor.lock().unwrap().clone()
+    }
+    /// Replace the live tile rectangle. The Dock publishes every frame; the
+    /// panel reads it without a Host snapshot in between.
+    pub(crate) fn set_dock_anchor(&self, anchor: DockAnchor) {
+        *self.dock_anchor.lock().unwrap() = Some(anchor);
+    }
+    /// Clear a stale anchor only when it belongs to this output, so one Dock
+    /// rendering without a popup cannot erase another output's anchor.
+    pub(crate) fn clear_dock_anchor_for(&self, output: &str) {
+        let mut anchor = self.dock_anchor.lock().unwrap();
+        if anchor.as_ref().is_some_and(|anchor| anchor.output == output) {
+            *anchor = None;
+        }
     }
 }
 struct OutputViews {
@@ -552,6 +593,9 @@ pub struct Host {
     dock_hover_tile: bool,
     /// Recents offered by the open Dock click menu; loaded when it opens.
     dock_recents: Arc<Vec<clarion_app_catalog::recent::RecentDocument>>,
+    /// Shared with every view: the Dock's live tile rectangle for the open
+    /// popup, published per animation frame instead of via snapshots.
+    dock_anchor: DockAnchorCell,
     /// The window that held the keyboard before the modal dialog appeared.
     auth_return: Option<WindowHandle<ShellView>>,
     /// The monitor whose surface dispatched the action currently being
@@ -713,6 +757,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 dock_hover_popup: false,
                 dock_hover_tile: false,
                 dock_recents: Arc::new(Vec::new()),
+                dock_anchor: Arc::new(std::sync::Mutex::new(None)),
                 auth_return: None,
                 dispatch_output: None,
                 exiting: None,
@@ -913,6 +958,7 @@ impl Host {
             dock_hover_popup: self.dock_hover_popup,
             dock_hover_tile: self.dock_hover_tile,
             dock_recents: self.dock_recents.clone(),
+            dock_anchor: self.dock_anchor.clone(),
             dock_apps: self.dock_apps_arc(),
         }
     }
@@ -2688,6 +2734,10 @@ impl Host {
             self.dock_hover_tile = false;
             self.discard(cx);
             self.sync_dock_thumbnails(cx);
+            // The Dock must see the released panel in the same frame so its
+            // pinned tile can shrink instead of staying magnified for a
+            // heartbeat.
+            self.changed(cx);
             return;
         }
         self.cancel_popup_exit(cx);
@@ -2696,12 +2746,14 @@ impl Host {
             self.dock_hover_tile = false;
             self.panel = None;
             self.panel_output = None;
+            self.dock_anchor.lock().unwrap().take();
             self.sync_dock_thumbnails(cx);
             self.folder_drag_layer = false;
             self.tray_menu.clear();
             self.expanded_menus.clear();
             self.collapsing_menus.clear();
             self.release_dock_folder_icons(cx);
+            self.changed(cx);
             return;
         };
         self.exit_generation = self.exit_generation.wrapping_add(1);
@@ -2740,6 +2792,7 @@ impl Host {
         let was_spotlight = self.panel == Some(Panel::Spotlight);
         self.panel = None;
         self.panel_output = None;
+        self.dock_anchor.lock().unwrap().take();
         self.dock_recents = Arc::new(Vec::new());
         self.folder_drag_layer = false;
         self.tray_menu.clear();
@@ -2839,6 +2892,7 @@ impl Host {
         self.panel_exit = false;
         self.panel = None;
         self.panel_output = None;
+        self.dock_anchor.lock().unwrap().take();
         self.dock_hover_popup = false;
         self.dock_hover_tile = false;
         self.dock_recents = Arc::new(Vec::new());
@@ -3005,10 +3059,16 @@ impl Host {
                 self.panel_output = None;
                 self.dock_hover_popup = false;
                 self.dock_hover_tile = false;
+                self.dock_anchor.lock().unwrap().take();
                 self.clear_thumbnail_targets(cx);
                 self.clear_thumbnail_images(cx);
             }
         }
+        // Publish the new panel to every surface at once. The Dock needs it in
+        // the same frame to pin its tile and publish the live anchor; waiting
+        // for the next backend heartbeat would let the first menu frames use
+        // the previous layout.
+        self.changed(cx);
     }
     /// Open one launcher tile's application menu as a surface of its own over
     /// the launcher. The launcher keeps its window, draft and selection; only

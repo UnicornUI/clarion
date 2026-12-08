@@ -378,6 +378,10 @@ struct Palette {
 /// The light popup fill reads heavier than the same alpha in dark mode, so the
 /// panel keeps a little more wallpaper visible.
 const LIGHT_PANEL_ALPHA_SCALE: f32 = 0.82;
+/// How long a freshly opened Dock popup keeps requesting frames even when the
+/// Dock's own spring has already settled. It covers the frame where the Dock
+/// has not yet published its first live tile after the panel appeared.
+const DOCK_ANCHOR_FOLLOW: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl Palette {
     fn new(host: &ViewState) -> Self {
@@ -3298,6 +3302,18 @@ impl ShellView {
             None
         };
         let arrow = placement.as_ref().and_then(|placement| placement.arrow);
+        // Follow the Dock's live tile while a popup points at it. The Dock
+        // publishes the magnified/revealed rectangle into the shared cell, so
+        // the card, its arrow and its frost region move with the icon without
+        // moving the modal window.
+        if let Some(anchor) = host.dock_anchor() {
+            if anchor.panel == panel {
+                let settling = !cfg!(test) && self.popup_epoch.elapsed() < DOCK_ANCHOR_FOLLOW;
+                if anchor.animating || settling {
+                    window.request_animation_frame();
+                }
+            }
+        }
         // A hover-opened Dock menu stays while the pointer is on the tile or
         // inside the card row. The modal surface covers the whole output, so
         // the tile is detected geometrically rather than through the Dock's
@@ -3629,20 +3645,14 @@ impl ShellView {
             // final coordinates on screen and is clipped by this rectangle, so
             // the box appears to grow out of the tile.
             let zoom_rect = if folder_panel {
-                let tile = match &panel {
-                    Panel::DockFolder { root } => {
-                        crate::app::panels::folder_tile_center(host, root, width, height)
-                    }
-                    Panel::DockOverflow { .. } => Some(crate::app::panels::overflow_tile_center(
-                        host, width, height,
-                    )),
-                    _ => None,
-                };
-                tile.map(|(tile_x, tile_y)| {
+                crate::app::panels::dock_panel_tile(host, &panel, width, height).map(|tile| {
                     // End the zoom on the folder artwork itself rather than the full Dock
                     // tile box, so the box has visibly landed on the icon before the
-                    // surface is released.
-                    let start = host.prefs.dock_size as f32 * 0.85;
+                    // surface is released. The tile is the live rectangle, so a
+                    // magnified folder still opens from its painted center.
+                    let tile_x = f32::from(tile.origin.x) + f32::from(tile.size.width) / 2.;
+                    let tile_y = f32::from(tile.origin.y) + f32::from(tile.size.height) / 2.;
+                    let start = f32::from(tile.size.width) * 0.85;
                     let end_x = f32::from(popup.origin.x) + pw / 2.;
                     let end_y = f32::from(popup.origin.y) + ph / 2.;
                     let center_x = tile_x + (end_x - tile_x) * folder_reveal;
@@ -4382,6 +4392,9 @@ impl Render for ShellView {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if this.folder_drag_layer {
                     this.forward_drag_move(event.position, event.modifiers, window, cx);
+                    // The Dock may have re-centered the folder tile under the
+                    // drag; repaint the fan so its live anchor follows.
+                    cx.notify();
                 }
                 if let Some(drag) = this.notification_drag.as_mut() {
                     drag.dx = f32::from(event.position.x - drag.start.x);

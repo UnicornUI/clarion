@@ -355,18 +355,118 @@ pub(crate) fn dock_surface_origin(
     }
 }
 
-/// Returns `(x, y)` in output coordinates.
-/// The centre of the Dock's overflow tile, the point the drawer animates out of.
-pub(crate) fn overflow_tile_center(state: &ViewState, w: f32, h: f32) -> (f32, f32) {
+/// The Dock slot a popup points at, or `None` for panels that are not
+/// anchored to the Dock. The Dock uses this to pin the magnifier and publish
+/// the live tile rectangle.
+pub(crate) fn dock_panel_slot(
+    state: &ViewState,
+    apps: &[DockApp],
+    metrics: &crate::dock_motion::DockMetrics,
+) -> Option<usize> {
+    dock_panel_slot_for(state, apps, metrics, state.panel.as_ref()?)
+}
+
+fn dock_panel_slot_for(
+    state: &ViewState,
+    apps: &[DockApp],
+    metrics: &crate::dock_motion::DockMetrics,
+    panel: &Panel,
+) -> Option<usize> {
+    match panel {
+        Panel::Dock(id) => dock_display_apps(apps, metrics)
+            .iter()
+            .position(|app| &app.id == id)
+            .map(|index| index + usize::from(state.prefs.show_launcher)),
+        Panel::DockTrash => Some(metrics.slot_count.saturating_sub(1)),
+        Panel::DockOverflow { .. } => {
+            Some(metrics.visible_apps + usize::from(state.prefs.show_launcher))
+        }
+        Panel::DockFolder { root } => folder_panel_slot(state, metrics, root),
+        Panel::DockFolderMenu { path } => folder_panel_slot(state, metrics, path),
+        _ => None,
+    }
+}
+
+fn folder_panel_slot(
+    state: &ViewState,
+    metrics: &crate::dock_motion::DockMetrics,
+    root: &std::path::Path,
+) -> Option<usize> {
+    let index = state
+        .dock_folders
+        .iter()
+        .position(|folder| folder.path == root)?;
+    Some(
+        usize::from(state.prefs.show_launcher)
+            + metrics.visible_apps
+            + usize::from(metrics.hidden_apps > 0)
+            + index,
+    )
+}
+
+/// The live rectangle the Dock publishes for the open popup, or the resting
+/// tile when no frame has been published yet. The panel uses this for the
+/// popup body, its arrow, the entrance zoom and the hover keep-alive.
+pub(crate) fn dock_panel_tile(
+    state: &ViewState,
+    panel: &Panel,
+    w: f32,
+    h: f32,
+) -> Option<Bounds<Pixels>> {
+    if let Some(anchor) = state.dock_anchor() {
+        if &anchor.panel == panel {
+            return Some(anchor.rect);
+        }
+    }
+    idle_dock_tile(state, panel, w, h)
+}
+
+fn idle_dock_tile(
+    state: &ViewState,
+    panel: &Panel,
+    w: f32,
+    h: f32,
+) -> Option<Bounds<Pixels>> {
     let apps = state.dock_apps();
     let metrics = dock_metrics(state, &apps, w, h);
-    dock_tile_center(
-        state,
-        &metrics,
-        metrics.visible_apps + usize::from(state.prefs.show_launcher),
-        w,
-        h,
-    )
+    let slot = dock_panel_slot_for(state, &apps, &metrics, panel)?;
+    idle_dock_tile_slot(state, &metrics, slot, w, h)
+}
+
+fn idle_dock_tile_slot(
+    state: &ViewState,
+    metrics: &crate::dock_motion::DockMetrics,
+    slot: usize,
+    w: f32,
+    h: f32,
+) -> Option<Bounds<Pixels>> {
+    if slot >= metrics.slot_count {
+        return None;
+    }
+    let (x, y) = dock_tile_center(state, metrics, slot, w, h);
+    let icon = metrics.icon_size;
+    Some(Bounds::new(
+        point(px(x - icon / 2.), px(y - icon / 2.)),
+        size(px(icon), px(icon)),
+    ))
+}
+
+/// A valid on-screen tile for a popup whose folder/app is no longer on the
+/// Dock. The trash slot is always present and keeps the popup inside the
+/// output instead of centering it on the whole screen.
+fn fallback_dock_tile(
+    state: &ViewState,
+    metrics: &crate::dock_motion::DockMetrics,
+    w: f32,
+    h: f32,
+) -> Bounds<Pixels> {
+    idle_dock_tile_slot(state, metrics, metrics.slot_count.saturating_sub(1), w, h)
+        .unwrap_or_else(|| {
+            Bounds::new(
+                point(px(w / 2.), px(h / 2.)),
+                size(px(metrics.icon_size), px(metrics.icon_size)),
+            )
+        })
 }
 
 pub(crate) fn dock_tile_center(
@@ -406,6 +506,20 @@ pub(crate) fn dock_tile_rect(
     w: f32,
     h: f32,
 ) -> Option<Bounds<Pixels>> {
+    let panel = Panel::Dock(id.to_owned());
+    if let Some(tile) = state
+        .dock_anchor()
+        .filter(|anchor| anchor.panel == panel)
+        .map(|anchor| anchor.rect)
+    {
+        let radius = f32::from(tile.size.width) * 0.9;
+        let cx = f32::from(tile.origin.x) + f32::from(tile.size.width) / 2.;
+        let cy = f32::from(tile.origin.y) + f32::from(tile.size.height) / 2.;
+        return Some(Bounds::new(
+            point(px(cx - radius), px(cy - radius)),
+            size(px(radius * 2.), px(radius * 2.)),
+        ));
+    }
     let apps = state.dock_apps();
     let metrics = dock_metrics(state, &apps, w, h);
     let index = dock_display_apps(&apps, &metrics)
@@ -512,6 +626,7 @@ fn folder_menu_window_height() -> f32 {
         + DOCK_ARROW
 }
 
+#[cfg(test)]
 pub(crate) fn folder_tile_center(
     state: &ViewState,
     root: &std::path::Path,
@@ -548,27 +663,40 @@ pub(crate) fn resolved_folder_layout(state: &ViewState, root: &std::path::Path) 
     }
 }
 
+/// Attach a Dock popup body to the live (or resting) tile rectangle. The
+/// arrow tip sits on the tile's screen-facing edge, so magnification lift,
+/// the reveal slide and edge-tile centering all move the card with the icon.
+/// `body_width`/`body_height` exclude the pointer arrow; the returned rect
+/// includes it.
 fn dock_popup_geometry(
     state: &ViewState,
     metrics: &crate::dock_motion::DockMetrics,
-    tile_x: f32,
-    tile_y: f32,
-    width: f32,
-    height: f32,
+    tile: Bounds<Pixels>,
+    body_width: f32,
+    body_height: f32,
     w: f32,
     h: f32,
     top: f32,
 ) -> (f32, f32, f32, f32, Arrow) {
-    let edge = metrics.thickness + 18.;
+    let center_x = f32::from(tile.origin.x) + f32::from(tile.size.width) / 2.;
+    let center_y = f32::from(tile.origin.y) + f32::from(tile.size.height) / 2.;
+    let tile_top = f32::from(tile.origin.y);
+    let tile_left = f32::from(tile.origin.x);
+    let tile_right = tile_left + f32::from(tile.size.width);
     match state.prefs.dock_position {
         DockPosition::Bottom => {
-            let x = (tile_x - width / 2.).clamp(8., (w - width - 8.).max(8.));
-            let offset = (tile_x - x).clamp(DOCK_ARROW, (width - DOCK_ARROW).max(DOCK_ARROW));
+            let width = body_width;
+            let height = body_height + DOCK_ARROW;
+            let x = (center_x - width / 2.).clamp(8., (w - width - 8.).max(8.));
+            let offset = (center_x - x).clamp(DOCK_ARROW, (width - DOCK_ARROW).max(DOCK_ARROW));
+            // The idle tile reproduces the previous fixed edge gap exactly:
+            // `inset + 5` below the icon top is the old `thickness + 9` tip.
+            let tip = tile_top - (metrics.inset + 5.);
             (
                 width,
                 height,
                 x,
-                h - edge - (height - DOCK_ARROW),
+                tip - height,
                 Arrow {
                     edge: ArrowEdge::Bottom,
                     offset,
@@ -576,15 +704,15 @@ fn dock_popup_geometry(
             )
         }
         DockPosition::Left | DockPosition::Right => {
-            let width = width + DOCK_ARROW;
-            let height = height - DOCK_ARROW;
-            let y = (tile_y - height / 2.).clamp(top, (h - height - 8.).max(top));
-            let offset = (tile_y - y).clamp(DOCK_ARROW, (height - DOCK_ARROW).max(DOCK_ARROW));
+            let width = body_width + DOCK_ARROW;
+            let height = body_height;
+            let y = (center_y - height / 2.).clamp(top, (h - height - 8.).max(top));
+            let offset = (center_y - y).clamp(DOCK_ARROW, (height - DOCK_ARROW).max(DOCK_ARROW));
             if state.prefs.dock_position == DockPosition::Left {
                 (
                     width,
                     height,
-                    edge - DOCK_ARROW,
+                    tile_right + metrics.inset + 1.,
                     y,
                     Arrow {
                         edge: ArrowEdge::Left,
@@ -595,7 +723,7 @@ fn dock_popup_geometry(
                 (
                     width,
                     height,
-                    w - edge - width + DOCK_ARROW,
+                    tile_left - metrics.inset - 1. - width,
                     y,
                     Arrow {
                         edge: ArrowEdge::Right,
@@ -722,69 +850,26 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                     dock_menu_text_content_height(state, id),
                 )
             };
-            let height = (content_height + DOCK_MENU_BORDER + DOCK_ARROW).min(available);
+            let body_height =
+                (content_height + DOCK_MENU_BORDER).min((available - DOCK_ARROW).max(0.));
             let metrics = dock_metrics(state, &apps, w, h);
-            let app_index = dock_display_apps(&apps, &metrics)
-                .iter()
-                .position(|app| &app.id == id)
-                .unwrap_or(0);
-            // The tile this menu belongs to, in screen coordinates. The Dock
-            // surface is centered across the free axis and the launcher takes
-            // slot 0, so the app at `app_index` sits at `app_index + launcher`.
-            let (tile_x, tile_y) = dock_tile_center(
-                state,
-                &metrics,
-                app_index + usize::from(state.prefs.show_launcher),
-                w,
-                h,
-            );
-            let edge = metrics.thickness + 18.;
-            let (width, height, x, y, arrow) = match state.prefs.dock_position {
-                DockPosition::Bottom => {
-                    // The triangle points down at the tile from the popup bottom.
-                    let x = (tile_x - width / 2.).clamp(8., (w - width - 8.).max(8.));
-                    let offset =
-                        (tile_x - x).clamp(DOCK_ARROW, (width - DOCK_ARROW).max(DOCK_ARROW));
-                    (
-                        width,
-                        height,
-                        x,
-                        h - edge - (height - DOCK_ARROW),
-                        Some(Arrow {
-                            edge: ArrowEdge::Bottom,
-                            offset,
-                        }),
-                    )
-                }
-                DockPosition::Left | DockPosition::Right => {
-                    // The triangle points sideways at the tile from the inner
-                    // edge, so the width grows and the body keeps the content
-                    // height.
-                    let width = width + DOCK_ARROW;
-                    let height = height - DOCK_ARROW;
-                    let y = (tile_y - height / 2.).clamp(top, (h - height - 8.).max(top));
-                    let offset =
-                        (tile_y - y).clamp(DOCK_ARROW, (height - DOCK_ARROW).max(DOCK_ARROW));
-                    let (x, arrow) = if state.prefs.dock_position == DockPosition::Left {
-                        (
-                            edge - DOCK_ARROW,
-                            Some(Arrow {
-                                edge: ArrowEdge::Left,
-                                offset,
-                            }),
-                        )
-                    } else {
-                        (
-                            w - edge - width + DOCK_ARROW,
-                            Some(Arrow {
-                                edge: ArrowEdge::Right,
-                                offset,
-                            }),
-                        )
-                    };
-                    (width, height, x, y, arrow)
-                }
-            };
+            let panel = Panel::Dock(id.clone());
+            let tile = dock_panel_tile(state, &panel, w, h).unwrap_or_else(|| {
+                // A menu for an app that left the Dock still opens at the
+                // launcher slot, matching the previous fallback.
+                idle_dock_tile_slot(
+                    state,
+                    &metrics,
+                    usize::from(state.prefs.show_launcher),
+                    w,
+                    h,
+                )
+                .unwrap_or_else(|| {
+                    Bounds::new(point(px(0.), px(0.)), size(px(0.), px(0.)))
+                })
+            });
+            let (width, height, x, y, arrow) =
+                dock_popup_geometry(state, &metrics, tile, width, body_height, w, h, top);
             // The popup is drawn inside a fullscreen modal window so a click
             // anywhere outside it dismisses the menu.
             return Placement {
@@ -792,7 +877,7 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 anchor: LayerShellAnchor::ALL,
                 margins: LayerShellMargins::default(),
                 normal: false,
-                arrow,
+                arrow: Some(arrow),
                 popup: Some(Bounds::new(
                     point(px(x), px(y)),
                     size(px(width), px(height)),
@@ -803,20 +888,22 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             let apps = state.dock_apps();
             let metrics = dock_metrics(state, &apps, w, h);
             let width = DOCK_MENU_WIDTH.min(dock_menu_available_width(state, w, h));
-            let height = (dock_trash_menu_content_height() + DOCK_MENU_BORDER + DOCK_ARROW)
-                .min(available);
-            // The trash is the last slot, after the launcher, the visible
-            // applications, the overflow tile and the pinned folders.
-            let (tile_x, tile_y) = dock_tile_center(
-                state,
-                &metrics,
-                metrics.slot_count.saturating_sub(1),
-                w,
-                h,
-            );
-            let (width, height, x, y, arrow) = dock_popup_geometry(
-                state, &metrics, tile_x, tile_y, width, height, w, h, top,
-            );
+            let body_height = (dock_trash_menu_content_height() + DOCK_MENU_BORDER)
+                .min((available - DOCK_ARROW).max(0.));
+            let tile = dock_panel_tile(state, &Panel::DockTrash, w, h).unwrap_or_else(|| {
+                idle_dock_tile_slot(
+                    state,
+                    &metrics,
+                    metrics.slot_count.saturating_sub(1),
+                    w,
+                    h,
+                )
+                .unwrap_or_else(|| {
+                    Bounds::new(point(px(0.), px(0.)), size(px(0.), px(0.)))
+                })
+            });
+            let (width, height, x, y, arrow) =
+                dock_popup_geometry(state, &metrics, tile, width, body_height, w, h, top);
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
                 anchor: LayerShellAnchor::ALL,
@@ -844,10 +931,12 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             let apps = state.dock_apps();
             let metrics = dock_metrics(state, &apps, w, h);
             let (width, height) = folder_popup_size(state, root, layout, w, h);
-            let (tile_x, tile_y) =
-                folder_tile_center(state, root, w, h).unwrap_or((w / 2., h / 2.));
+            let body_height = (height - DOCK_ARROW).max(0.);
+            let panel = Panel::DockFolder { root: root.clone() };
+            let tile = dock_panel_tile(state, &panel, w, h)
+                .unwrap_or_else(|| fallback_dock_tile(state, &metrics, w, h));
             let (width, height, x, y, arrow) =
-                dock_popup_geometry(state, &metrics, tile_x, tile_y, width, height, w, h, top);
+                dock_popup_geometry(state, &metrics, tile, width, body_height, w, h, top);
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
                 anchor: LayerShellAnchor::ALL,
@@ -863,18 +952,19 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
         Panel::DockFolderMenu { path } => {
             let apps = state.dock_apps();
             let metrics = dock_metrics(state, &apps, w, h);
-            let (tile_x, tile_y) =
-                folder_tile_center(state, path, w, h).unwrap_or((w / 2., h / 2.));
             let menu_height = folder_menu_window_height()
                 .min(h * FOLDER_POPUP_MAX_SCREEN_SHARE)
                 .min(available);
+            let body_height = (menu_height - DOCK_ARROW).max(0.);
+            let panel = Panel::DockFolderMenu { path: path.clone() };
+            let tile = dock_panel_tile(state, &panel, w, h)
+                .unwrap_or_else(|| fallback_dock_tile(state, &metrics, w, h));
             let (width, height, x, y, arrow) = dock_popup_geometry(
                 state,
                 &metrics,
-                tile_x,
-                tile_y,
+                tile,
                 FOLDER_MENU_WIDTH.min(w - 24.),
-                menu_height,
+                body_height,
                 w,
                 h,
                 top,
@@ -901,64 +991,31 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             let (container_w, container_h) =
                 crate::view::macos_dock::drawer_size(f32::from(*icon_size), ids.len());
             let width = (container_w + 20.).min(w - 24.);
-            let height = (container_h + 20.).min(available);
-            // The overflow tile sits right after the last visible application.
-            let (tile_x, tile_y) = dock_tile_center(
-                state,
-                &metrics,
-                metrics.visible_apps + usize::from(state.prefs.show_launcher),
-                w,
-                h,
-            );
-            let edge = metrics.thickness + 18.;
-            let (width, height, x, y, arrow) = match state.prefs.dock_position {
-                DockPosition::Bottom => {
-                    let height = height + DOCK_ARROW;
-                    let x = (tile_x - width / 2.).clamp(8., (w - width - 8.).max(8.));
-                    let offset =
-                        (tile_x - x).clamp(DOCK_ARROW, (width - DOCK_ARROW).max(DOCK_ARROW));
-                    (
-                        width,
-                        height,
-                        x,
-                        h - edge - (height - DOCK_ARROW),
-                        Some(Arrow {
-                            edge: ArrowEdge::Bottom,
-                            offset,
-                        }),
-                    )
-                }
-                DockPosition::Left | DockPosition::Right => {
-                    let width = width + DOCK_ARROW;
-                    let y = (tile_y - height / 2.).clamp(top, (h - height - 8.).max(top));
-                    let offset =
-                        (tile_y - y).clamp(DOCK_ARROW, (height - DOCK_ARROW).max(DOCK_ARROW));
-                    let (x, arrow) = if state.prefs.dock_position == DockPosition::Left {
-                        (
-                            edge - DOCK_ARROW,
-                            Some(Arrow {
-                                edge: ArrowEdge::Left,
-                                offset,
-                            }),
-                        )
-                    } else {
-                        (
-                            w - edge - width + DOCK_ARROW,
-                            Some(Arrow {
-                                edge: ArrowEdge::Right,
-                                offset,
-                            }),
-                        )
-                    };
-                    (width, height, x, y, arrow)
-                }
+            let body_height = (container_h + 20.).min(available);
+            let panel = Panel::DockOverflow {
+                ids: ids.clone(),
+                icon_size: *icon_size,
             };
+            let tile = dock_panel_tile(state, &panel, w, h).unwrap_or_else(|| {
+                idle_dock_tile_slot(
+                    state,
+                    &metrics,
+                    metrics.visible_apps + usize::from(state.prefs.show_launcher),
+                    w,
+                    h,
+                )
+                .unwrap_or_else(|| {
+                    Bounds::new(point(px(w / 2.), px(h / 2.)), size(px(0.), px(0.)))
+                })
+            });
+            let (width, height, x, y, arrow) =
+                dock_popup_geometry(state, &metrics, tile, width, body_height, w, h, top);
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
                 anchor: LayerShellAnchor::ALL,
                 margins: LayerShellMargins::default(),
                 normal: false,
-                arrow,
+                arrow: Some(arrow),
                 popup: Some(Bounds::new(
                     point(px(x), px(y)),
                     size(px(width), px(height)),
@@ -1590,6 +1647,59 @@ mod tests {
             };
             assert!(arrow.offset >= DOCK_ARROW && arrow.offset <= span - DOCK_ARROW);
         }
+    }
+
+    #[gpui::test]
+    fn dock_popups_follow_the_live_tile_rect(cx: &mut TestAppContext) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        let id = "beta";
+        cx.update(|cx| {
+            host.update(cx, |host, cx| {
+                host.prefs.pinned_app_ids = Some(vec![id.into()]);
+                host.changed(cx);
+            });
+        });
+        let state = host.read_with(cx, |host, _| host.snapshot());
+        let panel = Panel::Dock(id.into());
+        let (w, h) = (1440., 900.);
+        let idle_tile = dock_panel_tile(&state, &panel, w, h).expect("the resting tile");
+        let idle_popup = placement(&state, &panel, w, h)
+            .popup
+            .expect("the resting menu reports its popup");
+
+        // A live frame with the icon lifted and pushed along the row, as the
+        // magnifier paints it.
+        let live = Bounds::new(
+            point(idle_tile.origin.x + px(36.), idle_tile.origin.y - px(24.)),
+            idle_tile.size,
+        );
+        state.set_dock_anchor(DockAnchor {
+            output: "test".into(),
+            panel: panel.clone(),
+            rect: live,
+            animating: false,
+        });
+        let placement = placement(&state, &panel, w, h);
+        let popup = placement.popup.expect("the live menu reports its popup");
+        let arrow = placement.arrow.expect("the menu points at the tile");
+        let dx = f32::from(popup.origin.x) - f32::from(idle_popup.origin.x);
+        let dy = f32::from(popup.origin.y) - f32::from(idle_popup.origin.y);
+        assert!((dx - 36.).abs() < 0.5, "the card follows the icon: dx={dx}");
+        assert!(
+            (dy + 24.).abs() < 0.5,
+            "the card rides up with the lifted icon: dy={dy}"
+        );
+        let live_center_x = f32::from(live.origin.x) + f32::from(live.size.width) / 2.;
+        assert!(
+            (f32::from(popup.origin.x) + arrow.offset - live_center_x).abs() < 0.01,
+            "the arrow lands on the live center"
+        );
+
+        // The hover keep-alive uses the same live rectangle, so the pointer
+        // may sit on the magnified icon and still count.
+        let keep = dock_tile_rect(&state, id, w, h).expect("the live tile rect");
+        let live_center_y = f32::from(live.origin.y) + f32::from(live.size.height) / 2.;
+        assert!(keep.contains(&point(px(live_center_x), px(live_center_y))));
     }
 
     #[gpui::test]

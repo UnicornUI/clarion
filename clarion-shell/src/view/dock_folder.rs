@@ -1098,11 +1098,18 @@ impl ShellView {
             self.invoke(Action::Close, cx);
         }
         let closing = self.folder_fan_closing.is_some() || self.folder_fan_closed;
-        let Some((anchor_x, anchor_y)) =
-            crate::app::panels::folder_tile_center(host, root, width, height)
-        else {
+        let Some(tile) = crate::app::panels::dock_panel_tile(
+            host,
+            &Panel::DockFolder {
+                root: root.to_path_buf(),
+            },
+            width,
+            height,
+        ) else {
             return div().into_any_element();
         };
+        let anchor_x = f32::from(tile.origin.x) + f32::from(tile.size.width) / 2.;
+        let anchor_y = f32::from(tile.origin.y) + f32::from(tile.size.height) / 2.;
         self.folder_fan_active = true;
         let anchor = point(px(anchor_x), px(anchor_y));
         let viewport = size(px(width), px(height));

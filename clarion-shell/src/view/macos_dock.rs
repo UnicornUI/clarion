@@ -31,6 +31,7 @@ const TOOLTIP_GAP: f32 = 14.;
 
 /// A hover preview owns the pointer on exactly one output. Every other Dock
 /// keeps its own resting hover state instead of magnifying the same app.
+#[cfg(test)]
 pub(super) fn hover_preview_on_output(host: &ViewState, output: &str) -> bool {
     host.dock_hover_popup && host.panel_output.as_deref() == Some(output)
 }
@@ -1418,33 +1419,25 @@ impl ShellView {
             }
         }
         let reveal = if host.dock_revealed { 1. } else { 0. };
-        // A hovered preview takes the pointer, so the Dock's own hover state is
-        // gone by the time the popup is up. Pin the magnifier to the tile that
-        // belongs to the preview so its icon stays enlarged underneath it —
-        // but only on the output that owns the preview panel.
-        let hover_popup_here = hover_preview_on_output(host, &self.output);
-        let preview_target = if hover_popup_here && host.dock_hover_tile {
-            host.panel.as_ref().and_then(|panel| match panel {
-                Panel::Dock(id) => {
-                    let index = crate::app::dock_display_apps(apps, &metrics)
-                        .iter()
-                        .position(|app| &app.id == id)?;
-                    let slot = index + usize::from(host.prefs.show_launcher);
-                    metrics
-                        .samples(None, 0.)
-                        .get(slot)
-                        .map(|sample| sample.origin_main + sample.size / 2.)
-                }
-                _ => None,
-            })
+        // While any Dock popup is open on this output, its tile stays pinned
+        // under the magnifier. The panel overlay owns the pointer, so without
+        // this the icon would shrink the moment the menu appeared and the card
+        // would have to chase it. The anchor is the slot the popup points at.
+        let anchor_slot = if host.panel_output.as_deref() == Some(self.output.as_str()) {
+            crate::app::panels::dock_panel_slot(host, apps, &metrics)
         } else {
             None
         };
-        let pointer_target = if hover_popup_here && !host.dock_hover_tile {
-            None
-        } else {
-            self.dock_motion.pointer_target.or(preview_target)
-        };
+        let anchored_target = anchor_slot.and_then(|slot| {
+            metrics
+                .samples(None, 0.)
+                .get(slot)
+                .map(|sample| sample.origin_main + sample.size / 2.)
+        });
+        // A real pointer target (a drag over the row, or a hover that still
+        // reaches this surface) wins; otherwise a popup pins the slot it points
+        // at so the icon stays under its card while the overlay owns the pointer.
+        let pointer_target = self.dock_motion.pointer_target.or(anchored_target);
         // An external file drag delivers pointer moves without a normal hover
         // enter event. The pointer target is the authoritative signal that an
         // icon is being pointed at, whether by the mouse or by a dragged file.
@@ -1519,6 +1512,42 @@ impl ShellView {
         // The frosted shape is the resting tray alone. Lifted, magnified icons
         // are still clickable but must not smear the backdrop beside the tray.
         let folder_drop_lift = metrics.growth + metrics.bounce_amplitude;
+        // Publish the painted rectangle of the tile the open popup points at.
+        // This is deliberately the same `slots` array the tiles are drawn from
+        // (including lift and the reveal slide), so the panel's card, arrow and
+        // frost region cannot drift away from the icon.
+        let dock_anchor = anchor_slot.and_then(|slot| {
+            let sample = slots.get(slot)?;
+            let (surface_x, surface_y) =
+                crate::app::panels::dock_surface_origin(host, &metrics, width, height);
+            let (local_x, local_y) = match host.prefs.dock_position {
+                DockPosition::Bottom => (
+                    sample.origin_main,
+                    metrics.cross_padding + metrics.inset - sample.lift + slide,
+                ),
+                DockPosition::Left => (metrics.inset - slide, sample.origin_main),
+                DockPosition::Right => (
+                    metrics.cross_padding + metrics.inset - sample.lift + slide,
+                    sample.origin_main,
+                ),
+            };
+            Some(crate::app::DockAnchor {
+                output: self.output.clone(),
+                panel: host.panel.clone()?,
+                rect: Bounds::new(
+                    point(px(surface_x + local_x), px(surface_y + local_y)),
+                    size(px(sample.size), px(sample.size)),
+                ),
+                animating: visibility.active
+                    || strength.active
+                    || pointer.active
+                    || folder_drop.active,
+            })
+        });
+        match dock_anchor {
+            Some(anchor) => self.state.set_dock_anchor(anchor),
+            None => self.state.clear_dock_anchor_for(&self.output),
+        }
         DockFrame {
             metrics,
             slots: std::rc::Rc::new(slots),
