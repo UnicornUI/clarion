@@ -346,18 +346,15 @@ pub enum FolderCloseKind {
     Popup,
 }
 
-/// A folder surface began retracting. The Dock releases the magnifier pin and
-/// waits `FOLDER_CLOSE_RELEASE` before the tile crossfades its open control
-/// into the resting folder icon; the folder view uses the same start instant
-/// and curve so both phases line up.
+/// A folder surface began retracting. The Dock shrinks and fades the collapse
+/// control from the same first frame, then grows the folder artwork back near
+/// the end of the close; the folder view uses the same start instant and kind
+/// so the two animations stay on one timeline.
 #[derive(Clone, Debug)]
 pub struct FolderClose {
     pub output: String,
     pub root: PathBuf,
     pub kind: FolderCloseKind,
-    /// How long the Dock needs to release a pinned magnifier before the fade.
-    /// Zero when magnification is off and the tile was never enlarged.
-    pub release: Duration,
     pub started: Instant,
 }
 
@@ -2087,11 +2084,6 @@ impl Host {
                     output,
                     root,
                     kind,
-                    release: if self.prefs.magnification {
-                        panels::FOLDER_CLOSE_RELEASE
-                    } else {
-                        Duration::ZERO
-                    },
                     started,
                 });
                 self.changed(cx);
@@ -2766,9 +2758,6 @@ impl Host {
     /// A folder zoom-out runs 260ms and must visibly reach the Dock icon and
     /// rest there for a beat before the surface is released.
     const FOLDER_POPUP_EXIT: Duration = Duration::from_millis(320);
-    /// A folder popup first waits out the 260ms magnifier release, then runs
-    /// its 260ms zoom and settles before the surface is released.
-    const FOLDER_CLOSE_EXIT: Duration = Duration::from_millis(580);
     /// The launcher presentation is one component: a change only touches the
     /// launcher, and only while it is open. Everything else keeps its window.
     fn reopen_launcher(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2799,11 +2788,6 @@ impl Host {
                                 output,
                                 root: root.clone(),
                                 kind: FolderCloseKind::Popup,
-                                release: if self.prefs.magnification {
-                                    panels::FOLDER_CLOSE_RELEASE
-                                } else {
-                                    Duration::ZERO
-                                },
                                 started: Instant::now(),
                             });
                             folder_close_started = true;
@@ -2871,13 +2855,7 @@ impl Host {
         self.exiting = Some(window);
         cx.notify();
         let wait = if folder_zoom_out {
-            if matches!(self.panel, Some(Panel::DockFolder { .. }))
-                && self.prefs.magnification
-            {
-                Self::FOLDER_CLOSE_EXIT
-            } else {
-                Self::FOLDER_POPUP_EXIT
-            }
+            Self::FOLDER_POPUP_EXIT
         } else {
             Self::POPUP_EXIT
         };

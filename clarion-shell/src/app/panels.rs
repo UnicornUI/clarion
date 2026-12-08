@@ -39,10 +39,6 @@ pub(crate) const DOCK_ARROW: f32 = 9.;
 /// card body sits one `DOCK_ARROW` further out, so a magnified icon still
 /// leaves just a small visual gap under the card.
 const DOCK_POPUP_GAP: f32 = 2.;
-/// A folder surface releases the Dock's magnifier pin first and waits this
-/// long for the tile to return to its resting size before the popup fade and
-/// the tile icon crossfade begin.
-pub(crate) const FOLDER_CLOSE_RELEASE: std::time::Duration = std::time::Duration::from_millis(260);
 /// One Dock context-menu button row. `ShellView::dock_menu_row` pins every
 /// text row to this height so the popup arithmetic and the painted rows agree.
 pub(crate) const DOCK_MENU_ROW: f32 = 27.;

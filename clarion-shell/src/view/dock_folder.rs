@@ -291,10 +291,12 @@ pub(super) fn fan_open_progress(elapsed: std::time::Duration) -> (f32, bool) {
 /// snapping back. The second value is the paint opacity, which follows the
 /// collapse and reaches zero as the folder icon is revealed; `false` means the
 /// window is ready to close.
+pub(super) const FAN_CLOSE_DURATION: std::time::Duration =
+    std::time::Duration::from_millis(360);
+
 pub(super) fn fan_close_progress(elapsed: std::time::Duration) -> (f32, f32, bool) {
-    const DURATION: f32 = 0.36;
     const ANTICIPATION: f32 = 4.;
-    let t = elapsed.as_secs_f32() / DURATION;
+    let t = elapsed.as_secs_f32() / FAN_CLOSE_DURATION.as_secs_f32();
     if t >= 1. {
         return (0., 0., false);
     }
@@ -321,9 +323,11 @@ pub(super) fn folder_popup_progress(elapsed: std::time::Duration) -> (f32, bool)
 
 /// The reverse of [`folder_popup_progress`]: the box shrinks back onto its Dock
 /// tile. Values above zero mean it is still running.
+pub(super) const FOLDER_POPUP_CLOSE_DURATION: std::time::Duration =
+    std::time::Duration::from_millis(260);
+
 pub(super) fn folder_popup_close_progress(elapsed: std::time::Duration) -> (f32, bool) {
-    const DURATION: f32 = 0.26;
-    let t = elapsed.as_secs_f32() / DURATION;
+    let t = elapsed.as_secs_f32() / FOLDER_POPUP_CLOSE_DURATION.as_secs_f32();
     if t >= 1. {
         return (0., false);
     }
@@ -1097,20 +1101,7 @@ impl ShellView {
             if cfg!(test) || host.prefs.reduce_motion {
                 (0., 0., false)
             } else {
-                let release = if host.prefs.magnification {
-                    crate::app::panels::FOLDER_CLOSE_RELEASE
-                } else {
-                    std::time::Duration::ZERO
-                };
-                let elapsed = started.elapsed();
-                if elapsed < release {
-                    // The Dock is still releasing the magnifier and returning
-                    // the tile to its resting size. Hold the fully-open pose
-                    // until that settles, then fold and fade the fan.
-                    (1., 1., true)
-                } else {
-                    fan_close_progress(elapsed - release)
-                }
+                fan_close_progress(started.elapsed())
             }
         } else if cfg!(test) || host.prefs.reduce_motion {
             (1., 1., false)

@@ -3640,21 +3640,7 @@ impl ShellView {
                                     .folder_zoom_out
                                     .get_or_insert_with(std::time::Instant::now)
                             });
-                        let release = shared.as_ref().map(|close| close.release).unwrap_or_default();
-                        let elapsed = started.elapsed();
-                        if shared.is_some() && elapsed < release {
-                            // The Dock is still releasing the magnifier; hold
-                            // the popup open until the tile is back to its
-                            // resting size, then zoom and crossfade together.
-                            (1., true)
-                        } else {
-                            let elapsed = if shared.is_some() {
-                                elapsed.saturating_sub(release)
-                            } else {
-                                elapsed
-                            };
-                            dock_folder::folder_popup_close_progress(elapsed)
-                        }
+                        dock_folder::folder_popup_close_progress(started.elapsed())
                     } else {
                         dock_folder::folder_popup_progress(self.popup_epoch.elapsed())
                     }

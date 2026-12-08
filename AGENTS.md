@@ -95,18 +95,18 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `lift` 与 reveal `slide`）写进 `ViewState::dock_anchor`，Panel 据此重算 popup/arrow/
   frost/zoom；弹窗打开的瞬间 Dock 把目标槽位 snap 到最大（Host 同时先写入同一份 max
   anchor），打开期间保持最大（真实拖拽目标优先），所以菜单不会在弹出后再被“拽”大。
-  文件夹收回时先释放 pin，等 `FOLDER_CLOSE_RELEASE` 让 tile 回到正常大小，再按扇形或
-  网格各自的关闭曲线做「⌄ → 文件夹」交叉淡入淡出；Dock 与弹层共用 `folder_close` 的起始
-  时刻，避免在最大图标上换图。弹窗打开后的短暂窗口和 `animating` 期间会持续请求动画帧。
+  文件夹收回与文件夹动画同帧开始：`⌄` 控件先缩小淡出（同时释放 magnifier pin，slot
+  回到正常尺寸），关闭进度约 60% 后文件夹图标再从 0.72 缩放/淡入回 1；Dock 与弹层
+  共用 `folder_close` 的起始时刻和扇形/网格各自的关闭时长。
+  弹窗打开后的短暂窗口和 `animating` 期间会持续请求动画帧。
 - `clarion-shell/src/view/dock_folder.rs`：文件夹扇形（独立的全屏 panel 窗口，
   `Panel::DockFolder`），卡片布局、层叠、收回动画、磨砂区域。开合用 `fan_open_progress` /
   `fan_close_progress` 的曲线，落位不是把最终坐标线性插值（那只会缩小一个刚性副本），而是
   `fan_fold` 把进度拆成「角度收束」和「半径收束」两个参数（`open^0.72` 与 `open^1.55`，
   角度先收、半径后收），再由 `folded_point` 在极坐标里折回 tile，卡片角度乘同一个 `spread`，
   于是整片扇形会像收拢的手牌一样形变；Dock 溢出抽屉复用同一套 `fan_fold`/`folded_point`。
-  收回时先保持完全展开 `FOLDER_CLOSE_RELEASE`，等 Dock tile 从放大状态回到正常大小，再跑
-  `fan_close_progress` 并把 `⌄` 控件交叉淡出、文件夹图标淡入；网格/列表复用同一 release 段
-  和 `folder_popup_close_progress`。
+  收回与文件夹动画同帧开始：`⌄` 控件按同一时间轴缩小淡出，关闭进度约 60% 后文件夹图标
+  从 0.72 缩放并淡入；网格/列表复用同一时间轴和 `folder_popup_close_progress`。
 - `clarion-shell/src/dock_motion.rs`：Dock 的所有动画原语（`Motion`、spring、
   排序/让位），`DockViewMotion` 在其上缓存每帧状态。溢出拆分在
   `restrict_overflow`，优先级是：**已打开（pinned 或非 pinned）的应用先占槽、永不折叠** →

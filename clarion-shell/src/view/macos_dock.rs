@@ -111,28 +111,40 @@ pub(super) fn folder_preview_entries(
     crate::dock_folder::stack_preview_entries(entries)
 }
 
-/// Opacity pair for a retracting folder tile: the open control fades out on the
-/// same curve as the fan or popup, but only after the Dock has released the
-/// magnifier and returned the tile to its resting size.
-pub(super) fn folder_close_alpha(
+/// The folder tile's close pose: the collapse control shrinks and fades over
+/// the first 55% of the folder animation, then the folder artwork grows back
+/// (scale 0.72 → 1, opacity 0 → 1) over the last 40%, so the icon is fully
+/// restored just as the surface closes.
+pub(super) fn folder_close_visual(
     kind: crate::app::FolderCloseKind,
-    release: std::time::Duration,
     elapsed: std::time::Duration,
-) -> (f32, f32, bool) {
-    if elapsed < release {
-        return (1., 0., true);
-    }
-    let remaining = elapsed - release;
-    let (alpha, active) = match kind {
-        crate::app::FolderCloseKind::Fan => {
-            let (_, alpha, active) = super::dock_folder::fan_close_progress(remaining);
-            (alpha, active)
-        }
+) -> (f32, f32, f32, f32, bool) {
+    const CONTROL_END: f32 = 0.55;
+    const FOLDER_START: f32 = 0.6;
+    let ease = |t: f32| {
+        let t = t.clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let duration = match kind {
+        crate::app::FolderCloseKind::Fan => super::dock_folder::FAN_CLOSE_DURATION,
         crate::app::FolderCloseKind::Popup => {
-            super::dock_folder::folder_popup_close_progress(remaining)
+            super::dock_folder::FOLDER_POPUP_CLOSE_DURATION
         }
     };
-    (alpha, 1. - alpha, active)
+    let p = (elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.);
+    let fade = ease(p / CONTROL_END);
+    let control_alpha = 1. - fade;
+    let control_scale = 1. - 0.45 * fade;
+    let grow = ease((p - FOLDER_START) / (1. - FOLDER_START));
+    let folder_alpha = grow;
+    let folder_scale = 0.72 + 0.28 * grow;
+    (
+        control_alpha,
+        control_scale,
+        folder_alpha,
+        folder_scale,
+        p < 1.,
+    )
 }
 
 fn folder_tile_icon(
@@ -2152,31 +2164,42 @@ impl ShellView {
                     // A retracting folder releases the magnifier first; after
                     // the release delay the control fades out on exactly the
                     // curve the fan/popup uses for its own fade.
-                    let (control_alpha, folder_alpha, close_active) = if let Some(close) = close {
-                        folder_close_alpha(close.kind, close.release, close.started.elapsed())
-                    } else if folder_open {
-                        (1., 0., false)
-                    } else {
-                        (0., 1., false)
-                    };
+                    let (control_alpha, control_scale, folder_alpha, folder_scale, close_active) =
+                        if let Some(close) = close {
+                            folder_close_visual(close.kind, close.started.elapsed())
+                        } else if folder_open {
+                            (1., 1., 0., 1., false)
+                        } else {
+                            (0., 1., 1., 1., false)
+                        };
                     extra_active |= close_active;
-                    let icon_size = slot.size * (0.72 + 0.28 * folder_t);
-                    let mut artwork = div().relative().size(px(icon_size));
+                    let base = slot.size * (0.72 + 0.28 * folder_t);
+                    let mut artwork = div().relative().size(px(slot.size));
                     if folder_alpha > 0.001 {
+                        let size = base * folder_scale;
+                        let inset = (slot.size - size) / 2.;
                         artwork = artwork.child(
                             div()
                                 .absolute()
-                                .inset_0()
+                                .left(px(inset))
+                                .top(px(inset))
+                                .size(px(size))
                                 .opacity(folder_alpha)
                                 .debug_selector(|| "dock-folder-artwork".into())
-                                .child(folder_tile_icon(Some(folder), icon_size, false, p)),
+                                .child(folder_tile_icon(Some(folder), size, false, p)),
                         );
                     }
                     if control_alpha > 0.001 {
+                        let size = base * control_scale;
+                        let inset = (slot.size - size) / 2.;
                         artwork = artwork.child(
-                            div().absolute().inset_0().opacity(control_alpha).child(
-                                folder_tile_icon(Some(folder), icon_size, true, p),
-                            ),
+                            div()
+                                .absolute()
+                                .left(px(inset))
+                                .top(px(inset))
+                                .size(px(size))
+                                .opacity(control_alpha)
+                                .child(folder_tile_icon(Some(folder), size, true, p)),
                         );
                     }
                     tile = tile.child(artwork);

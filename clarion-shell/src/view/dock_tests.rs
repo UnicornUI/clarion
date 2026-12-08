@@ -1205,7 +1205,7 @@ fn right_clicking_the_trash_opens_its_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_retracting_folder_crossfades_after_releasing_the_magnifier(cx: &mut TestAppContext) {
+fn a_retracting_folder_shrinks_the_control_then_recovers_the_icon(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("Projects");
     std::fs::create_dir(&folder).unwrap();
@@ -1243,25 +1243,27 @@ fn a_retracting_folder_crossfades_after_releasing_the_magnifier(cx: &mut TestApp
             "the folder panel opened"
         );
     });
-    assert!(
-        fixture.visual.debug_bounds("dock-folder-open").is_some(),
-        "the open folder draws its collapse control"
-    );
+    let magnified_width = fixture
+        .visual
+        .debug_bounds("dock-folder-open")
+        .expect("the open folder draws its collapse control")
+        .size
+        .width;
     assert!(
         fixture.visual.debug_bounds("dock-folder-artwork").is_none(),
         "the resting artwork is hidden while the folder is open"
     );
 
-    let mid = std::time::Instant::now()
-        - crate::app::panels::FOLDER_CLOSE_RELEASE
-        - Duration::from_millis(220);
+    // The folder animation has already started: the collapse control is
+    // shrinking and fading, while the folder artwork is still hidden.
+    let early = std::time::Instant::now() - Duration::from_millis(108);
     host.update(cx, |host, cx| {
         host.handle(
             Action::FolderClosing {
                 output: output.clone(),
                 root: folder.clone(),
                 kind: crate::app::FolderCloseKind::Fan,
-                started: mid,
+                started: early,
             },
             cx,
         )
@@ -1269,34 +1271,54 @@ fn a_retracting_folder_crossfades_after_releasing_the_magnifier(cx: &mut TestApp
     fixture.visual.run_until_parked();
     assert!(
         fixture.visual.debug_bounds("dock-folder-open").is_some(),
-        "the control is still painted during the crossfade"
+        "the control is still visible early in the close"
     );
     assert!(
-        fixture.visual.debug_bounds("dock-folder-artwork").is_some(),
-        "the folder artwork fades in underneath it"
+        fixture.visual.debug_bounds("dock-folder-artwork").is_none(),
+        "the folder artwork has not started recovering yet"
     );
-    let magnified_width = fixture
-        .visual
-        .debug_bounds("dock-folder-open")
-        .expect("the control is still painted")
-        .size
-        .width;
     fixture.advance_motion(Duration::from_millis(300));
-    let resting_width = fixture
+    let shrinking_width = fixture
         .visual
         .debug_bounds("dock-folder-open")
         .expect("the control is still painted")
         .size
         .width;
     assert!(
-        resting_width < magnified_width - px(1.),
-        "the close returns the tile to its resting size before the crossfade: \
-         {magnified_width:?} -> {resting_width:?}"
+        shrinking_width < magnified_width - px(1.),
+        "the control shrinks from the magnified tile: {magnified_width:?} -> {shrinking_width:?}"
     );
 
-    let done = std::time::Instant::now()
-        - crate::app::panels::FOLDER_CLOSE_RELEASE
-        - Duration::from_millis(400);
+    // Near the end the control is gone and the folder artwork grows back.
+    let late = std::time::Instant::now() - Duration::from_millis(300);
+    host.update(cx, |host, cx| {
+        host.handle(
+            Action::FolderClosing {
+                output: output.clone(),
+                root: folder.clone(),
+                kind: crate::app::FolderCloseKind::Fan,
+                started: late,
+            },
+            cx,
+        )
+    });
+    fixture.visual.run_until_parked();
+    assert!(
+        fixture.visual.debug_bounds("dock-folder-open").is_none(),
+        "the collapse control has faded out"
+    );
+    let growing = fixture
+        .visual
+        .debug_bounds("dock-folder-artwork")
+        .expect("the folder artwork is growing back")
+        .size
+        .width;
+    assert!(
+        growing > px(30.) && growing < px(48.),
+        "the folder icon is mid-growth: {growing:?}"
+    );
+
+    let done = std::time::Instant::now() - Duration::from_millis(400);
     host.update(cx, |host, cx| {
         host.handle(
             Action::FolderClosing {
@@ -1309,13 +1331,19 @@ fn a_retracting_folder_crossfades_after_releasing_the_magnifier(cx: &mut TestApp
         )
     });
     fixture.visual.run_until_parked();
+    let full = fixture
+        .visual
+        .debug_bounds("dock-folder-artwork")
+        .expect("the folder artwork is back")
+        .size
+        .width;
     assert!(
-        fixture.visual.debug_bounds("dock-folder-open").is_none(),
-        "the collapse control has faded out"
+        (f32::from(full) - 48.).abs() < 1.,
+        "the folder icon is back at its resting size: {full:?}"
     );
     assert!(
-        fixture.visual.debug_bounds("dock-folder-artwork").is_some(),
-        "the folder artwork is back before the surface closes"
+        full > growing,
+        "the recovery ends larger than its mid-growth pose"
     );
 }
 
@@ -1374,46 +1402,58 @@ fn an_open_dock_menu_publishes_the_live_magnified_tile(cx: &mut TestAppContext) 
 }
 
 #[test]
-fn folder_close_crossfade_waits_for_the_magnifier_release() {
-    use super::macos_dock::folder_close_alpha;
+fn folder_close_shrinks_the_control_then_recovers_the_icon() {
+    use super::dock_folder::{FAN_CLOSE_DURATION, FOLDER_POPUP_CLOSE_DURATION};
+    use super::macos_dock::folder_close_visual;
     use crate::app::FolderCloseKind;
     use std::time::Duration;
 
-    let release = crate::app::panels::FOLDER_CLOSE_RELEASE;
-    assert_eq!(
-        folder_close_alpha(FolderCloseKind::Fan, release, Duration::ZERO),
-        (1., 0., true),
-        "the open control holds while the magnifier shrinks"
-    );
-    assert_eq!(
-        folder_close_alpha(FolderCloseKind::Fan, release, release - Duration::from_millis(1)),
-        (1., 0., true)
-    );
-    assert_eq!(
-        folder_close_alpha(FolderCloseKind::Fan, release, release),
-        (1., 0., true),
-        "the crossfade starts only once the tile is back to rest"
-    );
-    let (control, folder, active) =
-        folder_close_alpha(FolderCloseKind::Fan, release, release + Duration::from_millis(180));
+    let (control, control_scale, folder, folder_scale, active) =
+        folder_close_visual(FolderCloseKind::Fan, Duration::ZERO);
+    assert_eq!((control, folder, active), (1., 0., true));
+    assert!((control_scale - 1.).abs() < 0.001);
+    assert!((folder_scale - 0.72).abs() < 0.001);
+
+    // The folder animation has started: the collapse control is already
+    // shrinking and fading, while the folder artwork is still hidden.
+    let (control, control_scale, folder, folder_scale, active) =
+        folder_close_visual(FolderCloseKind::Fan, Duration::from_millis(108));
     assert!(
-        control > 0. && control < 1. && active,
-        "mid-close keeps both layers painted: {control}"
+        control > 0. && control < 1. && control_scale < 1.,
+        "the control shrinks from the first frame: {control} {control_scale}"
     );
-    assert!((control + folder - 1.).abs() < 0.001);
-    assert_eq!(
-        folder_close_alpha(FolderCloseKind::Fan, release, release + Duration::from_millis(360)),
-        (0., 1., false)
+    assert!(
+        folder <= 0.001 && (folder_scale - 0.72).abs() < 0.001,
+        "the folder icon stays hidden during the first half"
     );
-    assert_eq!(
-        folder_close_alpha(FolderCloseKind::Popup, release, release + Duration::from_millis(260)),
-        (0., 1., false),
-        "the grid/list zoom and the tile crossfade end together"
+    assert!(active);
+
+    // Near the end the control is gone and the folder artwork grows back.
+    let (control, _, folder, folder_scale, active) =
+        folder_close_visual(FolderCloseKind::Fan, Duration::from_millis(300));
+    assert_eq!(control, 0., "the control has faded out");
+    assert!(
+        folder > 0. && folder < 1. && folder_scale > 0.72 && folder_scale < 1.,
+        "the folder icon is mid-growth: {folder} {folder_scale}"
     );
+    assert!(active);
+
+    let (control, control_scale, folder, folder_scale, active) =
+        folder_close_visual(FolderCloseKind::Fan, FAN_CLOSE_DURATION);
+    assert_eq!((control, folder, active), (0., 1., false));
+    assert!((control_scale - 0.55).abs() < 0.001);
+    assert!((folder_scale - 1.).abs() < 0.001);
+
+    // The grid/list zoom and the tile pose end together as well.
+    let (control, _control_scale, folder, folder_scale, active) =
+        folder_close_visual(FolderCloseKind::Popup, FOLDER_POPUP_CLOSE_DURATION);
+    assert_eq!((control, folder, active), (0., 1., false));
+    assert!((folder_scale - 1.).abs() < 0.001);
 }
 
 #[gpui::test]
-fn a_popup_opens_on_the_fully_magnified_tile(cx: &mut TestAppContext) {    let mut fixture = Fixture::new(cx, false);
+fn a_popup_opens_on_the_fully_magnified_tile(cx: &mut TestAppContext) {
+    let mut fixture = Fixture::new(cx, false);
     let idle = fixture
         .visual
         .debug_bounds(APP_SELECTOR)
