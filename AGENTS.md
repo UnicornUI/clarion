@@ -96,9 +96,9 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   frost/zoom；弹窗打开的瞬间 Dock 把目标槽位 snap 到最大（Host 同时先写入同一份 max
   anchor），打开期间保持最大（真实拖拽目标优先），所以菜单不会在弹出后再被“拽”大。
   文件夹收回与文件夹动画同帧开始：`⌄` 控件先缩小淡出（同时释放 magnifier pin，slot
-  回到正常尺寸），关闭进度约 60% 后文件夹图标再从 0.72 缩放/淡入回 1；Dock 与弹层
-  共用 `folder_close` 的起始时刻和扇形/网格各自的关闭时长。
-  弹窗打开后的短暂窗口和 `animating` 期间会持续请求动画帧。
+  回到正常尺寸），关闭进度约 60% 后文件夹图标再从 0.72 缩放/淡入回 1；网格/列表的弹窗
+  同时收缩到 tile 中心消失，而不是停在固定小方块。Dock 与弹层共用 `folder_close` 的起始
+  时刻和扇形/网格各自的关闭时长。弹窗打开后的短暂窗口和 `animating` 期间会持续请求动画帧。
 - `clarion-shell/src/view/dock_folder.rs`：文件夹扇形（独立的全屏 panel 窗口，
   `Panel::DockFolder`），卡片布局、层叠、收回动画、磨砂区域。开合用 `fan_open_progress` /
   `fan_close_progress` 的曲线，落位不是把最终坐标线性插值（那只会缩小一个刚性副本），而是

@@ -3656,13 +3656,16 @@ impl ShellView {
             // the box appears to grow out of the tile.
             let zoom_rect = if folder_panel {
                 crate::app::panels::dock_panel_tile(host, &panel, width, height).map(|tile| {
-                    // End the zoom on the folder artwork itself rather than the full Dock
-                    // tile box, so the box has visibly landed on the icon before the
-                    // surface is released. The tile is the live rectangle, so a
-                    // magnified folder still opens from its painted center.
+                    // Opening grows out of the folder artwork; closing shrinks
+                    // all the way to nothing at the tile centre instead of
+                    // stopping on a fixed square and popping out.
                     let tile_x = f32::from(tile.origin.x) + f32::from(tile.size.width) / 2.;
                     let tile_y = f32::from(tile.origin.y) + f32::from(tile.size.height) / 2.;
-                    let start = f32::from(tile.size.width) * 0.85;
+                    let start = if host.panel_exit {
+                        0.
+                    } else {
+                        f32::from(tile.size.width) * 0.85
+                    };
                     let end_x = f32::from(popup.origin.x) + pw / 2.;
                     let end_y = f32::from(popup.origin.y) + ph / 2.;
                     let center_x = tile_x + (end_x - tile_x) * folder_reveal;
@@ -4006,9 +4009,9 @@ impl ShellView {
                 }))
                 .relative()
                 .overflow_hidden()
-                // A closing folder stays opaque all the way down to its icon:
-                // fading with the reveal made it dissolve at a large size
-                // instead of landing on the tile.
+                // A closing folder stays opaque while the box shrinks all the
+                // way into the tile centre; fading it earlier would dissolve
+                // a large card instead of letting it disappear into the icon.
                 .opacity(
                     ride * preview_alpha
                         * if host.panel_exit && folder_panel {
