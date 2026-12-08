@@ -129,7 +129,9 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   同时 `Host::focus_app_named` 把已在运行的同名应用 `FocusWindow` 到前台——通知点击发生在
   shell 表面，应用自己发起的激活拿不到合法 serial，所以恢复+聚焦必须由 shell 做。
 - `clarion-shell/src/desktop.rs`：桌面图标网格、右键菜单、重命名/新建/移入废纸篓；
-  壁纸已移到 `wallpaper_surface.rs`，DesktopView 只绘制图标并保持透明。
+  壁纸已移到 `wallpaper_surface.rs`，DesktopView 只绘制图标并保持透明。桌面「更换壁纸…」
+  不再调用系统 portal 选择器，而是通过 `OpenSettingsPane("appearance")` 打开设置应用的外观页
+  （壁纸库、历史与过渡都在那里）。
   右键菜单支持复制/剪切/粘贴（Shell 内部文件剪贴板，`super-c/x/v`）；动作行带前缀图标，
   图标列始终预留以保证文字对齐，快捷键提示右对齐；菜单内容四周使用相同内边距。同一套菜单
   也用于 Dock 固定目录弹窗里的条目（`entry_contents`），复制/剪切可作用于桌面目录外的

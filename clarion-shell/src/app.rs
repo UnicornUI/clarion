@@ -1175,6 +1175,11 @@ impl Host {
                 self.ensure_chrome(&output, cx);
             }
             DesktopAction::Wallpaper(Some(path)) => {
+                // The desktop menu does not go through `ApplyWallpaper`, so
+                // remember the choice here too. `changed_inner` re-syncs the
+                // wallpaper surface from `current_wallpaper`; leaving the old
+                // path in place made the new image flash and then revert.
+                self.current_wallpaper = Some(path.clone());
                 self.sync_wallpaper_surface(Some(path.clone()));
                 for output in self.outputs.values() {
                     if let Some(desktop) = output.desktop {
@@ -1184,28 +1189,16 @@ impl Host {
                 }
             }
             DesktopAction::Wallpaper(None) => {
-                // Release the panel's exclusive keyboard role before a portal
-                // opens an ordinary file chooser window.
+                // The wallpaper library, history and transition controls live
+                // in the settings app. Opening Appearance from here also avoids
+                // the system portal file chooser (and its indexer service).
                 self.close(cx);
                 if self.preview {
                     return;
                 }
-                let prompt = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some("选择桌面壁纸".into()),
-                });
-                cx.spawn(async move |host, cx| {
-                    if let Ok(Ok(Some(paths))) = prompt.await {
-                        if let Some(path) = paths.into_iter().next() {
-                            let _ = host.update(cx, |host, cx| {
-                                host.desktop_action(DesktopAction::Wallpaper(Some(path)), cx)
-                            });
-                        }
-                    }
-                })
-                .detach();
+                let _ = self
+                    .backend
+                    .send(backend::Command::OpenSettingsPane("appearance".into()));
             }
         }
     }

@@ -5,7 +5,7 @@ use std::fs;
 
 use gpui::TestAppContext;
 
-use super::{backend, testing, Action, AppCatalog};
+use super::{backend, testing, Action, AppCatalog, DesktopAction};
 use crate::preferences::{FolderDisplay, FolderLayout, FolderSort};
 
 #[gpui::test]
@@ -256,4 +256,36 @@ fn unpinning_a_folder_does_not_touch_the_filesystem(cx: &mut TestAppContext) {
         assert!(host.prefs.dock_folders.is_empty());
     });
     assert!(folder.is_dir());
+}
+
+#[gpui::test]
+fn picking_a_wallpaper_opens_settings_appearance(cx: &mut TestAppContext) {
+    let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+    let commands = cx.update(|cx| testing::capture_backend(&host, cx));
+    host.update(cx, |host, cx| {
+        host.preview = false;
+        host.handle(Action::PickWallpaper, cx);
+    });
+    cx.run_until_parked();
+    let mut opened = false;
+    while let Ok(command) = commands.try_recv() {
+        if let backend::Command::OpenSettingsPane(pane) = command {
+            assert_eq!(pane, "appearance");
+            opened = true;
+        }
+    }
+    assert!(opened, "wallpaper picking opens the settings appearance page");
+}
+
+#[gpui::test]
+fn the_desktop_wallpaper_action_updates_the_current_path(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let wallpaper = root.path().join("wallpaper.png");
+    let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+    host.update(cx, |host, cx| {
+        host.desktop_action(DesktopAction::Wallpaper(Some(wallpaper.clone())), cx);
+    });
+    host.read_with(cx, |host, _| {
+        assert_eq!(host.current_wallpaper.as_ref(), Some(&wallpaper));
+    });
 }

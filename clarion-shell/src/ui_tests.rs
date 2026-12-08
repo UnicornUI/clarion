@@ -1141,9 +1141,7 @@ fn image_cache_survives_unrelated_snapshots_and_replaces_only_changed_tray_pixel
 }
 
 #[gpui::test]
-fn wallpaper_chooser_releases_the_exclusive_panel_before_requesting_a_dialog(
-    cx: &mut TestAppContext,
-) {
+fn wallpaper_settings_releases_the_exclusive_panel(cx: &mut TestAppContext) {
     let (_fixture, host, _view, mut visual, window) = panel(cx, Panel::Controls);
     host.update(cx, |host, cx| {
         host.handle(crate::app::Action::PickWallpaper, cx)
@@ -1156,7 +1154,7 @@ fn wallpaper_chooser_releases_the_exclusive_panel_before_requesting_a_dialog(
             .windows()
             .iter()
             .any(|handle| handle.window_id() == window.window_id())),
-        "file chooser must not leave an exclusive layer above its dialog"
+        "the settings request must not leave its exclusive layer behind"
     );
 }
 
