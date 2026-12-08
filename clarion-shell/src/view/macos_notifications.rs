@@ -1389,7 +1389,18 @@ impl ShellView {
                 canvas(
                     |bounds, _, _| bounds,
                     move |_, bounds, window, _| {
-                        let size = size(bounds.size.width, bounds.size.height.ceil());
+                        let width = f32::from(bounds.size.width);
+                        let height = f32::from(bounds.size.height);
+                        if width <= 0. || height <= 0. {
+                            // The final toast row collapses before Host releases
+                            // the window. A zero viewport destination is a Wayland
+                            // protocol error, so clear the regions and wait for
+                            // the close timer instead of resizing to zero.
+                            window.set_glass_region(Some(&[]));
+                            window.set_input_region(Some(&[]));
+                            return;
+                        }
+                        let size = size(px(width), px(height.ceil()));
                         if window.viewport_size() != size {
                             window.resize(size);
                         }

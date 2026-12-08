@@ -869,6 +869,12 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn set_size_and_scale(&self, size: Option<Size<Pixels>>, scale: Option<f32>) {
+        // A Wayland viewport destination must be positive. A layout that
+        // briefly measures zero during a fade must not turn into a protocol
+        // error on the shared connection; skip the invalid resize instead.
+        if size.is_some_and(|size| !valid_resize_size(size)) {
+            return;
+        }
         let (size, scale) = {
             let mut state = self.state.borrow_mut();
             // `resize` spawns a task so callbacks can re-enter the window. A
@@ -1623,6 +1629,13 @@ impl LayerShellKeyboardInteractivity {
     }
 }
 
+fn valid_resize_size(size: Size<Pixels>) -> bool {
+    size.width.0.is_finite()
+        && size.height.0.is_finite()
+        && size.width.0 > 0.0
+        && size.height.0 > 0.0
+}
+
 fn layer_configure_size(width: u32, height: u32, current: Size<Pixels>) -> Size<Pixels> {
     // Zero means the client chooses that dimension, independently for each axis.
     size(
@@ -1687,5 +1700,21 @@ mod layer_configure_dimension_tests {
         assert_eq!(layer_configure_dimension(0, 0.0), 1.0);
         assert_eq!(layer_configure_dimension(0, -1.0), 1.0);
         assert_eq!(layer_configure_dimension(0, f32::NAN), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod resize_validation_tests {
+    use super::{px, size, valid_resize_size};
+
+    #[test]
+    fn non_positive_or_non_finite_resize_requests_are_rejected() {
+        assert!(!valid_resize_size(size(px(0.), px(24.))));
+        assert!(!valid_resize_size(size(px(20.), px(0.))));
+        assert!(!valid_resize_size(size(px(-1.), px(24.))));
+        assert!(!valid_resize_size(size(px(f32::NAN), px(24.))));
+        assert!(!valid_resize_size(size(px(20.), px(f32::INFINITY))));
+        assert!(valid_resize_size(size(px(1.), px(1.))));
+        assert!(valid_resize_size(size(px(886.), px(668.))));
     }
 }

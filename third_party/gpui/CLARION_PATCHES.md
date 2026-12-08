@@ -81,6 +81,11 @@ Clarion additions:
   Dock preview and opening its menu in one update made NVIDIA's WSI dereference
   the freed `wl_surface` in `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` and
   crash the Shell (SIGSEGV).
+- `platform/linux/wayland/window.rs`: `set_size_and_scale` rejects non-positive
+  or non-finite sizes before touching the renderer, callbacks or `wp_viewport`.
+  Wayland requires a positive viewport destination; a transient zero-height
+  layout during a toast fade must not become a fatal protocol error on the
+  shared connection. Positive sizes are unchanged.
 - `platform/blade/blade_renderer.rs`: the path rasterization targets (a
   window-sized intermediate texture plus the optional window-sized MSAA texture
   that resolves into it) are allocated on the first frame that actually draws a
