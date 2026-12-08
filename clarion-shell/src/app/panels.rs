@@ -167,6 +167,12 @@ pub(crate) fn dock_menu_text_content_height(state: &ViewState, id: &str) -> f32 
     2. * DOCK_MENU_PAD + rows * DOCK_MENU_ROW + separator + (rows + separator - 1.) * DOCK_MENU_GAP
 }
 
+/// The trash menu is two fixed rows, so its body height does not depend on
+/// the catalog the way the Dock's application click menu does.
+pub(crate) fn dock_trash_menu_content_height() -> f32 {
+    2. * DOCK_MENU_PAD + 2. * DOCK_MENU_ROW + DOCK_MENU_GAP
+}
+
 /// The hover preview's window cards sit in one row, like Clavis' hover preview.
 /// The row shrinks its cards instead of scrolling when the output is narrow.
 /// The click menu is text-only and sizes from [`dock_menu_text_content_height`].
@@ -787,6 +793,36 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 margins: LayerShellMargins::default(),
                 normal: false,
                 arrow,
+                popup: Some(Bounds::new(
+                    point(px(x), px(y)),
+                    size(px(width), px(height)),
+                )),
+            };
+        }
+        Panel::DockTrash => {
+            let apps = state.dock_apps();
+            let metrics = dock_metrics(state, &apps, w, h);
+            let width = DOCK_MENU_WIDTH.min(dock_menu_available_width(state, w, h));
+            let height = (dock_trash_menu_content_height() + DOCK_MENU_BORDER + DOCK_ARROW)
+                .min(available);
+            // The trash is the last slot, after the launcher, the visible
+            // applications, the overflow tile and the pinned folders.
+            let (tile_x, tile_y) = dock_tile_center(
+                state,
+                &metrics,
+                metrics.slot_count.saturating_sub(1),
+                w,
+                h,
+            );
+            let (width, height, x, y, arrow) = dock_popup_geometry(
+                state, &metrics, tile_x, tile_y, width, height, w, h, top,
+            );
+            return Placement {
+                bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
+                anchor: LayerShellAnchor::ALL,
+                margins: LayerShellMargins::default(),
+                normal: false,
+                arrow: Some(arrow),
                 popup: Some(Bounds::new(
                     point(px(x), px(y)),
                     size(px(width), px(height)),
@@ -1480,6 +1516,80 @@ mod tests {
             "height={} body={body}",
             f32::from(popup.size.height)
         );
+    }
+
+    #[gpui::test]
+    fn the_trash_menu_points_at_the_trash_tile(cx: &mut TestAppContext) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        let state = host.read_with(cx, |host, _| host.snapshot());
+        for position in [
+            DockPosition::Bottom,
+            DockPosition::Left,
+            DockPosition::Right,
+        ] {
+            let mut state = state.clone();
+            state.prefs.dock_position = position;
+            let apps = state.dock_apps();
+            let metrics = dock_metrics(&state, &apps, 1440., 900.);
+            let (tile_x, tile_y) = dock_tile_center(
+                &state,
+                &metrics,
+                metrics.slot_count.saturating_sub(1),
+                1440.,
+                900.,
+            );
+            let placement = placement(&state, &Panel::DockTrash, 1440., 900.);
+            // The window covers the output so an outside click dismisses the
+            // menu, and the visible popup rides the same arrow geometry as the
+            // application click menu.
+            assert_eq!(
+                placement.bounds.size,
+                size(px(1440.), px(900.)),
+                "the trash menu is a fullscreen modal"
+            );
+            let arrow = placement.arrow.expect("the trash menu points at its tile");
+            let popup = placement.popup.expect("the visible popup is reported");
+            let body = dock_trash_menu_content_height() + DOCK_MENU_BORDER;
+            match position {
+                DockPosition::Bottom => {
+                    assert_eq!(arrow.edge, ArrowEdge::Bottom);
+                    assert!((f32::from(popup.size.width) - DOCK_MENU_WIDTH).abs() < 0.01);
+                    assert!(
+                        (f32::from(popup.size.height) - (body + DOCK_ARROW)).abs() < 0.01
+                    );
+                    // The triangle lands on the trash tile's center.
+                    let arrow_x = f32::from(popup.origin.x) + arrow.offset;
+                    assert!(
+                        (arrow_x - tile_x).abs() < 0.01,
+                        "arrow={arrow_x} tile={tile_x}"
+                    );
+                }
+                _ => {
+                    let want = if position == DockPosition::Left {
+                        ArrowEdge::Left
+                    } else {
+                        ArrowEdge::Right
+                    };
+                    assert_eq!(arrow.edge, want);
+                    assert!(
+                        (f32::from(popup.size.width) - (DOCK_MENU_WIDTH + DOCK_ARROW)).abs()
+                            < 0.01
+                    );
+                    assert!((f32::from(popup.size.height) - body).abs() < 0.01);
+                    let arrow_y = f32::from(popup.origin.y) + arrow.offset;
+                    assert!(
+                        (arrow_y - tile_y).abs() < 0.01,
+                        "arrow={arrow_y} tile={tile_y}"
+                    );
+                }
+            }
+            // The triangle stays inside the card so it is never clipped.
+            let span = match position {
+                DockPosition::Bottom => f32::from(popup.size.width),
+                _ => f32::from(popup.size.height),
+            };
+            assert!(arrow.offset >= DOCK_ARROW && arrow.offset <= span - DOCK_ARROW);
+        }
     }
 
     #[gpui::test]

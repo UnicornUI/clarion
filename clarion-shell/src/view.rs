@@ -2878,6 +2878,84 @@ impl ShellView {
         row.into_any_element()
     }
 
+    /// The trash tile's click menu. Opening it mirrors the tile's left click;
+    /// emptying stays visible but inert while the trash has nothing to remove.
+    fn dock_trash_menu(&self, host: &ViewState, p: Palette) -> AnyElement {
+        let mut menu = div()
+            .flex()
+            .flex_col()
+            .gap(px(crate::app::panels::DOCK_MENU_GAP));
+        menu = menu.child(self.dock_menu_row(
+            "trash-open",
+            "打开废纸篓",
+            Action::OpenTrash,
+            Some(self.menu_glyph("folder-open-symbolic", "menu-folder-open", 16., p)),
+            p,
+        ));
+        menu = menu.child(if host.system.trash_full {
+            self.dock_menu_row(
+                "trash-empty",
+                "清空废纸篓",
+                Action::EmptyTrash,
+                Some(self.menu_glyph("user-trash-symbolic", "menu-trash", 16., p)),
+                p,
+            )
+        } else {
+            self.dock_menu_disabled_row(
+                "trash-empty",
+                "清空废纸篓",
+                self.menu_glyph("user-trash-symbolic", "menu-trash", 16., p),
+                p,
+            )
+        });
+        menu.into_any_element()
+    }
+
+    /// A menu row that cannot run. Its glyph and label keep the enabled row's
+    /// geometry, so the popup height and the text column stay aligned.
+    fn dock_menu_disabled_row(
+        &self,
+        id: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+        leading: AnyElement,
+        p: Palette,
+    ) -> AnyElement {
+        let id = id.into();
+        let selector = id.to_string();
+        div()
+            .id(id)
+            .debug_selector(move || selector.clone())
+            .h(px(crate::app::panels::DOCK_MENU_ROW))
+            .min_w_0()
+            .max_w_full()
+            .px(px(8.))
+            .rounded(px(5.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(leading),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(13.))
+                    .text_color(p.muted)
+                    .child(text.into()),
+            )
+            .into_any_element()
+    }
+
     /// A muted section label above the recent-document rows. It occupies one
     /// standard menu row so the popup height arithmetic stays exact.
     fn dock_recent_header(&self, p: Palette) -> AnyElement {
@@ -3187,6 +3265,7 @@ impl ShellView {
         let menu = matches!(
             &panel,
             Panel::Dock(_)
+                | Panel::DockTrash
                 | Panel::Tray(_)
                 | Panel::System
                 | Panel::DockFolder { .. }
@@ -3200,6 +3279,7 @@ impl ShellView {
         let modal = matches!(
             &panel,
             Panel::Dock(_)
+                | Panel::DockTrash
                 | Panel::DockOverflow { .. }
                 | Panel::DockFolder { .. }
                 | Panel::DockFolderMenu { .. }
@@ -3379,6 +3459,7 @@ impl ShellView {
                 ),
                 host.dock_hover_popup,
             ),
+            Panel::DockTrash => self.dock_trash_menu(host, p),
             Panel::DockFolder { .. } => {
                 self.dock_folder_content(host, p, f32::from(window.viewport_size().height), cx)
             }
@@ -4092,6 +4173,7 @@ impl Render for ShellView {
             host.panel,
             Some(
                 Panel::Dock(_)
+                    | Panel::DockTrash
                     | Panel::DockOverflow { .. }
                     | Panel::DockFolder { .. }
                     | Panel::DockFolderMenu { .. }

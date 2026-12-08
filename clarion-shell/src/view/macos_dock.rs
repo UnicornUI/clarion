@@ -2404,6 +2404,8 @@ impl ShellView {
                     }
                 } else {
                     let h = self.host.clone();
+                    let context_host = self.host.clone();
+                    let context_output = self.output.clone();
                     tile = tile
                         .on_click(move |_, _, cx| {
                             h.update(cx, |h, cx| {
@@ -2415,6 +2417,17 @@ impl ShellView {
                                             "trash:///".into(),
                                         ],
                                     }),
+                                    cx,
+                                )
+                            })
+                        })
+                        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                            context_host.update(cx, |host, cx| {
+                                host.handle(
+                                    Action::on_output(
+                                        context_output.clone(),
+                                        Action::Panel(Panel::DockTrash),
+                                    ),
                                     cx,
                                 )
                             })

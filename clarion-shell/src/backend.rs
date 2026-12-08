@@ -212,6 +212,8 @@ pub enum Command {
     OpenPath(PathBuf),
     /// Move one path to the desktop trash.
     Trash(PathBuf),
+    /// Empty the user's trash (`gio trash --empty`).
+    EmptyTrash,
     /// Show one local file in the desktop's quick previewer (GNOME Sushi, the
     /// previewer Nautilus itself opens on space).
     PreviewFile(PathBuf),
@@ -809,6 +811,26 @@ fn perform(
                 &options.environment,
                 Duration::from_secs(4),
             )?;
+        }
+        Command::EmptyTrash => {
+            // Emptying walks the whole trash and can take a while on a large
+            // one, so it runs off the command thread; the one-second system
+            // heartbeat repaints the Dock once the trash actually empties.
+            let environment = options.environment.clone();
+            let events = events.clone();
+            let _ = thread::Builder::new()
+                .name("clarion-empty-trash".into())
+                .spawn(move || {
+                    if let Err(error) = run_tool(
+                        "gio",
+                        &["trash", "--empty"],
+                        &environment,
+                        Duration::from_secs(120),
+                    ) {
+                        let _ = events
+                            .send_blocking(Event::Error(format!("清空废纸篓失败：{error:#}")));
+                    }
+                });
         }
         Command::PreviewFile(path) => {
             anyhow::ensure!(

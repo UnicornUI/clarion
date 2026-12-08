@@ -1179,6 +1179,32 @@ fn an_inactive_dock_does_not_release_the_folder_slot_during_a_drag(cx: &mut Test
 }
 
 #[gpui::test]
+fn right_clicking_the_trash_opens_its_menu(cx: &mut TestAppContext) {
+    let mut fixture = Fixture::new(cx, false);
+    let trash = fixture
+        .visual
+        .debug_bounds("dock-trash")
+        .expect("the trash tile is painted");
+    fixture.visual.simulate_mouse_down(
+        trash.center(),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    fixture
+        .visual
+        .simulate_mouse_up(trash.center(), MouseButton::Right, Modifiers::default());
+    fixture.visual.run_until_parked();
+    fixture.host.read_with(&fixture.visual, |host, _| {
+        let state = host.snapshot();
+        assert_eq!(state.panel, Some(Panel::DockTrash));
+        assert!(!state.dock_hover_popup, "the trash has no hover preview");
+    });
+    fixture.visual.cx.update(|cx| {
+        let _menu = testing::popup(&fixture.host, cx);
+    });
+}
+
+#[gpui::test]
 fn dropping_a_folder_on_trash_does_not_pin_it(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("Pinned");

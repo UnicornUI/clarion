@@ -4483,6 +4483,71 @@ fn the_dock_click_menu_lists_actions_and_recent_paths_without_previews(cx: &mut 
 }
 
 #[gpui::test]
+fn the_trash_menu_opens_the_trash_and_stays_inert_while_empty(cx: &mut TestAppContext) {
+    let (_fixture, host, _view, mut visual, _window) =
+        panel_with_apps(cx, Panel::DockTrash, &[]);
+    let received = cx.update(|cx| testing::capture_backend(&host, cx));
+    let open = visual
+        .debug_bounds("trash-open")
+        .expect("the open row is painted");
+    let empty = visual
+        .debug_bounds("trash-empty")
+        .expect("the empty row is painted even when the trash is empty");
+    assert!(open.origin.y < empty.origin.y);
+
+    // The trash has nothing to remove: the row stays visible so the menu keeps
+    // its two-row shape, but it sends nothing and the popup stays open.
+    visual.simulate_click(empty.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        received.try_recv().is_err(),
+        "emptying an empty trash must not reach the backend"
+    );
+    host.read_with(cx, |host, _| {
+        assert_eq!(host.panel, Some(Panel::DockTrash));
+    });
+
+    // Opening reuses the tile's left-click handler: `gio open trash:///`.
+    visual.simulate_click(open.center(), Modifiers::default());
+    visual.run_until_parked();
+    match received
+        .try_recv()
+        .expect("opening the trash reaches the backend")
+    {
+        backend::Command::Action(clarion_ipc::Action::Spawn { command }) => assert_eq!(
+            command,
+            vec!["gio".to_string(), "open".to_string(), "trash:///".to_string()]
+        ),
+        other => panic!("unexpected command: {other:?}"),
+    }
+    host.read_with(cx, |host, _| assert!(host.panel.is_none()));
+}
+
+#[gpui::test]
+fn a_full_trash_empties_from_its_dock_menu(cx: &mut TestAppContext) {
+    let host = cx.update(|cx| testing::test_host(cx, Default::default(), HashMap::new()));
+    host.update(cx, |host, cx| {
+        host.system.trash_full = true;
+        host.changed(cx);
+    });
+    let window = cx.update(|cx| testing::open_panel(&host, Panel::DockTrash, cx));
+    let mut visual = VisualTestContext::from_window(*window, cx);
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+    let received = cx.update(|cx| testing::capture_backend(&host, cx));
+    let empty = visual
+        .debug_bounds("trash-empty")
+        .expect("a full trash offers emptying");
+    visual.simulate_click(empty.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(matches!(
+        received.try_recv().expect("emptying reaches the backend"),
+        backend::Command::EmptyTrash
+    ));
+    host.read_with(cx, |host, _| assert!(host.panel.is_none()));
+}
+
+#[gpui::test]
 fn minimized_dock_windows_preview_a_placeholder_and_close_from_the_menu(cx: &mut TestAppContext) {
     let mut minimized = dock_window(1, "alpha", "Alpha window");
     minimized.is_minimized = true;

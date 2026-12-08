@@ -40,6 +40,8 @@ pub enum Panel {
     Screenshot,
     Tray(String),
     Dock(String),
+    /// The trash tile's context menu: opening the trash and emptying it.
+    DockTrash,
     /// A pinned folder's contents. The root identifies the Dock tile the popup
     /// points at; navigation state lives in `ViewState::folder_navigation`.
     DockFolder {
@@ -114,6 +116,10 @@ pub enum Action {
     /// without focusing it).
     OnOutput(String, Box<Action>),
     Close,
+    /// Open the trash directory from the Dock's trash menu.
+    OpenTrash,
+    /// Empty the user's trash from the Dock's trash menu.
+    EmptyTrash,
     Launch(String),
     /// Run one reusable `[Desktop Action ...]` entry from a desktop file.
     RunDesktopEntry {
@@ -1964,6 +1970,16 @@ impl Host {
             }
             Action::PickWallpaper => self.desktop_action(DesktopAction::Wallpaper(None), cx),
             Action::Close => self.close(cx),
+            Action::OpenTrash => {
+                self.close(cx);
+                self.core(CoreAction::Spawn {
+                    command: vec!["gio".into(), "open".into(), "trash:///".into()],
+                });
+            }
+            Action::EmptyTrash => {
+                self.close(cx);
+                let _ = self.backend.send(backend::Command::EmptyTrash);
+            }
             Action::TrayExpand(open) => {
                 self.tray_expanded = open;
                 self.changed(cx);
