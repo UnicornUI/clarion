@@ -537,6 +537,15 @@ async fn read_item(connection: &Connection, registration: &mut Registered) -> Re
     Ok(())
 }
 
+fn layout_from_owned(value: OwnedValue) -> Option<Layout> {
+    let value = Value::from(value);
+    let value = match value {
+        Value::Value(inner) => *inner,
+        other => other,
+    };
+    Layout::try_from(OwnedValue::try_from(value).ok()?).ok()
+}
+
 fn parse_layout(layout: Layout, depth: usize, budget: &mut usize) -> Option<MenuItem> {
     if depth > 8 || *budget == 0 {
         return None;
@@ -546,7 +555,7 @@ fn parse_layout(layout: Layout, depth: usize, budget: &mut usize) -> Option<Menu
     let children = children
         .into_iter()
         .take(256)
-        .filter_map(|value| Layout::try_from(value).ok())
+        .filter_map(layout_from_owned)
         .filter_map(|child| parse_layout(child, depth + 1, budget))
         .collect();
     let toggle = if string(&p, "toggle-type").is_empty() {
@@ -999,6 +1008,21 @@ mod tests {
         assert_eq!(item.label, "Open");
         assert!(!item.enabled);
         assert!(parse_layout((0, Properties::new(), vec![]), 9, &mut 8).is_none());
+    }
+    #[test]
+    fn variant_wrapped_layout_children_are_parsed() {
+        let mut props = Properties::new();
+        props.insert(
+            "label".into(),
+            OwnedValue::try_from(Value::from("_Open")).unwrap(),
+        );
+        let child: OwnedValue =
+            OwnedValue::try_from(Value::from((1i32, props, Vec::<OwnedValue>::new()))).unwrap();
+        let wrapped: OwnedValue =
+            OwnedValue::try_from(Value::Value(Box::new(child.into()))).unwrap();
+        let item = parse_layout((0, Properties::new(), vec![wrapped]), 0, &mut 8).unwrap();
+        assert_eq!(item.children.len(), 1);
+        assert_eq!(item.children[0].label, "Open");
     }
     #[test]
     fn malformed_icon_dimensions_are_rejected() {
