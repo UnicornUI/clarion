@@ -285,6 +285,9 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 扩展 `Arrangement` 和这些策略方法，不要散落 `options.overview.stage_manager.on` 判断。
 台前调度 rail 的槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
 宽窗口的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
+离屏卡片纹理按静止槽位尺寸（`StageRailCard::texture_size`）渲染；hover 的 `grow` 只放大
+mesh quad，不能让它每帧改变 `rendered_size`。collect/restore/flight 卡片在较大的端点尺寸
+（通常是普通窗口尺寸）渲染一次，再由 mesh 拉伸走完整段动画，不再逐帧重建纹理。
 
 ## 依赖注意事项
 

@@ -56,6 +56,17 @@ fn lerp_rect(
     )
 }
 
+/// The bigger of two card sizes. Transition cards render their offscreen
+/// texture once at this size, then let the mesh stretch it through the whole
+/// flight instead of re-rendering at every intermediate size.
+fn larger_size(a: Size<f64, Logical>, b: Size<f64, Logical>) -> Size<f64, Logical> {
+    if a.w * a.h >= b.w * b.h {
+        a
+    } else {
+        b
+    }
+}
+
 /// The hovered card's close button. It is drawn upright on top of the affine
 /// card mesh, so its rect is screen-space rather than card-local.
 #[derive(Debug, Clone, Copy)]
@@ -70,6 +81,11 @@ pub(crate) struct StageRailClose {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StageRailCard {
     pub(crate) core_id: u64,
+    /// The size used for the offscreen card texture. Hover lift only grows the
+    /// mesh quad, so this stays at the rail slot size and the texture is not
+    /// re-rendered once per hover frame.
+    pub(crate) texture_size: Size<f64, Logical>,
+    /// Card slot in output coordinates, after the perspective mesh is applied.
     pub(crate) geometry: Rectangle<f64, Logical>,
     /// Rotation around the vertical axis, in radians: 0 faces the viewer,
     /// positive/negative values turn the card into the screen, ±π/2 is edge-on.
@@ -1125,6 +1141,7 @@ impl StageManagerUi {
                 if alpha > 0.01 {
                     collecting_cards.push(StageRailCard {
                         core_id: card.core_id,
+                        texture_size: larger_size(from.size, slot.size),
                         geometry,
                         angle: resting_angle * t,
                         alpha,
@@ -1158,6 +1175,7 @@ impl StageManagerUi {
                 );
                 restoring_cards.push(StageRailCard {
                     core_id: card.core_id,
+                    texture_size: larger_size(from.size, to.size),
                     geometry,
                     angle: resting_angle * (1. - t),
                     alpha: 1.,
@@ -1191,6 +1209,10 @@ impl StageManagerUi {
                 continue;
             }
             let mut rect = rect;
+            // Hover lift grows the mesh quad, not the source texture. Keep the
+            // texture at the slot size so the hover animation never rebuilds
+            // the offscreen buffer.
+            let texture_size = rect.size;
             if let Some(reflow) = &state.reflow {
                 let t = reflow.anim.clamped_value().clamp(0., 1.);
                 let start = reflow.from.get(&core_id).copied().unwrap_or(rect);
@@ -1270,6 +1292,7 @@ impl StageManagerUi {
                 });
             normal_cards.push(StageRailCard {
                 core_id,
+                texture_size,
                 geometry,
                 angle,
                 alpha,
@@ -1295,6 +1318,7 @@ impl StageManagerUi {
             let progress = closing.anim.clamped_value().clamp(0., 1.);
             cards.push(StageRailCard {
                 core_id: closing.core_id,
+                texture_size: closing.geometry.size,
                 geometry: closing.geometry,
                 angle: self.tuning.resting_angle
                     + (EDGE_ANGLE - self.tuning.resting_angle) * (1. - progress),
@@ -1320,6 +1344,7 @@ impl StageManagerUi {
             let angle = flying.angle_from + (flying.angle_to - flying.angle_from) * t;
             cards.push(StageRailCard {
                 core_id: flying.core_id,
+                texture_size: larger_size(flying.from.size, flying.to.size),
                 geometry,
                 angle,
                 alpha: 1.,

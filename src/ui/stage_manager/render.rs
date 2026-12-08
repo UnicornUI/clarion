@@ -165,7 +165,7 @@ impl StageManagerUi {
             let Some((area, vertices)) = card_mesh_area(card, self.tuning.shear) else {
                 continue;
             };
-            let slot = card.geometry.size;
+            let slot = card.texture_size;
             self.ensure_texture(card.core_id);
             let mut textures = self.textures.borrow_mut();
             let Some(texture) = textures
@@ -239,7 +239,7 @@ impl StageManagerUi {
             let Some((area, vertices)) = card_mesh_area(card, self.tuning.shear) else {
                 continue;
             };
-            let slot = card.geometry.size;
+            let slot = card.texture_size;
             self.ensure_texture(card.core_id);
             let mut textures = self.textures.borrow_mut();
             let Some(texture) = textures

@@ -671,6 +671,13 @@ fn switching_stage_manager_on_collects_the_visible_windows() {
             flight.geometry.size,
             size
         );
+        assert!(
+            (flight.texture_size.w - size.w).abs() < 1.5
+                && (flight.texture_size.h - size.h).abs() < 1.5,
+            "window {id} renders its collect texture at the larger stage size once: {:?} vs {:?}",
+            flight.texture_size,
+            size
+        );
     }
     assert!(
         plan.cards
@@ -719,6 +726,36 @@ fn switching_stage_manager_off_grows_the_windows_back_out_of_the_rail() {
             card.geometry
         );
         assert!(card.alpha > 0.99);
+        assert!(
+            card.texture_size.w > card.geometry.size.w + 1.,
+            "the restore texture is already at the larger stage size: {:?} vs {:?}",
+            card.texture_size,
+            card.geometry.size
+        );
+    }
+    // The offscreen texture is rendered once at the larger endpoint; the mesh
+    // stretches that same texture through the whole flight.
+    let restore_textures: Vec<_> = restore
+        .iter()
+        .map(|card| (card.core_id, card.texture_size))
+        .collect();
+    let now = f.clarion().clock.now_unadjusted();
+    let restore_ms = f.clarion().stage_manager_ui.tuning().restore_ms;
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_millis(restore_ms / 2));
+    f.clarion().update_render_elements(None);
+    let mid = f.clarion().scene_for_output(&output).ui.stage_rail;
+    for (id, texture) in &restore_textures {
+        let card = mid
+            .cards
+            .iter()
+            .find(|card| card.core_id == *id)
+            .expect("the released window is still in flight");
+        assert_eq!(
+            card.texture_size, *texture,
+            "the restore texture size stays fixed mid-flight"
+        );
     }
     // They stay hidden while their flight is on screen.
     assert_eq!(
@@ -733,8 +770,6 @@ fn switching_stage_manager_off_grows_the_windows_back_out_of_the_rail() {
     );
 
     // Once the flight lands, the ordinary windows reappear.
-    let now = f.clarion().clock.now_unadjusted();
-    let restore_ms = f.clarion().stage_manager_ui.tuning().restore_ms;
     f.clarion()
         .clock
         .set_unadjusted(now + std::time::Duration::from_millis(restore_ms + 80));
@@ -1049,6 +1084,14 @@ fn hovering_a_card_only_turns_it_partway() {
         (hovered.angle - (-0.341)).abs() < 0.02,
         "hover keeps the strip's angle as a cue: {}",
         hovered.angle
+    );
+    assert!(
+        hovered.geometry.size.w > plan.cards[0].geometry.size.w + 0.5,
+        "hover lift grows the visual card only"
+    );
+    assert_eq!(
+        hovered.texture_size, plan.cards[0].texture_size,
+        "the offscreen texture stays at the rail slot size during hover"
     );
     f.clarion().clock.set_complete_instantly(false);
 }
