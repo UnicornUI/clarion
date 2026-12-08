@@ -74,7 +74,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `clarion-*.patch`）、`Cargo.toml` 的 `[patch]` 与 `rev`、以及上面的 third_party 段由
   `python3 -m pytest -q scripts/test_vendor_records.py` 交叉核对（fork 的基线版本、上游 rev、
   patch 涉及的文件是否还在）。改其中任一处先跑它；它失败就说明记录已经落后于代码。
-- 全量测试基线：`clarion-shell` **473 passed / 2 ignored**（2026-12-04 实测；recent-documents 与 launch 测试已随 crate 搬出；工作区 `cargo test --locked` 为 1210 passed / 198 ignored。旧的 486/494 是继续抽库前，475/223 更早）。已知顺序相关 flake：
+- 全量测试基线：`clarion-shell` **494 passed / 2 ignored**（2026-12-08 实测；工作区 `cargo test --locked` 为 1210 passed / 198 ignored）。已知顺序相关 flake：
   `view::dock_folder_tests::dragging_a_file_over_an_open_folder_magnifies_the_app_under_it`
   在整套并行跑时失败、单独运行通过，未改动的基线同样复现，不要当成新回归。
 - clippy 有既有基线警告（bin 5 条），不要新增；不要为了消警告去改无关代码。
@@ -217,13 +217,17 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   **不加外侧投影**——本 gpui 的 box shadow 不随圆角裁剪，大圆角下会露出方角。
   UI svg 图标先查系统图标主题的 symbolic 变体
   （`icons::symbolic` 映射 → `icons::resolve`），缺失时回退 `assets/icons/` 随包文件。
+  剪贴板页默认使用详情布局；顶部快捷栏的内容标签右侧是布局开关与暂停开关，
+  `Alt+D` 切换紧凑/详情，`Alt+S` 切换暂停记录（暂停时图标与文字使用强调色），
+  `清空未置顶` 暂不暴露。外部打开剪贴板页唯一使用 `clarion-shell-msg clipboard`，
+  不再保留 `recent`、`recent-content` 或命令目录中的 `shell.recent`。
 - `crates/clarion-launcher/`：无 GPUI/Wayland 依赖的纯逻辑层——`search.rs`（评分阶梯）、
-  `session.rs`（模式/工具/覆盖/斜杠路由）、`commands.rs`（38 条斜杠/
-  动作命令，其中 18 条 `CommandKind::Action`）、`usage.rs`（启动历史）。新逻辑能在这里
+  `session.rs`（模式/工具/覆盖/斜杠路由）、`commands.rs`（39 条斜杠/
+  动作命令，其中 19 条 `CommandKind::Action`）、`usage.rs`（启动历史）。新逻辑能在这里
   单测就不要写进 shell。`AppOrder` 在 `clarion-preferences`；catalog 在
   `crates/clarion-app-catalog`，launch 是 `crates/clarion-launcher/src/launch` 模块。
 - 动作目录（P2 第一批）：`commands.rs` 里新增系统动作（`system.lock`/`logout`/
-  `suspend`/`reboot`/`shutdown`）、shell 面板（截图/通知中心/最近内容/控制中心）与设置
+  `suspend`/`reboot`/`shutdown`）、shell 面板（截图/通知中心/剪贴板（Spotlight）/控制中心）与设置
   开关（启动台呈现、壁纸、减少动效、Dock 自动隐藏）。可执行白名单在
   `view/spotlight.rs::action_ready`，动作映射在 `palette_apply`；系统动作走
   `Action::System(SystemAction)` → worker 的 `backend::Command::System`（`loginctl

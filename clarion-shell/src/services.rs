@@ -150,7 +150,7 @@ pub enum Event {
 #[derive(Clone, Debug)]
 pub enum Command {
     /// Start the clipboard worker without issuing a real clipboard action.
-    /// Used when the Recent panel or Spotlight's clipboard page is opened.
+    /// Used when Spotlight's clipboard page is opened.
     EnsureClipboard,
     /// Start the tray/notification D-Bus connection. The Bar sends this after
     /// the wallpaper beat, so the session bus is not touched during background
@@ -161,6 +161,7 @@ pub enum Command {
     Copy(String),
     Pin(String),
     Delete(String),
+    #[cfg(test)]
     Clear,
     Pause(bool),
     RecordScreenshot(std::path::PathBuf),
@@ -304,11 +305,19 @@ async fn route(
             Command::Copy(_)
                 | Command::Pin(_)
                 | Command::Delete(_)
-                | Command::Clear
                 | Command::Pause(_)
                 | Command::RecordScreenshot(_)
                 | Command::EnsureClipboard
-        );
+        ) || {
+            #[cfg(test)]
+            {
+                matches!(&command, Command::Clear)
+            }
+            #[cfg(not(test))]
+            {
+                false
+            }
+        };
         let polkit_command = matches!(
             command,
             Command::EnsurePolkit | Command::AuthSubmit { .. } | Command::AuthCancel { .. }

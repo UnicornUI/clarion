@@ -157,7 +157,7 @@ fn clipboard_path(entry: &services::HistoryEntry) -> Option<PathBuf> {
 }
 
 /// The content-type tags above the clipboard body. `Image` covers screenshots
-/// too, the way the Recent panel groups them; `Text` is only text, so a file
+/// too, the way the clipboard page groups them; `Text` is only text, so a file
 /// list (which also answers `text/plain`) does not drown the text tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClipboardFilter {
@@ -358,7 +358,6 @@ fn action_ready(id: &str) -> bool {
             | "settings.dock-autohide"
             | "shell.screenshot"
             | "shell.notifications"
-            | "shell.recent"
             | "shell.control"
             | "system.lock"
             | "system.logout"
@@ -619,7 +618,7 @@ pub(crate) fn command_symbol(id: &str) -> Option<&'static str> {
         "tool.actions" => ACTIONS_SYMBOL,
         "mode.wallpapers" => "image-round-symbolic",
         "mode.files" => "folder-symbolic",
-        "mode.clipboard" | "shell.recent" => "category-search-symbolic",
+        "mode.clipboard" => "category-search-symbolic",
         _ => return None,
     })
 }
@@ -645,7 +644,6 @@ fn command_icon(command: &Command) -> Option<&'static str> {
         "settings.dock-autohide" => "display.svg",
         "shell.screenshot" => "capture-screen.svg",
         "shell.notifications" => "bell.svg",
-        "shell.recent" => "clipboard.svg",
         "shell.control" => "control-center.svg",
         "system.power-off-monitors" | "system.power-on-monitors" => "display.svg",
         "tool.web" => "safari.svg",
@@ -771,7 +769,7 @@ impl ShellView {
                 LauncherLayout::List => "list",
             },
             apps_order: host.prefs.spotlight_app_order.value(),
-            clipboard_layout: "default",
+            clipboard_layout: "details",
         }
     }
 
@@ -1404,7 +1402,6 @@ impl ShellView {
                 "settings.dock-autohide" => Some(Action::AutoHide(!host.prefs.dock_auto_hide)),
                 "shell.screenshot" => Some(Action::Panel(Panel::Screenshot)),
                 "shell.notifications" => Some(Action::Panel(Panel::Notifications)),
-                "shell.recent" => Some(Action::Panel(Panel::Recent)),
                 "shell.control" => Some(Action::Panel(Panel::Controls)),
                 "system.lock" => Some(Action::System(SystemAction::Lock)),
                 "system.logout" => Some(Action::System(SystemAction::Logout)),
@@ -1439,9 +1436,11 @@ impl ShellView {
             PaletteBody::Apps => self.spotlight_category_tags(host, p, cx),
             PaletteBody::Clipboard => {
                 // The tags filter by content type (`Alt+T`/`Alt+I`/`Alt+F`);
-                // the layout chip on the right flips the two views (`Alt+D`).
-                // Both are shortcuts, so the hints sit on the chips themselves.
+                // the layout chip flips the two views (`Alt+D`), and the
+                // pause chip toggles history capture (`Alt+S`). Both are
+                // shortcuts, so the hints sit on the chips themselves.
                 let details = self.palette_clipboard_details();
+                let paused = host.clipboard_paused;
                 let active = self.palette_clipboard_filter;
                 let view = cx.entity().downgrade();
                 let host = host.clone();
@@ -1536,10 +1535,14 @@ impl ShellView {
                                 .cursor_pointer()
                                 .hover(move |chip| chip.bg(p.line))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(move |_, _, cx| {
-                                    let _ = view.update(cx, |view, cx| {
-                                        view.palette_toggle_clipboard_layout(&host, cx)
-                                    });
+                                .on_click({
+                                    let view = view.clone();
+                                    let host = host.clone();
+                                    move |_, _, cx| {
+                                        let _ = view.update(cx, |view, cx| {
+                                            view.palette_toggle_clipboard_layout(&host, cx)
+                                        });
+                                    }
                                 })
                                 .child(menu_text(
                                     if details { "紧凑" } else { "详情" }.to_owned(),
@@ -1549,6 +1552,53 @@ impl ShellView {
                                 ))
                                 .child(div().text_size(px(10.)).child(menu_text(
                                     "Alt+D".to_owned(),
+                                    FontWeight::NORMAL,
+                                    p.muted,
+                                    cx,
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .id("spotlight-clipboard-pause")
+                                .debug_selector(|| "spotlight-clipboard-pause".to_owned())
+                                .h(px(24.))
+                                .px(px(11.))
+                                .rounded(px(12.))
+                                .flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_size(px(12.))
+                                .bg(if paused {
+                                    p.accent.opacity(0.20)
+                                } else {
+                                    p.fg.opacity(0.06)
+                                })
+                                .cursor_pointer()
+                                .hover(move |chip| {
+                                    chip.bg(if paused {
+                                        p.accent.opacity(0.28)
+                                    } else {
+                                        p.fg.opacity(0.11)
+                                    })
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click({
+                                    let view = view.clone();
+                                    move |_, _, cx| {
+                                        let _ = view.update(cx, |view, cx| {
+                                            view.palette_toggle_clipboard_pause(cx)
+                                        });
+                                    }
+                                })
+                                .child(menu_text(
+                                    if paused { "恢复" } else { "暂停" }.to_owned(),
+                                    FontWeight::SEMIBOLD,
+                                    if paused { p.accent } else { p.muted },
+                                    cx,
+                                ))
+                                .child(div().text_size(px(10.)).child(menu_text(
+                                    "Alt+S".to_owned(),
                                     FontWeight::NORMAL,
                                     p.muted,
                                     cx,
@@ -3150,7 +3200,20 @@ impl ShellView {
     /// Whether the clipboard body shows the list-plus-preview layout
     /// (`/detail`) instead of the compact rows (`/compact`).
     fn palette_clipboard_details(&self) -> bool {
-        self.palette.effective("clipboardLayout", "default") == "details"
+        self.palette.effective("clipboardLayout", "details") == "details"
+    }
+
+    /// Toggle whether clipboard captures are written to history. The control
+    /// lives in the clipboard page's quick-action row; `Alt+S` is its
+    /// keyboard form.
+    pub(super) fn palette_toggle_clipboard_pause(&self, cx: &mut Context<Self>) {
+        if self.state.panel != Some(Panel::Spotlight) || self.palette.mode != Mode::Clipboard {
+            return;
+        }
+        self.invoke(
+            Action::Service(services::Command::Pause(!self.state.clipboard_paused)),
+            cx,
+        );
     }
 
     /// The clipboard type tags: clicking one filters the list to that content
@@ -3352,7 +3415,7 @@ impl ShellView {
             let hint = if self.palette_clipboard_filter.is_some() && self.query.is_empty() {
                 "再按一次同一个标签（或它的快捷键）就显示全部类型"
             } else if host.clipboard_paused {
-                "记录已暂停；在“最近内容”里可以恢复记录"
+                "记录已暂停；按 Alt+S 或上方开关恢复记录"
             } else if host.clipboard_available {
                 "复制文字、图片或完成截图后会出现在这里"
             } else {
@@ -3365,14 +3428,15 @@ impl ShellView {
             } else {
                 "剪贴板里还没有内容".to_owned()
             };
-            return palette_empty(title, hint, p, cx);
+            let empty = palette_empty(title, hint, p, cx);
+            return empty;
         }
         if !self.palette_clipboard_details() {
             let mut list = div().flex().flex_col().gap(px(LIST_GAP)).pb(px(2.));
             for (index, entry) in found.iter().enumerate() {
                 list = list.child(self.clipboard_row(entry, index, false, p, cx));
             }
-            return list.into_any_element();
+            return div().flex().flex_col().child(list).into_any_element();
         }
         let mut list = div()
             .id("spotlight-clipboard-list")
@@ -3395,20 +3459,22 @@ impl ShellView {
             .unwrap_or_else(|| div().into_any_element());
         div()
             .flex()
-            .gap(px(16.))
-            .child(list)
+            .flex_col()
+            .gap(px(4.))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(CLIPBOARD_LIST_H))
-                    .child(preview),
+                div().flex().gap(px(16.)).child(list).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(CLIPBOARD_LIST_H))
+                        .child(preview),
+                ),
             )
             .into_any_element()
     }
 
     /// The details layout's right column: the selected entry's payload, its
-    /// metadata line, and the same copy/pin/remove actions the recent panel
+    /// metadata line, and the same copy/pin/remove actions the clipboard page
     /// offers.
     fn clipboard_preview(
         &self,

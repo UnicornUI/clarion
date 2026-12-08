@@ -6,7 +6,7 @@ Shell 通过 Clarion IPC 接收桌面快照并发送动作，通过 layer-shell 
 
 ## 进程与资源
 
-一个 Shell 进程管理所有输出，共享应用目录、偏好、通知、托盘和最近内容服务。
+一个 Shell 进程管理所有输出，共享应用目录、偏好、通知、托盘和剪贴板历史服务。
 应用面板直接使用 `clarion-launcher` 的 catalog、launch 和 preferences 模块，不启动
 单独的启动器可执行文件。主进程持有运行时命令 socket 的锁；重复启动不能替换已有连接入口。
 

@@ -1002,7 +1002,13 @@ fn continuous_slider_reaches_both_endpoints_and_finishes_an_outside_release(
 #[gpui::test]
 fn the_decoded_image_cache_stays_under_its_budget(cx: &mut TestAppContext) {
     use crate::services::HistoryKind;
-    let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Recent);
+    let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
+    visual.simulate_input("/clipboard");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    visual.simulate_input("/detail");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
     let png = |colour: u8| {
         let mut encoded = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(400, 400, image::Rgba([colour, 1, 2, 255]))
@@ -1051,7 +1057,7 @@ fn the_decoded_image_cache_stays_under_its_budget(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn snapshots_share_the_tray_and_history_instead_of_copying_thumbnails(cx: &mut TestAppContext) {
-    let (_fixture, host, _view, _visual, _window) = panel(cx, Panel::Recent);
+    let (_fixture, host, _view, _visual, _window) = panel(cx, Panel::Spotlight);
     host.update(cx, |host, _| {
         host.history = Arc::new(vec![clipboard_entry(
             "text:shared",
@@ -1765,6 +1771,36 @@ fn the_launcher_command_opens_the_presentation_the_preferences_select(cx: &mut T
 }
 
 #[gpui::test]
+fn the_bar_clipboard_control_opens_the_spotlight_clipboard_page(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| host.handle(Action::Clipboard, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        host.read_with(cx, |host, _| (host.panel.clone(), host.spotlight_clipboard)),
+        (Some(Panel::Spotlight), true),
+        "the bar control opens the palette's clipboard page, not a second panel"
+    );
+    let window = cx.update(|cx| testing::popup(&host, cx));
+    let view = window.root(cx).expect("the clipboard view exists");
+    let visual = VisualTestContext::from_window(window.into(), cx);
+    visual.run_until_parked();
+    assert_eq!(
+        view.read_with(&visual, |view, _| view.palette.mode.clone()),
+        Mode::Clipboard,
+        "the palette opens directly on its clipboard body"
+    );
+    assert_eq!(
+        view.read_with(&visual, |view, _| {
+            view.palette.effective("clipboardLayout", "details")
+        }),
+        "details",
+        "the clipboard page starts in its details layout"
+    );
+}
+
+#[gpui::test]
 fn the_launcher_palette_ranks_scored_matches_and_enter_launches(cx: &mut TestAppContext) {
     let (_fixture, host, view, mut visual, window) = panel(cx, Panel::Spotlight);
     visual.simulate_input("browser");
@@ -2410,10 +2446,6 @@ fn the_header_mark_names_the_mode_not_the_selection(cx: &mut TestAppContext) {
 #[test]
 fn clipboard_commands_lead_with_the_search_mark() {
     assert_eq!(
-        crate::view::spotlight::command_symbol("shell.recent"),
-        Some("category-search-symbolic")
-    );
-    assert_eq!(
         crate::view::spotlight::command_symbol("mode.clipboard"),
         Some("category-search-symbolic")
     );
@@ -2471,6 +2503,42 @@ fn the_clipboard_mode_copies_the_highlighted_entry(cx: &mut TestAppContext) {
     host.read_with(cx, |host, _| {
         assert_eq!(host.panel, None, "a pick folds the sheet away");
     });
+}
+
+#[gpui::test]
+fn clipboard_history_controls_live_in_the_spotlight_page(cx: &mut TestAppContext) {
+    use crate::services::Command;
+    let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
+    let received = cx.update(|cx| testing::capture_service(&host, cx));
+    visual.simulate_input("/clipboard");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+
+    let pause = visual
+        .debug_bounds("spotlight-clipboard-pause")
+        .expect("the quick-action row owns the pause control");
+    visual.simulate_click(pause.center(), Modifiers::default());
+    visual.run_until_parked();
+    match next_service_command(&received) {
+        Command::Pause(true) => {}
+        other => panic!("expected a pause command, got {other:?}"),
+    }
+    assert!(
+        visual.debug_bounds("clipboard-clear").is_none(),
+        "clearing unpinned entries is deliberately not exposed yet"
+    );
+
+    host.update(cx, |host, cx| {
+        host.clipboard_paused = true;
+        host.changed(cx);
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("alt-s");
+    visual.run_until_parked();
+    match next_service_command(&received) {
+        Command::Pause(false) => {}
+        other => panic!("Alt+S must resume capture, got {other:?}"),
+    }
 }
 
 #[gpui::test]
@@ -2555,16 +2623,8 @@ fn the_clipboard_details_layout_previews_the_selected_entry(cx: &mut TestAppCont
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert!(
-        visual.debug_bounds("spotlight-clipboard-list").is_none(),
-        "the compact layout keeps one column"
-    );
-
-    visual.simulate_input("/detail");
-    visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
-    assert!(
         visual.debug_bounds("spotlight-clipboard-list").is_some(),
-        "the details layout adds the list column"
+        "the clipboard opens on the details layout"
     );
     assert!(
         visual.debug_bounds("spotlight-clipboard-text").is_some(),
@@ -2590,11 +2650,11 @@ fn the_clipboard_layout_chip_flips_the_columns(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert!(
-        visual.debug_bounds("spotlight-clipboard-list").is_none(),
-        "the clipboard starts on the compact layout"
+        visual.debug_bounds("spotlight-clipboard-list").is_some(),
+        "the clipboard starts on the details layout"
     );
 
-    // The chip next to the count is the clickable half of `/detail`: the
+    // The chip next to the count is the clickable half of `/compact`: the
     // override commands are not listable, so this is how the layout is found.
     let chip = visual
         .debug_bounds("spotlight-clipboard-layout")
@@ -2602,22 +2662,18 @@ fn the_clipboard_layout_chip_flips_the_columns(cx: &mut TestAppContext) {
     visual.simulate_click(chip.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(
-        visual.debug_bounds("spotlight-clipboard-list").is_some(),
-        "the chip opens the details columns"
-    );
-    assert!(
-        visual.debug_bounds("spotlight-clipboard-text").is_some(),
-        "and previews the selected entry"
+        visual.debug_bounds("spotlight-clipboard-list").is_none(),
+        "the chip folds the sheet back to the compact list"
     );
 
     let chip = visual
         .debug_bounds("spotlight-clipboard-layout")
-        .expect("the chip stays painted in the details layout");
+        .expect("the chip stays painted in the compact layout");
     visual.simulate_click(chip.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(
-        visual.debug_bounds("spotlight-clipboard-list").is_none(),
-        "a second click folds it back to the compact list"
+        visual.debug_bounds("spotlight-clipboard-list").is_some(),
+        "a second click opens the details columns again"
     );
 }
 
@@ -2756,9 +2812,9 @@ fn clipboard_shortcuts_only_apply_inside_the_clipboard_mode(cx: &mut TestAppCont
     );
     assert_eq!(
         view.read_with(&visual, |view, _| {
-            view.palette.effective("clipboardLayout", "default")
+            view.palette.effective("clipboardLayout", "details")
         }),
-        "default",
+        "details",
         "so does the layout switch"
     );
 
@@ -2791,21 +2847,20 @@ fn alt_d_flips_the_clipboard_layout(cx: &mut TestAppContext) {
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
-    assert!(visual.debug_bounds("spotlight-clipboard-list").is_none());
-
-    visual.simulate_keystrokes("alt-d");
-    visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("spotlight-clipboard-list").is_some(),
-        "Alt+D opens the details columns"
-    );
-    assert!(visual.debug_bounds("spotlight-clipboard-text").is_some());
+    assert!(visual.debug_bounds("spotlight-clipboard-list").is_some());
 
     visual.simulate_keystrokes("alt-d");
     visual.run_until_parked();
     assert!(
         visual.debug_bounds("spotlight-clipboard-list").is_none(),
-        "and folds them away again"
+        "Alt+D folds the details columns away"
+    );
+
+    visual.simulate_keystrokes("alt-d");
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("spotlight-clipboard-list").is_some(),
+        "and opens them again"
     );
 }
 
@@ -3134,9 +3189,9 @@ fn the_action_card_runs_the_clicked_row(cx: &mut TestAppContext) {
 
     view.read_with(&visual, |view, _| {
         assert_eq!(
-            view.palette.effective("clipboardLayout", "default"),
-            "details",
-            "the clicked row runs the same command as Alt+D"
+            view.palette.effective("clipboardLayout", "details"),
+            "default",
+            "the clicked row toggles from details to compact"
         );
         assert!(!view.spotlight_menu_open, "the card folds after a run");
     });
@@ -3145,8 +3200,8 @@ fn the_action_card_runs_the_clicked_row(cx: &mut TestAppContext) {
         "the card surface folds away after a run"
     );
     assert!(
-        visual.debug_bounds("spotlight-clipboard-list").is_some(),
-        "and the sheet repaints into the details layout"
+        visual.debug_bounds("spotlight-clipboard-list").is_none(),
+        "and the sheet repaints into the compact layout"
     );
 }
 

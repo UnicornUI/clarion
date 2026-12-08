@@ -16,7 +16,7 @@
 
 - App Store（Clarion 没有应用商店）。
 - 「强制退出…」窗口选择器（需要新的运行窗口列表与关闭流程）。
-- 「最近使用的项目」二级子菜单（先直接打开现有「最近内容」面板）。
+- 「最近使用的项目」二级子菜单（先直接打开 Spotlight 的剪贴板页）。
 - 菜单项的 ⌃⌘Q / ⇧⌘Q 等全局快捷键。
 - 键盘上下键在菜单内移动高亮（Esc、点击外部可用；后续再加）。
 
@@ -26,7 +26,7 @@
 | --- | --- | --- | --- |
 | 1 | 关于本机 | `laptop-symbolic`（主题） | `Action::Panel(Panel::About)` |
 | 1 | 系统设置… | `preferences-system-symbolic` → `settings.svg` | `Action::Panel(Panel::Preferences)` |
-| 1 | 最近使用的项目 | `document-open-recent-symbolic` → `menu-folder-open.svg` | `Action::Panel(Panel::Recent)` |
+| 1 | 最近使用的项目 | `document-open-recent-symbolic` → `menu-folder-open.svg` | `Action::Clipboard` |
 | 2 | 睡眠 | `system-suspend-symbolic` → `moon.svg` | `Action::System(SystemAction::Suspend)` |
 | 2 | 重新启动… | `system-reboot-symbolic`（主题） | `Action::System(SystemAction::Reboot)` |
 | 2 | 关机… | `system-shutdown-symbolic`（主题） | `Action::System(SystemAction::Shutdown)` |
@@ -72,7 +72,7 @@
   - `on_output` 保证菜单出现在点击所在的显示器，而不是键盘焦点所在的显示器。
 - 面板是 `modal`：整输出透明 catcher 负责点击外部关闭；`Esc` 走现有 `Dismiss → Action::Close`。
 - 打开菜单时给标记加一层 `p.line` 背景（`panel == Some(Panel::System)` 且 `panel_output == self.output`），提示图标处于打开状态。
-- 菜单行的点击都走 `Host::handle`：`Action::System` 会在 `Host` 里关闭面板并把命令交给 backend worker；`Panel::About/Preferences/Recent` 会由 `Host::open` 替换当前面板。
+- 菜单行的点击都走 `Host::handle`：`Action::System` 会在 `Host` 里关闭面板并把命令交给 backend worker；`Panel::About/Preferences` 与 `Action::Clipboard` 会由 `Host::open` 替换当前面板。
 - 预览模式（`--preview`）：沿用 backend 的预览保护，系统动作不会真正执行。
 
 ## 5. 关于本机
@@ -146,7 +146,7 @@
 ## 8. 实施顺序
 
 1. `Panel::System` + 行表 + 渲染 + 标记点击切换（可用四项核心动作）。
-2. 补齐睡眠/锁定屏幕/系统设置/最近内容行与图标回退；标题首行加粗；用户名校验。
+2. 补齐睡眠/锁定屏幕/系统设置/剪贴板行与图标回退；标题首行加粗；用户名校验。
 3. `Panel::About` + `system_info` 采集与卡片。
 4. 更新 `AGENTS.md` 的代码地图。
 5. 单元/UI 测试、视觉比对。

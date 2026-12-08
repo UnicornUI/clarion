@@ -467,11 +467,16 @@ def assert_component_geometry(command, actual, logical, bar, dock):
         require(dock is not None and dock["anchor"] == 2, "Fixture bottom Dock missing")
         bottom = FIXTURE_DOCK_SIZE + 56
         expected, anchor = [(width - tool_width) / 2, height - bottom - 64, tool_width, 64], 2
+    elif command == "clipboard":
+        panel_width = min(886., max(280., width - 32.))
+        panel_height = min(panel_width * (668. / 886.), height - 48.)
+        expected = [(width - panel_width) / 2, (height - panel_height) / 2,
+                    panel_width, panel_height]
+        anchor = 15
     else:
         preferred_width, panel_height = {
             "control-center": (320, min(424, available)),
             "notifications": (368, min(available, 1800)),
-            "recent-content": (400, min(600, available)),
         }[command]
         panel_width = min(preferred_width, width - 24)
         expected, anchor = [width - panel_width - 12, top, panel_width, panel_height], 9
@@ -771,7 +776,7 @@ def exercise(args):
             wait_for("notification center opened", panel, (core, shell), args.timeout)
             send("close")
             wait_for("notification center closed", lambda: not panel(), (core, shell), args.timeout)
-        for command in ("launcher", "control-center", "notifications", "screenshot", "preferences", "recent-content"):
+        for command in ("launcher", "control-center", "notifications", "screenshot", "preferences", "clipboard"):
             align_shell_surfaces(f"before-{command}")
             started = time.monotonic()
             trace_offset = len((artifacts / "shell.log").read_text())

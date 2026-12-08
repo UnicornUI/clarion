@@ -32,7 +32,6 @@ pub enum Panel {
     /// The compact launcher palette: scored search, modes and tools over the
     /// same catalog the fullscreen Launchpad shows.
     Spotlight,
-    Recent,
     Notifications,
     Controls,
     /// The standalone battery popup opened from the menu-bar indicator.
@@ -190,6 +189,8 @@ pub enum Action {
     LauncherPresentation(LauncherPresentation),
     /// Open the launcher in whichever presentation the preferences select.
     Launcher,
+    /// Open the palette's clipboard page from the bar's clipboard control.
+    Clipboard,
     /// Open one launcher tile's application menu as a surface over the
     /// launcher. The launcher stays open underneath.
     OpenMenu {
@@ -356,6 +357,9 @@ pub struct ViewState {
     pub collapsing_menus: Vec<i32>,
     pub error: Option<String>,
     pub panel: Option<Panel>,
+    /// The bar's clipboard button opened Spotlight directly on its clipboard
+    /// page. Every other launcher entry clears it before opening.
+    pub spotlight_clipboard: bool,
     /// The output whose bar or Dock opened the current panel. The fullscreen
     /// launcher hides only this output's Dock; other monitors keep theirs.
     pub panel_output: Option<String>,
@@ -486,6 +490,9 @@ pub struct Host {
     /// release timer, and an older timer never erases a newer banner.
     pub error_generation: u64,
     pub panel: Option<Panel>,
+    /// The bar's clipboard button opened Spotlight directly on its clipboard
+    /// page. Every other launcher entry clears it before opening.
+    pub(crate) spotlight_clipboard: bool,
     /// The output that owns the open panel, so per-output chrome such as the
     /// Dock can hide only where the launcher actually covers the screen.
     pub panel_output: Option<String>,
@@ -668,6 +675,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 error: None,
                 error_generation: 0,
                 panel: None,
+                spotlight_clipboard: false,
                 panel_output: None,
                 anchored: None,
                 panel_exit: false,
@@ -880,6 +888,7 @@ impl Host {
             collapsing_menus: self.collapsing_menus.clone(),
             error: self.error.clone(),
             panel: self.panel.clone(),
+            spotlight_clipboard: self.spotlight_clipboard,
             panel_output: self.panel_output.clone(),
             dnd: self.dnd,
             dock_revealed: !self.auto_hidden,
@@ -1434,9 +1443,7 @@ impl Host {
                 }
                 "battery" => self.handle(Action::Panel(Panel::Battery), cx),
                 "notifications" => self.handle(Action::Panel(Panel::Notifications), cx),
-                "clipboard" | "recent" | "recent-content" => {
-                    self.handle(Action::Panel(Panel::Recent), cx)
-                }
+                "clipboard" => self.handle(Action::Clipboard, cx),
                 "overview" | "spaces" | "mission-control" => {
                     self.core(CoreAction::ToggleOverview {});
                 }
@@ -1990,6 +1997,7 @@ impl Host {
             }
             Action::Launcher => {
                 self.anchored = None;
+                self.spotlight_clipboard = false;
                 let panel = match self.prefs.launcher_presentation {
                     LauncherPresentation::Fullscreen => Panel::Apps,
                     LauncherPresentation::Palette => Panel::Spotlight,
@@ -1998,6 +2006,15 @@ impl Host {
                     self.close(cx);
                 } else {
                     self.open(panel, cx);
+                }
+            }
+            Action::Clipboard => {
+                self.anchored = None;
+                if self.panel.as_ref() == Some(&Panel::Spotlight) && self.spotlight_clipboard {
+                    self.close(cx);
+                } else {
+                    self.spotlight_clipboard = true;
+                    self.open(Panel::Spotlight, cx);
                 }
             }
             Action::PrefetchDockThumbnails(id) => {
@@ -2042,6 +2059,9 @@ impl Host {
             Action::Panel(panel) => {
                 // A non-anchored opener drops its popup at the resting edge.
                 self.anchored = None;
+                if panel == Panel::Spotlight {
+                    self.spotlight_clipboard = false;
+                }
                 let was_hover_preview = self.dock_hover_popup && matches!(&panel, Panel::Dock(_));
                 self.dock_hover_popup = false;
                 if self.panel.as_ref() == Some(&panel) {
@@ -2853,7 +2873,7 @@ impl Host {
         if panel == Panel::Apps || panel == Panel::Spotlight {
             let _ = self.backend.send(backend::Command::RefreshCatalog);
         }
-        if panel == Panel::Recent {
+        if panel == Panel::Spotlight && self.spotlight_clipboard {
             self.service.send(services::Command::EnsureClipboard);
         }
         if panel == Panel::About {

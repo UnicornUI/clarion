@@ -958,11 +958,6 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             });
             return modal_popup(w, h, x, top, width, height);
         }
-        Panel::Recent => {
-            let ceiling = available.min(h * BAR_POPUP_MAX_HEIGHT_SHARE);
-            let (width, height) = (400f32.min(w - 24.), 600f32.min(ceiling));
-            return modal_popup(w, h, w - width - 12., top, width, height);
-        }
         Panel::Tray(_) => {
             // The window fits its menu rows exactly (rows, nested children,
             // the gaps between them, the two borders and the body padding),
@@ -1126,7 +1121,6 @@ pub(crate) fn popup_exit_panel(panel: &Panel) -> bool {
             | Panel::DockOverflow { .. }
             | Panel::Controls
             | Panel::Battery
-            | Panel::Recent
             | Panel::Spotlight
             | Panel::Apps
             | Panel::Notifications
@@ -1279,7 +1273,6 @@ mod tests {
             Panel::Controls,
             Panel::Battery,
             Panel::Notifications,
-            Panel::Recent,
             Panel::Screenshot,
             Panel::Preferences,
         ] {

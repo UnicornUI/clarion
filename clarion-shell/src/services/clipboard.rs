@@ -137,6 +137,7 @@ impl State {
                 self.history.delete(&id);
                 self.snapshot();
             }
+            #[cfg(test)]
             Command::Clear => {
                 self.bump();
                 self.history.clear();

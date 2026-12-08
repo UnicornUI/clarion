@@ -410,12 +410,6 @@ pub const ACTIONS: &[PaletteAction] = &[
         &["notifications", "通知"]
     ),
     action!(
-        "shell.recent",
-        "最近内容",
-        "界面",
-        &["recent", "clipboard", "最近"]
-    ),
-    action!(
         "shell.control",
         "控制中心",
         "界面",

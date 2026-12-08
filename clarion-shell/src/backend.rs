@@ -37,8 +37,6 @@ const PANEL_COMMANDS: &[&str] = &[
     "battery",
     "notifications",
     "overview",
-    "recent-content",
-    "recent",
     "clipboard",
     "screenshot",
     "preferences",
@@ -2358,11 +2356,11 @@ mod tests {
         );
         assert!(CommandServer::bind(&env, tx, alive.clone()).is_err());
         let mut stream = UnixStream::connect(&server.path).unwrap();
-        stream.write_all(b"recent-content\n").unwrap();
+        stream.write_all(b"clipboard\n").unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
             if let Ok(Event::Command(command)) = rx.try_recv() {
-                assert_eq!(command, "recent-content");
+                assert_eq!(command, "clipboard");
                 break;
             }
             assert!(Instant::now() < deadline);

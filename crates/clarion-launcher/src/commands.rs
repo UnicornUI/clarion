@@ -71,9 +71,9 @@ pub const ENTRIES: &[Command] = &[
     Command {
         id: "mode.clipboard",
         slash: "clipboard",
-        aliases: &["clip", "history"],
+        aliases: &["clip"],
         title: "剪贴板",
-        keywords: &["clipboard", "clip", "history", "剪贴板"],
+        keywords: &["clipboard", "clip", "剪贴板"],
         kind: CommandKind::Mode,
         value: Some("clipboard"),
         scope: None,
@@ -348,18 +348,6 @@ pub const ENTRIES: &[Command] = &[
             "通知",
             "通知中心",
         ],
-        kind: CommandKind::Action,
-        value: None,
-        scope: None,
-        key: None,
-        override_value: None,
-    },
-    Command {
-        id: "shell.recent",
-        slash: "recent-content",
-        aliases: &["clipboard-history", "history-panel"],
-        title: "最近内容",
-        keywords: &["recent", "history", "clipboard", "最近", "剪贴板"],
         kind: CommandKind::Action,
         value: None,
         scope: None,
@@ -658,7 +646,7 @@ mod tests {
 
     #[test]
     fn the_table_matches_the_reference_count() {
-        assert_eq!(ENTRIES.len(), 40);
+        assert_eq!(ENTRIES.len(), 39);
         assert_eq!(
             ENTRIES
                 .iter()
@@ -678,7 +666,7 @@ mod tests {
                 .iter()
                 .filter(|entry| entry.kind == CommandKind::Action)
                 .count(),
-            20
+            19
         );
         assert_eq!(
             ENTRIES
@@ -787,7 +775,7 @@ mod tests {
         assert!(!ids
             .iter()
             .any(|id| id.starts_with("apps.") || id.starts_with("clipboard.")));
-        assert_eq!(ids.len(), 32);
+        assert_eq!(ids.len(), 31);
         let found = search("calc", Mode::Search, None);
         assert_eq!(found.first().unwrap().id, "tool.calculator");
         let found = search("设置", Mode::Search, None);

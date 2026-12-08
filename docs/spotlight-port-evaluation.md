@@ -131,15 +131,15 @@
 | 启动台 | 全屏遮罩 + 应用网格（最多 7 列）+ 280px 搜索框 + 窗口标题匹配；无列表模式、无排序、无拖拽、无右键 | `view/macos_launchpad.rs`（348） |
 | 应用目录 | `.desktop` 解析出 name/genericName/description/keywords/categories/mime；搜索为"所有词 substring"、按名称排序，无评分 | `clarion-launcher/src/catalog.rs`（1049） |
 | 启动 | `gio launch` 路径，无启动历史持久化（只有内存里的 `launches`） | `clarion-launcher/src/launch.rs` |
-| 剪贴板 | ext-data-control 客户端，历史 80 条（1MB 文本 / 16MB 图片），文本/PNG/截图；复制/置顶/删除/清空/暂停；仅会话内 | `services/clipboard.rs`（570）、`services/history.rs`（229）、`view.rs::recent` |
-| 剪贴板面板 | 右侧 400×600 弹窗，四个过滤标签 + substring 过滤（图片无文本，搜索时被过滤掉）+ 每项按钮 | `view.rs`（约 230 行） |
+| 剪贴板 | ext-data-control 客户端，历史 80 条（1MB 文本 / 16MB 图片），文本/PNG/截图；复制/置顶/删除/暂停（清空暂不暴露）；仅会话内 | `services/clipboard.rs`（570）、`services/history.rs`（229）、`view/spotlight.rs::spotlight_clipboard` |
+| 剪贴板面板 | 顶部栏剪贴板按钮或 `/clipboard` 打开 Spotlight 剪贴板页；默认详情布局，四个过滤标签 + substring 过滤（图片无文本，搜索时被过滤掉）+ 每项按钮；快捷栏提供布局（`Alt+D`）与暂停（`Alt+S`）开关，旧右侧 400×600 Recent 面板已移除 | `view/spotlight.rs` |
 | 面板机制 | 全屏 layer-shell + `popup` 矩形 + catcher + 磨砂区域 + 淡入淡出 + 高度弹簧 + reduce-motion | `app/panels.rs`、`view.rs` |
 | 键盘 | 输入框（含 IME preedit、选区、复制粘贴）；`↑/↓/Enter/Esc` 只服务启动台 | `input.rs`、`view.rs::bind_keys` |
 | 壁纸 | 只能通过文件选择器设置单个文件；无图库、无来源目录 | `Action::PickWallpaper`、`desktop.rs` |
 | 文件 | 桌面图标网格、批量选择、快速查看（文本/首帧图片）、打开方式、Dock 文件夹浏览（列表/网格/排序） | `desktop.rs`（2639）、`view/dock_folder.rs`（2085） |
 | 设置 | 单个 640×520 滚动面板，约 15 个表单行；无搜索、无行锚点 | `view/macos_preferences.rs`（982） |
 | 动作 | 合成器 IPC `Action` 169 个变体 + shell `CoreAction`，无人类可读目录 | `clarion-ipc/src/lib.rs`、`app.rs` |
-| 唤起 | `clarion-shell-msg spotlight|launcher|clipboard|recent-content`；默认 F4 → `launcher` | `backend.rs`、`resources/default-config.kdl` |
+| 唤起 | `clarion-shell-msg spotlight|launcher|clipboard`；默认 F4 → `launcher` | `backend.rs`、`resources/default-config.kdl` |
 | 图片 | 后台解码 + 缓存（历史缩略图、托盘图标、壁纸） | `view.rs::cache_images`、`desktop.rs` |
 
 ## 3. 差距与成本（核心对照表）
@@ -323,7 +323,7 @@ resources/default-config.kdl          # 可选：Mod+Space → clarion-shell-msg
       映射 + 既有 `theme_icon` 查找），缺失时回退随包资产。
 - [x] P1c：剪贴板模式（紧凑/详情、`Shift+Enter` 保持打开、`Delete` 删除）。
 - [x] P2（第一批）：动作目录接入 palette——`commands.rs` 38 条（18 条 Action），含系统
-      动作（锁屏/注销/挂起/重启/关机）、shell 面板（截图/通知中心/最近内容/控制中心）、
+      动作（锁屏/注销/挂起/重启/关机）、shell 面板（截图/通知中心/剪贴板（Spotlight）/控制中心）、
       设置开关（启动台呈现、壁纸、减少动效、Dock 自动隐藏）；执行走
       `Action::System` → `backend::Command::System`（loginctl/systemctl），测试用
       `capture_backend` 断言派发而不真的执行。排序切换（smart/most-used/recent/name）

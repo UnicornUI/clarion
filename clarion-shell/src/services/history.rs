@@ -259,6 +259,7 @@ impl History {
         }
         removed
     }
+    #[cfg(test)]
     pub fn clear(&mut self) {
         let ids: Vec<_> = self
             .entries

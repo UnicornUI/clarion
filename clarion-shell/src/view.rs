@@ -59,6 +59,7 @@ actions!(
         PaletteClipboardImage,
         PaletteClipboardFiles,
         PaletteClipboardLayout,
+        PaletteClipboardPause,
         PaletteFileImage,
         PaletteFileVideo,
         PaletteFileAudio,
@@ -87,6 +88,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-i", PaletteClipboardImage, Some("ClarionPanel")),
         KeyBinding::new("alt-f", PaletteClipboardFiles, Some("ClarionPanel")),
         KeyBinding::new("alt-d", PaletteClipboardLayout, Some("ClarionPanel")),
+        KeyBinding::new("alt-s", PaletteClipboardPause, Some("ClarionPanel")),
         // The mode rail follows the Tab walk: apps, commands, clipboard,
         // files, wallpapers.
         KeyBinding::new("ctrl-0", PaletteSearch, Some("ClarionPanel")),
@@ -190,7 +192,6 @@ pub struct ShellView {
     spotlight_menu_open: bool,
     /// The row the action card's keyboard walk points at.
     spotlight_menu_selection: usize,
-    filter: u8,
     selection: usize,
     scroll: ScrollHandle,
     /// The clipboard details layout's own list scroll: that list is nested in
@@ -694,6 +695,7 @@ impl ShellView {
     ) -> Self {
         let launchpad = state.panel == Some(Panel::Apps);
         let palette = state.panel == Some(Panel::Spotlight);
+        let palette_clipboard = palette && state.spotlight_clipboard;
         let open_with = matches!(state.panel, Some(Panel::OpenWith { .. }));
         let input = cx.new(|cx| {
             if palette {
@@ -701,7 +703,11 @@ impl ShellView {
                 // large, and inked by the real theme — forcing light text on
                 // the pale light-theme card used to hide it.
                 TextInput::new(cx)
-                    .with_placeholder("搜索应用，或输入 / 执行命令")
+                    .with_placeholder(if palette_clipboard {
+                        "搜索剪贴板"
+                    } else {
+                        "搜索应用，或输入 / 执行命令"
+                    })
                     .with_bare(state.dark())
             } else {
                 let dark_input = launchpad || open_with || state.dark();
@@ -710,7 +716,7 @@ impl ShellView {
                 } else if open_with {
                     "搜索任意应用"
                 } else {
-                    "搜索最近内容"
+                    "搜索"
                 });
                 input = if launchpad || open_with {
                     input.with_capsule(dark_input)
@@ -775,7 +781,14 @@ impl ShellView {
             output,
             input,
             query: String::new(),
-            palette: Session::new(Mode::Search, 0),
+            palette: Session::new(
+                if palette_clipboard {
+                    Mode::Clipboard
+                } else {
+                    Mode::Search
+                },
+                0,
+            ),
             palette_error: None,
             palette_category: None,
             palette_clipboard_filter: None,
@@ -783,7 +796,6 @@ impl ShellView {
             palette_slash_picked: false,
             spotlight_menu_open: false,
             spotlight_menu_selection: 0,
-            filter: 0,
             selection: 0,
             scroll: ScrollHandle::new(),
             clipboard_scroll: ScrollHandle::new(),
@@ -1124,13 +1136,12 @@ impl ShellView {
         .detach();
     }
     pub fn focus(&self, window: &mut Window, cx: &App) {
-        let palette_field = (matches!(
-            self.state.panel,
-            Some(Panel::Apps | Panel::Spotlight | Panel::Recent)
-        ) && !matches!(
-            self.kind,
-            Surface::LauncherMenu | Surface::SpotlightMenu | Surface::Auth
-        )) || matches!(self.state.panel, Some(Panel::OpenWith { .. }));
+        let palette_field = (matches!(self.state.panel, Some(Panel::Apps | Panel::Spotlight))
+            && !matches!(
+                self.kind,
+                Surface::LauncherMenu | Surface::SpotlightMenu | Surface::Auth
+            ))
+            || matches!(self.state.panel, Some(Panel::OpenWith { .. }));
         if palette_field || matches!(self.kind, Surface::Auth) {
             window.focus(&self.input.focus_handle(cx));
         } else {
@@ -1852,9 +1863,9 @@ impl ShellView {
             }
         }
         row = row.child(self.status_button(
-            "recent",
             "clipboard",
-            Action::Panel(Panel::Recent),
+            "clipboard",
+            Action::Clipboard,
             p,
             tile,
             glyph,
@@ -2085,184 +2096,6 @@ impl ShellView {
             .child(title.to_owned())
             .child(div().text_sm().text_color(p.muted).child(detail.to_owned()))
             .into_any_element()
-    }
-    fn recent(&self, host: &ViewState, p: Palette, cx: &Context<Self>) -> AnyElement {
-        let mut rows = div().flex().flex_col().gap_3();
-        let mut filters = div().flex().gap_2();
-        for (i, label) in ["全部", "文本", "图片", "截图", "文件"].iter().enumerate() {
-            filters = filters.child(
-                div()
-                    .id(("recent-filter", i))
-                    .px_3()
-                    .py_2()
-                    .rounded(px(8.))
-                    .text_xs()
-                    .cursor_pointer()
-                    .bg(if self.filter == i as u8 {
-                        p.line
-                    } else {
-                        p.card
-                    })
-                    .child(*label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filter = i as u8;
-                        cx.notify();
-                    })),
-            );
-        }
-        rows = rows.child(filters).child(
-            div()
-                .flex()
-                .gap_2()
-                .child(self.button(
-                    "history-pause",
-                    if host.clipboard_paused {
-                        "恢复记录"
-                    } else {
-                        "暂停记录"
-                    },
-                    Action::Service(services::Command::Pause(!host.clipboard_paused)),
-                    p,
-                ))
-                .child(self.button(
-                    "history-clear",
-                    "清空未置顶",
-                    Action::Service(services::Command::Clear),
-                    p,
-                )),
-        );
-        if !host.clipboard_available {
-            rows = rows.child(
-                div()
-                    .text_xs()
-                    .text_color(p.muted)
-                    .child("剪贴板服务尚未连接，已有内容会保留。"),
-            );
-        }
-        let query = self.query.to_lowercase();
-        let mut count = 0;
-        for entry in host.history.iter() {
-            if !query.is_empty() && !entry.text.to_lowercase().contains(&query) {
-                continue;
-            }
-            if self.filter == 1 && !matches!(entry.kind, services::HistoryKind::Text) {
-                continue;
-            }
-            if self.filter == 2
-                && !matches!(
-                    entry.kind,
-                    services::HistoryKind::Image | services::HistoryKind::Screenshot
-                )
-            {
-                continue;
-            }
-            if self.filter == 3 && !matches!(entry.kind, services::HistoryKind::Screenshot) {
-                continue;
-            }
-            if self.filter == 4
-                && !matches!(
-                    entry.kind,
-                    services::HistoryKind::Files | services::HistoryKind::Binary
-                )
-            {
-                continue;
-            }
-            count += 1;
-            let label = match entry.kind {
-                services::HistoryKind::Text => "文字",
-                services::HistoryKind::Image => "图片",
-                services::HistoryKind::Screenshot => "截图",
-                services::HistoryKind::Files | services::HistoryKind::Binary => "文件",
-            };
-            let mut card = div()
-                .p_4()
-                .rounded(px(12.))
-                .bg(p.card)
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(div().text_xs().text_color(p.muted).child(format!(
-                    "{}{}",
-                    if entry.pinned { "已置顶 · " } else { "" },
-                    label
-                )));
-            if let Some(image) = self.image_cache.get(&format!("history:{}", entry.id)) {
-                card = card.child(
-                    img(image.clone())
-                        .w_full()
-                        .max_h(px(150.))
-                        .object_fit(ObjectFit::Contain),
-                );
-            } else if entry.kind == services::HistoryKind::Binary {
-                card = card.child(
-                    div()
-                        .text_xs()
-                        .text_color(p.muted)
-                        .child(format!("{}（无法预览，可直接复制）", entry.mime)),
-                );
-            } else {
-                card = card.child(
-                    div()
-                        .text_sm()
-                        .max_h(px(120.))
-                        .overflow_hidden()
-                        .child(entry.text.chars().take(1000).collect::<String>()),
-                );
-            }
-            let mut actions = div().flex().flex_wrap().gap_2();
-            if host.clipboard_available {
-                actions = actions.child(self.button(
-                    format!("copy-{}", entry.id),
-                    "复制",
-                    Action::Service(services::Command::Copy(entry.id.clone())),
-                    p,
-                ));
-            }
-            actions = actions
-                .child(self.button(
-                    format!("pin-{}", entry.id),
-                    if entry.pinned {
-                        "取消置顶"
-                    } else {
-                        "置顶"
-                    },
-                    Action::Service(services::Command::Pin(entry.id.clone())),
-                    p,
-                ))
-                .child(self.button(
-                    format!("delete-{}", entry.id),
-                    "移除",
-                    Action::Service(services::Command::Delete(entry.id.clone())),
-                    p,
-                ));
-            if let Some(path) = &entry.file_path {
-                actions = actions.child(self.button(
-                    format!("open-{}", entry.id),
-                    if entry.kind == services::HistoryKind::Files {
-                        "打开"
-                    } else {
-                        "打开原图"
-                    },
-                    Action::Backend(backend::Command::OpenPath(path.clone())),
-                    p,
-                ));
-            }
-            rows = rows.child(card.child(actions));
-        }
-        if count == 0 {
-            rows = rows.child(self.empty(
-                "这里还没有内容",
-                "复制文字、图片或完成截图后，会在这里出现。",
-                p,
-            ));
-        }
-        rows.child(
-            div()
-                .text_xs()
-                .text_color(p.muted)
-                .child("记录保存在 ~/.local/state/clarion-shell。清空或移除记录不会删除截图原件。"),
-        )
-        .into_any_element()
     }
     fn tray_menu(&self, host: &ViewState, p: Palette) -> AnyElement {
         let Some(Panel::Tray(id)) = &host.panel else {
@@ -3372,7 +3205,6 @@ impl ShellView {
                 | Panel::DockFolderMenu { .. }
                 | Panel::Controls
                 | Panel::Battery
-                | Panel::Recent
                 | Panel::Spotlight
                 | Panel::Tray(_)
                 | Panel::System
@@ -3528,7 +3360,6 @@ impl ShellView {
             .and_then(|placement| placement.popup)
             .map_or(399., |popup| f32::from(popup.size.width));
         let content = match &panel {
-            Panel::Recent => self.recent(host, p, cx),
             Panel::Spotlight => self.spotlight_results(host, p, cx),
             Panel::Controls => self.macos_controls(host, p, controls_width),
             Panel::Battery => self.macos_battery(host, p, window),
@@ -3581,25 +3412,6 @@ impl ShellView {
         } else {
             body.p(px(10.))
         };
-        if panel == Panel::Recent {
-            body = body
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .pl(px(4.))
-                        .child(menu_text("最近内容".into(), FontWeight::SEMIBOLD, p.fg, cx))
-                        .child(self.glyph_button("recent-close", "x", Action::Close, p)),
-                )
-                .child(
-                    div()
-                        .h(px(28.))
-                        .rounded(px(6.))
-                        .bg(p.card)
-                        .child(self.input.clone()),
-                );
-        }
         if panel == Panel::Spotlight {
             // The Applications-sheet header: leading glyph, the bare search
             // line, a round close control, then a hairline. The pill row rides
@@ -4285,7 +4097,6 @@ impl Render for ShellView {
                     | Panel::DockFolderMenu { .. }
                     | Panel::Controls
                     | Panel::Battery
-                    | Panel::Recent
                     | Panel::Spotlight
                     | Panel::Tray(_)
                     | Panel::System
@@ -4715,6 +4526,11 @@ impl Render for ShellView {
                     }
                     // `Alt+D` is also the file body's document filter.
                     this.palette_file_shortcut(spotlight::FileFilter::Document, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PaletteClipboardPause, _, cx| {
+                if !this.input.read(cx).has_preedit() {
+                    this.palette_toggle_clipboard_pause(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &PaletteFileImage, _, cx| {
