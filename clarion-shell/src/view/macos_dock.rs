@@ -111,6 +111,30 @@ pub(super) fn folder_preview_entries(
     crate::dock_folder::stack_preview_entries(entries)
 }
 
+/// Opacity pair for a retracting folder tile: the open control fades out on the
+/// same curve as the fan or popup, but only after the Dock has released the
+/// magnifier and returned the tile to its resting size.
+pub(super) fn folder_close_alpha(
+    kind: crate::app::FolderCloseKind,
+    release: std::time::Duration,
+    elapsed: std::time::Duration,
+) -> (f32, f32, bool) {
+    if elapsed < release {
+        return (1., 0., true);
+    }
+    let remaining = elapsed - release;
+    let (alpha, active) = match kind {
+        crate::app::FolderCloseKind::Fan => {
+            let (_, alpha, active) = super::dock_folder::fan_close_progress(remaining);
+            (alpha, active)
+        }
+        crate::app::FolderCloseKind::Popup => {
+            super::dock_folder::folder_popup_close_progress(remaining)
+        }
+    };
+    (alpha, 1. - alpha, active)
+}
+
 fn folder_tile_icon(
     folder: Option<&crate::app::DockFolderView>,
     size: f32,
@@ -407,10 +431,6 @@ pub(super) struct DockViewMotion {
     /// seeds the snapshot: without this gate a shell restart would replay a
     /// batch of false arrivals for folders that were already pinned.
     pub(super) folders_seeded: bool,
-    /// The folder whose fan panel was open as the previous render saw it. When
-    /// the fan finishes retracting and the panel closes, the tile replays its
-    /// grow-in so the icon does not pop in on the frame the panel disappears.
-    pub(super) folder_fan_root: Option<std::path::PathBuf>,
     /// Resting slot layout fingerprints. The idle geometry (used for the
     /// strip bounds and drawer mapping) only changes with the metrics; every
     /// magnification frame reuses the cached sample instead of re-running the
@@ -621,7 +641,6 @@ impl DockViewMotion {
             folder_exiting: Vec::new(),
             folders_snapshot: Vec::new(),
             folders_seeded: false,
-            folder_fan_root: None,
             idle_fingerprint: None,
             idle_slots: std::rc::Rc::new(Vec::new()),
             hover_pulse: std::time::Instant::now(),
@@ -1246,26 +1265,6 @@ impl ShellView {
                     }
                 }
             }
-            // The fan folds back into its tile and the panel closes. Let the
-            // folder artwork grow back from the placeholder shape instead of
-            // swapping in from the open control on a single frame.
-            let fan_root = match host.panel.as_ref() {
-                Some(Panel::DockFolder { root }) => Some(root.clone()),
-                _ => None,
-            };
-            if let Some(closed) = motion.folder_fan_root.take() {
-                if fan_root.as_ref() != Some(&closed)
-                    && !host.prefs.reduce_motion
-                    && host.dock_folders.iter().any(|folder| folder.path == closed)
-                {
-                    motion
-                        .folder_appear
-                        .entry(closed.to_string_lossy().into_owned())
-                        .or_insert_with(|| crate::dock_motion::Motion::new(0.))
-                        .retarget(1., now);
-                }
-            }
-            motion.folder_fan_root = fan_root;
             motion.folders_seeded = true;
             motion.folders_snapshot = host.dock_folders.clone();
         }
@@ -1433,7 +1432,22 @@ impl ShellView {
         } else {
             None
         };
-        let anchored_target = anchor_slot.and_then(|slot| {
+        // A retracting folder has released the magnifier pin: the tile must
+        // return to its resting size before its icon crossfades. The anchor is
+        // still published so the closing popup keeps following the tile.
+        let folder_closing = host.folder_close().filter(|close| {
+            close.output == self.output
+                && matches!(
+                    &host.panel,
+                    Some(Panel::DockFolder { root }) if root == &close.root
+                )
+        });
+        let pin_slot = if folder_closing.is_some() {
+            None
+        } else {
+            anchor_slot
+        };
+        let anchored_target = pin_slot.and_then(|slot| {
             metrics
                 .samples(None, 0.)
                 .get(slot)
@@ -1443,8 +1457,8 @@ impl ShellView {
         // Retargeting the springs from the hover position made the icon — and
         // the card following it — get pulled to the final size after the
         // popup was already visible.
-        let popup_opened = anchor_slot.is_some() && self.dock_motion.pinned_slot != anchor_slot;
-        self.dock_motion.pinned_slot = anchor_slot;
+        let popup_opened = pin_slot.is_some() && self.dock_motion.pinned_slot != pin_slot;
+        self.dock_motion.pinned_slot = pin_slot;
         if popup_opened && host.prefs.magnification && !host.prefs.reduce_motion {
             if let Some(target) = anchored_target {
                 self.dock_motion.pointer.snap(target);
@@ -1459,10 +1473,10 @@ impl ShellView {
         let dragging = cx.has_active_drag()
             || self.dock_motion.drag.is_some()
             || self.dock_motion.folder_drag.is_some();
-        let pointer_target = if anchor_slot.is_some() && !dragging {
+        let pointer_target = if pin_slot.is_some() && !dragging {
             anchored_target.or(self.dock_motion.pointer_target)
         } else {
-            self.dock_motion.pointer_target.or(anchored_target)
+            self.dock_motion.pointer_target
         };
         // An external file drag delivers pointer moves without a normal hover
         // enter event. The pointer target is the authoritative signal that an
@@ -2126,16 +2140,46 @@ impl ShellView {
                     .on_drop::<gpui::ExternalPaths>(|_, _, cx| cx.stop_propagation());
             } else if let Some(folder) = folder {
                 if !folder_dragged {
-                    let folder_open = matches!(
-                        host.panel.as_ref(),
-                        Some(Panel::DockFolder { root }) if root == &folder.path
-                    );
-                    tile = tile.child(folder_tile_icon(
-                        Some(folder),
-                        slot.size * (0.72 + 0.28 * folder_t),
-                        folder_open,
-                        p,
-                    ));
+                    let close = host.folder_close().filter(|close| {
+                        close.output == self.output && close.root == folder.path
+                    });
+                    let folder_open = close.is_none()
+                        && matches!(
+                            host.panel.as_ref(),
+                            Some(Panel::DockFolder { root }) if root == &folder.path
+                        );
+                    // The open control and the resting artwork share one tile.
+                    // A retracting folder releases the magnifier first; after
+                    // the release delay the control fades out on exactly the
+                    // curve the fan/popup uses for its own fade.
+                    let (control_alpha, folder_alpha, close_active) = if let Some(close) = close {
+                        folder_close_alpha(close.kind, close.release, close.started.elapsed())
+                    } else if folder_open {
+                        (1., 0., false)
+                    } else {
+                        (0., 1., false)
+                    };
+                    extra_active |= close_active;
+                    let icon_size = slot.size * (0.72 + 0.28 * folder_t);
+                    let mut artwork = div().relative().size(px(icon_size));
+                    if folder_alpha > 0.001 {
+                        artwork = artwork.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .opacity(folder_alpha)
+                                .debug_selector(|| "dock-folder-artwork".into())
+                                .child(folder_tile_icon(Some(folder), icon_size, false, p)),
+                        );
+                    }
+                    if control_alpha > 0.001 {
+                        artwork = artwork.child(
+                            div().absolute().inset_0().opacity(control_alpha).child(
+                                folder_tile_icon(Some(folder), icon_size, true, p),
+                            ),
+                        );
+                    }
+                    tile = tile.child(artwork);
                     if folder_t < 1. {
                         tile = tile.opacity(folder_t);
                     }

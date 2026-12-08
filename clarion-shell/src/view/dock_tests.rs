@@ -1205,6 +1205,121 @@ fn right_clicking_the_trash_opens_its_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_retracting_folder_crossfades_after_releasing_the_magnifier(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Projects");
+    std::fs::create_dir(&folder).unwrap();
+    let mut fixture = Fixture::with_apps(cx, false, &[APP_A]);
+    let host = fixture.host.clone();
+    host.update(cx, |host, cx| {
+        host.prefs.dock_folders = vec![crate::preferences::DockFolderPreference {
+            path: folder.to_string_lossy().into_owned(),
+            display: crate::preferences::FolderDisplay::Folder,
+            layout: crate::preferences::FolderLayout::Fan,
+            sort: crate::preferences::FolderSort::Name,
+            descending: false,
+        }];
+        host.changed(cx);
+    });
+    fixture.visual.update(|window, _| window.refresh());
+    fixture.visual.run_until_parked();
+    let output = {
+        let host = host.clone();
+        fixture
+            .visual
+            .cx
+            .update(|cx| testing::output_name(&host, cx))
+    };
+    host.update(cx, |host, cx| {
+        host.handle(
+            Action::on_output(output.clone(), Action::OpenFolder(folder.clone())),
+            cx,
+        )
+    });
+    fixture.visual.run_until_parked();
+    host.read_with(&fixture.visual, |host, _| {
+        assert!(
+            matches!(host.snapshot().panel, Some(Panel::DockFolder { .. })),
+            "the folder panel opened"
+        );
+    });
+    assert!(
+        fixture.visual.debug_bounds("dock-folder-open").is_some(),
+        "the open folder draws its collapse control"
+    );
+    assert!(
+        fixture.visual.debug_bounds("dock-folder-artwork").is_none(),
+        "the resting artwork is hidden while the folder is open"
+    );
+
+    let mid = std::time::Instant::now()
+        - crate::app::panels::FOLDER_CLOSE_RELEASE
+        - Duration::from_millis(220);
+    host.update(cx, |host, cx| {
+        host.handle(
+            Action::FolderClosing {
+                output: output.clone(),
+                root: folder.clone(),
+                kind: crate::app::FolderCloseKind::Fan,
+                started: mid,
+            },
+            cx,
+        )
+    });
+    fixture.visual.run_until_parked();
+    assert!(
+        fixture.visual.debug_bounds("dock-folder-open").is_some(),
+        "the control is still painted during the crossfade"
+    );
+    assert!(
+        fixture.visual.debug_bounds("dock-folder-artwork").is_some(),
+        "the folder artwork fades in underneath it"
+    );
+    let magnified_width = fixture
+        .visual
+        .debug_bounds("dock-folder-open")
+        .expect("the control is still painted")
+        .size
+        .width;
+    fixture.advance_motion(Duration::from_millis(300));
+    let resting_width = fixture
+        .visual
+        .debug_bounds("dock-folder-open")
+        .expect("the control is still painted")
+        .size
+        .width;
+    assert!(
+        resting_width < magnified_width - px(1.),
+        "the close returns the tile to its resting size before the crossfade: \
+         {magnified_width:?} -> {resting_width:?}"
+    );
+
+    let done = std::time::Instant::now()
+        - crate::app::panels::FOLDER_CLOSE_RELEASE
+        - Duration::from_millis(400);
+    host.update(cx, |host, cx| {
+        host.handle(
+            Action::FolderClosing {
+                output: output.clone(),
+                root: folder.clone(),
+                kind: crate::app::FolderCloseKind::Fan,
+                started: done,
+            },
+            cx,
+        )
+    });
+    fixture.visual.run_until_parked();
+    assert!(
+        fixture.visual.debug_bounds("dock-folder-open").is_none(),
+        "the collapse control has faded out"
+    );
+    assert!(
+        fixture.visual.debug_bounds("dock-folder-artwork").is_some(),
+        "the folder artwork is back before the surface closes"
+    );
+}
+
+#[gpui::test]
 fn an_open_dock_menu_publishes_the_live_magnified_tile(cx: &mut TestAppContext) {
     let mut fixture = Fixture::new(cx, false);
     let tile = fixture
@@ -1258,9 +1373,47 @@ fn an_open_dock_menu_publishes_the_live_magnified_tile(cx: &mut TestAppContext) 
     );
 }
 
+#[test]
+fn folder_close_crossfade_waits_for_the_magnifier_release() {
+    use super::macos_dock::folder_close_alpha;
+    use crate::app::FolderCloseKind;
+    use std::time::Duration;
+
+    let release = crate::app::panels::FOLDER_CLOSE_RELEASE;
+    assert_eq!(
+        folder_close_alpha(FolderCloseKind::Fan, release, Duration::ZERO),
+        (1., 0., true),
+        "the open control holds while the magnifier shrinks"
+    );
+    assert_eq!(
+        folder_close_alpha(FolderCloseKind::Fan, release, release - Duration::from_millis(1)),
+        (1., 0., true)
+    );
+    assert_eq!(
+        folder_close_alpha(FolderCloseKind::Fan, release, release),
+        (1., 0., true),
+        "the crossfade starts only once the tile is back to rest"
+    );
+    let (control, folder, active) =
+        folder_close_alpha(FolderCloseKind::Fan, release, release + Duration::from_millis(180));
+    assert!(
+        control > 0. && control < 1. && active,
+        "mid-close keeps both layers painted: {control}"
+    );
+    assert!((control + folder - 1.).abs() < 0.001);
+    assert_eq!(
+        folder_close_alpha(FolderCloseKind::Fan, release, release + Duration::from_millis(360)),
+        (0., 1., false)
+    );
+    assert_eq!(
+        folder_close_alpha(FolderCloseKind::Popup, release, release + Duration::from_millis(260)),
+        (0., 1., false),
+        "the grid/list zoom and the tile crossfade end together"
+    );
+}
+
 #[gpui::test]
-fn a_popup_opens_on_the_fully_magnified_tile(cx: &mut TestAppContext) {
-    let mut fixture = Fixture::new(cx, false);
+fn a_popup_opens_on_the_fully_magnified_tile(cx: &mut TestAppContext) {    let mut fixture = Fixture::new(cx, false);
     let idle = fixture
         .visual
         .debug_bounds(APP_SELECTOR)

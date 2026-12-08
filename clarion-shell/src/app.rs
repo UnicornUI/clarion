@@ -120,6 +120,14 @@ pub enum Action {
     OpenTrash,
     /// Empty the user's trash from the Dock's trash menu.
     EmptyTrash,
+    /// A folder surface began retracting. The Dock releases the magnifier and
+    /// waits the shared release delay before crossfading its tile icon.
+    FolderClosing {
+        output: String,
+        root: PathBuf,
+        kind: FolderCloseKind,
+        started: Instant,
+    },
     Launch(String),
     /// Run one reusable `[Desktop Action ...]` entry from a desktop file.
     RunDesktopEntry {
@@ -330,6 +338,31 @@ pub struct DockAnchor {
 /// Shared between the Dock that publishes and the panel that follows.
 pub(crate) type DockAnchorCell = Arc<std::sync::Mutex<Option<DockAnchor>>>;
 
+/// The kind of folder surface that is retracting. The release phase is shared,
+/// but the two layouts use different close curves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderCloseKind {
+    Fan,
+    Popup,
+}
+
+/// A folder surface began retracting. The Dock releases the magnifier pin and
+/// waits `FOLDER_CLOSE_RELEASE` before the tile crossfades its open control
+/// into the resting folder icon; the folder view uses the same start instant
+/// and curve so both phases line up.
+#[derive(Clone, Debug)]
+pub struct FolderClose {
+    pub output: String,
+    pub root: PathBuf,
+    pub kind: FolderCloseKind,
+    /// How long the Dock needs to release a pinned magnifier before the fade.
+    /// Zero when magnification is off and the tile was never enlarged.
+    pub release: Duration,
+    pub started: Instant,
+}
+
+pub(crate) type FolderCloseCell = Arc<std::sync::Mutex<Option<FolderClose>>>;
+
 #[derive(Clone)]
 pub struct ViewState {
     pub prefs: Preferences,
@@ -428,6 +461,8 @@ pub struct ViewState {
     /// The Dock's live tile rectangle for the open popup. Shared with the Dock
     /// view, so updates do not rebuild this snapshot on every animation frame.
     pub(crate) dock_anchor: DockAnchorCell,
+    /// The folder surface currently retracting, if any.
+    pub(crate) folder_close: FolderCloseCell,
     dock_apps: Arc<Vec<DockApp>>,
 }
 impl ViewState {
@@ -458,6 +493,10 @@ impl ViewState {
         if anchor.as_ref().is_some_and(|anchor| anchor.output == output) {
             *anchor = None;
         }
+    }
+    /// The folder surface currently retracting, if any.
+    pub(crate) fn folder_close(&self) -> Option<FolderClose> {
+        self.folder_close.lock().unwrap().clone()
     }
 }
 struct OutputViews {
@@ -596,6 +635,9 @@ pub struct Host {
     /// Shared with every view: the Dock's live tile rectangle for the open
     /// popup, published per animation frame instead of via snapshots.
     dock_anchor: DockAnchorCell,
+    /// The folder surface currently retracting, shared with the Dock so both
+    /// sides run the same release + crossfade timeline.
+    folder_close: FolderCloseCell,
     /// The window that held the keyboard before the modal dialog appeared.
     auth_return: Option<WindowHandle<ShellView>>,
     /// The monitor whose surface dispatched the action currently being
@@ -758,6 +800,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 dock_hover_tile: false,
                 dock_recents: Arc::new(Vec::new()),
                 dock_anchor: Arc::new(std::sync::Mutex::new(None)),
+                folder_close: Arc::new(std::sync::Mutex::new(None)),
                 auth_return: None,
                 dispatch_output: None,
                 exiting: None,
@@ -959,6 +1002,7 @@ impl Host {
             dock_hover_tile: self.dock_hover_tile,
             dock_recents: self.dock_recents.clone(),
             dock_anchor: self.dock_anchor.clone(),
+            folder_close: self.folder_close.clone(),
             dock_apps: self.dock_apps_arc(),
         }
     }
@@ -2026,6 +2070,32 @@ impl Host {
                 self.close(cx);
                 let _ = self.backend.send(backend::Command::EmptyTrash);
             }
+            Action::FolderClosing {
+                output,
+                root,
+                kind,
+                started,
+            } => {
+                // A late action must not start a retract for a surface that is
+                // already gone or replaced.
+                if !matches!(&self.panel, Some(Panel::DockFolder { root: panel_root }) if panel_root == &root)
+                    || self.panel_output.as_deref() != Some(output.as_str())
+                {
+                    return;
+                }
+                self.folder_close.lock().unwrap().replace(FolderClose {
+                    output,
+                    root,
+                    kind,
+                    release: if self.prefs.magnification {
+                        panels::FOLDER_CLOSE_RELEASE
+                    } else {
+                        Duration::ZERO
+                    },
+                    started,
+                });
+                self.changed(cx);
+            }
             Action::TrayExpand(open) => {
                 self.tray_expanded = open;
                 self.changed(cx);
@@ -2696,6 +2766,9 @@ impl Host {
     /// A folder zoom-out runs 260ms and must visibly reach the Dock icon and
     /// rest there for a beat before the surface is released.
     const FOLDER_POPUP_EXIT: Duration = Duration::from_millis(320);
+    /// A folder popup first waits out the 260ms magnifier release, then runs
+    /// its 260ms zoom and settles before the surface is released.
+    const FOLDER_CLOSE_EXIT: Duration = Duration::from_millis(580);
     /// The launcher presentation is one component: a change only touches the
     /// launcher, and only while it is open. Everything else keeps its window.
     fn reopen_launcher(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2715,13 +2788,39 @@ impl Host {
         // A fading bar popup repaints and rides out before its surface is
         // released; a grid/list folder does the same with its zoom back onto
         // the Dock tile. Everything else dismisses right away.
+        let mut folder_close_started = false;
         let folder_zoom_out = match self.panel.as_ref() {
             Some(Panel::DockOverflow { .. }) if !cfg!(test) => true,
             Some(Panel::DockFolder { root }) if !cfg!(test) => {
-                panels::resolved_folder_layout(&self.snapshot(), root) != FolderLayout::Fan
+                if panels::resolved_folder_layout(&self.snapshot(), root) != FolderLayout::Fan {
+                    if !self.prefs.reduce_motion {
+                        if let Some(output) = self.panel_output.clone() {
+                            self.folder_close.lock().unwrap().replace(FolderClose {
+                                output,
+                                root: root.clone(),
+                                kind: FolderCloseKind::Popup,
+                                release: if self.prefs.magnification {
+                                    panels::FOLDER_CLOSE_RELEASE
+                                } else {
+                                    Duration::ZERO
+                                },
+                                started: Instant::now(),
+                            });
+                            folder_close_started = true;
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
             }
             _ => false,
         };
+        if folder_close_started {
+            // Publish the retract to the Dock before the popup starts to
+            // shrink: it releases the magnifier pin and crossfades the tile.
+            self.changed(cx);
+        }
         let hover_preview_exit = !cfg!(test)
             && self.dock_hover_popup
             && matches!(self.panel.as_ref(), Some(Panel::Dock(_)));
@@ -2747,6 +2846,7 @@ impl Host {
             self.panel = None;
             self.panel_output = None;
             self.dock_anchor.lock().unwrap().take();
+            self.folder_close.lock().unwrap().take();
             self.sync_dock_thumbnails(cx);
             self.folder_drag_layer = false;
             self.tray_menu.clear();
@@ -2771,7 +2871,13 @@ impl Host {
         self.exiting = Some(window);
         cx.notify();
         let wait = if folder_zoom_out {
-            Self::FOLDER_POPUP_EXIT
+            if matches!(self.panel, Some(Panel::DockFolder { .. }))
+                && self.prefs.magnification
+            {
+                Self::FOLDER_CLOSE_EXIT
+            } else {
+                Self::FOLDER_POPUP_EXIT
+            }
         } else {
             Self::POPUP_EXIT
         };
@@ -2793,6 +2899,7 @@ impl Host {
         self.panel = None;
         self.panel_output = None;
         self.dock_anchor.lock().unwrap().take();
+        self.folder_close.lock().unwrap().take();
         self.dock_recents = Arc::new(Vec::new());
         self.folder_drag_layer = false;
         self.tray_menu.clear();
@@ -2893,6 +3000,7 @@ impl Host {
         self.panel = None;
         self.panel_output = None;
         self.dock_anchor.lock().unwrap().take();
+        self.folder_close.lock().unwrap().take();
         self.dock_hover_popup = false;
         self.dock_hover_tile = false;
         self.dock_recents = Arc::new(Vec::new());
@@ -3072,6 +3180,7 @@ impl Host {
                 self.dock_hover_popup = false;
                 self.dock_hover_tile = false;
                 self.dock_anchor.lock().unwrap().take();
+                self.folder_close.lock().unwrap().take();
                 self.clear_thumbnail_targets(cx);
                 self.clear_thumbnail_images(cx);
             }

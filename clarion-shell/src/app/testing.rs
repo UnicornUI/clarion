@@ -85,6 +85,7 @@ pub(crate) fn test_host(
         dock_hover_tile: false,
         dock_recents: Arc::new(Vec::new()),
         dock_anchor: Arc::new(std::sync::Mutex::new(None)),
+        folder_close: Arc::new(std::sync::Mutex::new(None)),
         dispatch_output: None,
         exiting: None,
         exit_generation: 0,

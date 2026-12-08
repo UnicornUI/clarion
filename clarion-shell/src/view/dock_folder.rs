@@ -897,7 +897,24 @@ impl ShellView {
             self.invoke(Action::Close, cx);
             return;
         }
-        self.folder_fan_closing = Some(std::time::Instant::now());
+        let Some(Panel::DockFolder { root }) = self.state.panel.clone() else {
+            self.invoke(Action::Close, cx);
+            return;
+        };
+        let started = std::time::Instant::now();
+        self.folder_fan_closing = Some(started);
+        // Share the exact start instant with the Dock so its tile releases the
+        // magnifier first and only then crossfades the open control back into
+        // the folder icon, on the same curve as the fan.
+        self.invoke(
+            Action::FolderClosing {
+                output: self.output.clone(),
+                root,
+                kind: crate::app::FolderCloseKind::Fan,
+                started,
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -1080,7 +1097,20 @@ impl ShellView {
             if cfg!(test) || host.prefs.reduce_motion {
                 (0., 0., false)
             } else {
-                fan_close_progress(started.elapsed())
+                let release = if host.prefs.magnification {
+                    crate::app::panels::FOLDER_CLOSE_RELEASE
+                } else {
+                    std::time::Duration::ZERO
+                };
+                let elapsed = started.elapsed();
+                if elapsed < release {
+                    // The Dock is still releasing the magnifier and returning
+                    // the tile to its resting size. Hold the fully-open pose
+                    // until that settles, then fold and fade the fan.
+                    (1., 1., true)
+                } else {
+                    fan_close_progress(elapsed - release)
+                }
             }
         } else if cfg!(test) || host.prefs.reduce_motion {
             (1., 1., false)
