@@ -1259,6 +1259,47 @@ fn an_open_dock_menu_publishes_the_live_magnified_tile(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_popup_opens_on_the_fully_magnified_tile(cx: &mut TestAppContext) {
+    let mut fixture = Fixture::new(cx, false);
+    let idle = fixture
+        .visual
+        .debug_bounds(APP_SELECTOR)
+        .expect("the app tile is painted");
+    fixture
+        .visual
+        .simulate_mouse_move(idle.center(), None, Modifiers::default());
+    // Stop while the magnifier is still mid-spring, so the popup would inherit
+    // a partial tile if it did not snap.
+    fixture.advance_motion(Duration::from_millis(20));
+    let partial = fixture
+        .visual
+        .debug_bounds(APP_SELECTOR)
+        .expect("the app tile is painted");
+    assert!(
+        partial.size.width < px(76.8) - px(1.),
+        "the test needs a partial magnifier: {:?}",
+        partial.size
+    );
+
+    fixture
+        .visual
+        .simulate_mouse_down(partial.center(), MouseButton::Right, Modifiers::default());
+    fixture
+        .visual
+        .simulate_mouse_up(partial.center(), MouseButton::Right, Modifiers::default());
+    fixture.visual.run_until_parked();
+    let anchor = fixture
+        .view
+        .read_with(&fixture.visual, |view, _| view.state.dock_anchor())
+        .expect("the Dock publishes its live tile");
+    assert!(
+        (f32::from(anchor.rect.size.width) - 76.8).abs() < 1.,
+        "the popup starts on the maximum tile, not the partial hover: {:?}",
+        anchor.rect.size
+    );
+}
+
+#[gpui::test]
 fn dropping_a_folder_on_trash_does_not_pin_it(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let folder = directory.path().join("Pinned");

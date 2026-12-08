@@ -2980,8 +2980,21 @@ impl Host {
         let view = self.outputs.get(&output);
         let display = view.map(|v| v.display);
         let (w, h) = view.map(|v| (v.width, v.height)).unwrap_or((1200., 800.));
+        let state = Arc::new(self.snapshot());
+        // The Dock will snap its magnifier to the maximum when it sees the new
+        // panel, but the panel's first paint must not wait for that frame: seed
+        // the shared anchor with the same fully magnified rectangle now.
+        if let Some(anchor) = panels::pinned_dock_anchor(
+            &state,
+            self.panel.as_ref().unwrap(),
+            &output,
+            w,
+            h,
+        ) {
+            *self.dock_anchor.lock().unwrap() = Some(anchor);
+        }
         let kind = Surface::Panel;
-        let placement = panels::placement(&self.snapshot(), self.panel.as_ref().unwrap(), w, h);
+        let placement = panels::placement(&state, self.panel.as_ref().unwrap(), w, h);
         let bounds = if placement.normal {
             Bounds::centered(display, placement.bounds.size, cx)
         } else {
@@ -3011,7 +3024,6 @@ impl Host {
             options.app_id = Some("io.github.clarion.DesktopPreferences".into());
         }
         let host = cx.entity();
-        let state = Arc::new(self.snapshot());
         match cx.open_window(options, move |window, cx| {
             if placement.normal {
                 window.set_window_title("桌面与程序坞");

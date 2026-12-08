@@ -338,6 +338,10 @@ pub(super) struct DockViewMotion {
     pub(super) epoch: std::time::Instant,
     pub(super) hovered: bool,
     pub(super) pointer_target: Option<f32>,
+    /// The slot the open popup pins. A transition from `None`/another slot to
+    /// this slot snaps the magnifier to its maximum before the first popup
+    /// frame, so the card never rides a growth animation.
+    pub(super) pinned_slot: Option<usize>,
     /// The last animation-clock sample. A long frame gap (display wake, GPU
     /// hitch) is clamped so the springs do not fast-forward to their target in
     /// one visible frame.
@@ -584,6 +588,7 @@ impl DockViewMotion {
             epoch: std::time::Instant::now(),
             hovered: false,
             pointer_target: None,
+            pinned_slot: None,
             last_animation: None,
             last_raw: None,
             last_strength: 0.,
@@ -1434,10 +1439,31 @@ impl ShellView {
                 .get(slot)
                 .map(|sample| sample.origin_main + sample.size / 2.)
         });
-        // A real pointer target (a drag over the row, or a hover that still
-        // reaches this surface) wins; otherwise a popup pins the slot it points
-        // at so the icon stays under its card while the overlay owns the pointer.
-        let pointer_target = self.dock_motion.pointer_target.or(anchored_target);
+        // A popup that just appeared must start on the fully magnified tile.
+        // Retargeting the springs from the hover position made the icon — and
+        // the card following it — get pulled to the final size after the
+        // popup was already visible.
+        let popup_opened = anchor_slot.is_some() && self.dock_motion.pinned_slot != anchor_slot;
+        self.dock_motion.pinned_slot = anchor_slot;
+        if popup_opened && host.prefs.magnification && !host.prefs.reduce_motion {
+            if let Some(target) = anchored_target {
+                self.dock_motion.pointer.snap(target);
+                self.dock_motion.strength.snap(1.);
+                self.dock_motion.last_strength = 1.;
+            }
+        }
+        // A real drag over the row keeps following the pointer. Without one,
+        // an open popup pins its slot at maximum from the first frame, instead
+        // of inheriting whatever partial hover magnification was on screen and
+        // then being pulled to full size after the card appeared.
+        let dragging = cx.has_active_drag()
+            || self.dock_motion.drag.is_some()
+            || self.dock_motion.folder_drag.is_some();
+        let pointer_target = if anchor_slot.is_some() && !dragging {
+            anchored_target.or(self.dock_motion.pointer_target)
+        } else {
+            self.dock_motion.pointer_target.or(anchored_target)
+        };
         // An external file drag delivers pointer moves without a normal hover
         // enter event. The pointer target is the authoritative signal that an
         // icon is being pointed at, whether by the mouse or by a dragged file.

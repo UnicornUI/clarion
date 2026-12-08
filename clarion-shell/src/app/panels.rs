@@ -437,6 +437,51 @@ fn idle_dock_tile(
     idle_dock_tile_slot(state, &metrics, slot, w, h)
 }
 
+/// The fully magnified rectangle a Dock popup should use on its first frame.
+/// The Dock snaps its own springs to the same rect when the popup opens; doing
+/// it here as well means the card never paints at the resting slot for one
+/// frame and then jumps to its final place.
+pub(crate) fn pinned_dock_anchor(
+    state: &ViewState,
+    panel: &Panel,
+    output: &str,
+    w: f32,
+    h: f32,
+) -> Option<DockAnchor> {
+    if !state.prefs.magnification || state.prefs.reduce_motion {
+        return None;
+    }
+    let apps = state.dock_apps();
+    let metrics = dock_metrics(state, &apps, w, h);
+    let slot = dock_panel_slot_for(state, &apps, &metrics, panel)?;
+    let target = metrics
+        .samples(None, 0.)
+        .get(slot)
+        .map(|sample| sample.origin_main + sample.size / 2.)?;
+    let sample = *metrics.samples(Some(target), 1.).get(slot)?;
+    let (surface_x, surface_y) = dock_surface_origin(state, &metrics, w, h);
+    let (local_x, local_y) = match state.prefs.dock_position {
+        DockPosition::Bottom => (
+            sample.origin_main,
+            metrics.cross_padding + metrics.inset - sample.lift,
+        ),
+        DockPosition::Left => (metrics.inset, sample.origin_main),
+        DockPosition::Right => (
+            metrics.cross_padding + metrics.inset - sample.lift,
+            sample.origin_main,
+        ),
+    };
+    Some(DockAnchor {
+        output: output.to_owned(),
+        panel: panel.clone(),
+        rect: Bounds::new(
+            point(px(surface_x + local_x), px(surface_y + local_y)),
+            size(px(sample.size), px(sample.size)),
+        ),
+        animating: false,
+    })
+}
+
 fn idle_dock_tile_slot(
     state: &ViewState,
     metrics: &crate::dock_motion::DockMetrics,
