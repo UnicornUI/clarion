@@ -1139,7 +1139,8 @@ impl ShellView {
         })
         .detach();
     }
-    pub fn focus(&self, window: &mut Window, cx: &App) {
+    /// The handle this surface focuses when it opens.
+    pub fn focus_target(&self, cx: &App) -> FocusHandle {
         let palette_field = (matches!(self.state.panel, Some(Panel::Apps | Panel::Spotlight))
             && !matches!(
                 self.kind,
@@ -1147,10 +1148,14 @@ impl ShellView {
             ))
             || matches!(self.state.panel, Some(Panel::OpenWith { .. }));
         if palette_field || matches!(self.kind, Surface::Auth) {
-            window.focus(&self.input.focus_handle(cx));
+            self.input.focus_handle(cx)
         } else {
-            window.focus(&self.focus);
+            self.focus.clone()
         }
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus_target(cx).focus(window, cx);
     }
     /// Submit the secure field. The host owns the request cookie, so the view
     /// only hands over the secret and clears the field before the next frame.
@@ -2636,6 +2641,7 @@ impl ShellView {
                         .h(px(icon))
                         .rounded(px(icon * 0.24))
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: rgba(0x00000052).into(),
                             offset: point(px(0.), px(6.)),
                             blur_radius: px(14.),
@@ -4383,18 +4389,6 @@ impl Render for ShellView {
             }
             window.set_input_region(Some(&regions));
         }
-        if self.native_drag {
-            // The platform reports the end of the drag the popup started: the
-            // surface has to give the keyboard back and close like any other
-            // one-shot panel, otherwise the drop target stays unfocused.
-            let view = cx.entity().downgrade();
-            window.on_mouse_event(
-                move |_: &FileDragEndedEvent, _: DispatchPhase, window, cx| {
-                    view.update(cx, |this, cx| this.finish_native_drag(window, cx))
-                        .ok();
-                },
-            );
-        }
         let surface = div()
             .id("clarion-surface")
             .size_full()
@@ -4402,6 +4396,12 @@ impl Render for ShellView {
             .text_color(p.fg)
             .key_context("ClarionPanel")
             .track_focus(&self.focus)
+            // The platform reports the end of the drag the popup started: the
+            // surface has to give the keyboard back and close like any other
+            // one-shot panel, otherwise the drop target stays unfocused.
+            .on_file_drop_ended(cx.listener(|this, _: &FileDropEvent, window, cx| {
+                this.finish_native_drag(window, cx);
+            }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if this.folder_drag_layer {
                     this.forward_drag_move(event.position, event.modifiers, window, cx);

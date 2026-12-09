@@ -8,10 +8,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{ensure, Context, Result};
+use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgb, size, App, AppContext, Application, Bounds, Context as UiContext, IntoElement,
-    LayerShellAnchor, LayerShellKeyboardInteractivity, LayerShellLayer, LayerShellOptions,
+    div, px, rgb, size, App, AppContext, Bounds, Context as UiContext, IntoElement,
     PathPromptOptions, Render, Window, WindowBounds, WindowKind, WindowOptions,
 };
 use zbus::interface;
@@ -148,35 +148,35 @@ fn run_probe(root: PathBuf, layer: bool) -> Result<()> {
     let kind = if layer { "layer" } else { "toplevel" };
     let report = root.join(format!("{kind}-probe.json"));
     let report_for_ui = report.clone();
-    Application::new().run(move |cx: &mut App| {
+    gpui_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(420.), px(240.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             kind: if layer { WindowKind::LayerShell(LayerShellOptions {
-                namespace: "clarion-panel", layer: LayerShellLayer::Overlay,
-                anchor: LayerShellAnchor::default(), keyboard_interactivity: LayerShellKeyboardInteractivity::Exclusive,
-                keep_alive: true, ..Default::default()
+                namespace: "clarion-panel".into(), layer: Layer::Overlay,
+                anchor: Anchor::empty(), keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                ..Default::default()
             }) } else { WindowKind::Normal },
             app_id: Some("io.github.clarion.PortalProbe".into()),
             ..Default::default()
         };
-        let window = cx.open_window(options, |_, cx| cx.new(|_| Probe)).unwrap();
+        let window = cx.open_window_sync(options, |_, cx| cx.new(|_| Probe)).unwrap();
         cx.spawn(async move |cx| {
             let result: Result<serde_json::Value> = async {
                 let deadline = Instant::now() + Duration::from_secs(20);
                 loop {
-                    let focused = cx.update(|cx| cx.active_window().is_some_and(|active| active.window_id() == window.window_id()))?;
+                    let focused = cx.update(|cx| cx.active_window().is_some_and(|active| active.window_id() == window.window_id()));
                     if focused { break; }
                     ensure!(Instant::now() < deadline, "private {kind} window did not receive real keyboard focus");
                     cx.background_executor().timer(Duration::from_millis(50)).await;
                 }
                 fs::write(root.join(format!("{kind}-focused")), b"keyboard focus confirmed")?;
-                let response = cx.update(|cx| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Private chooser probe".into()) }))?;
+                let response = cx.update(|cx| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Private chooser probe".into()) }));
                 let selected = response.await.context("chooser response channel closed")??;
                 ensure!(selected.is_none(), "fake chooser must cancel");
-                cx.update(|cx| window.update(cx, |_, window, _| window.refresh()))??;
+                cx.update(|cx| window.update(cx, |_, window, _| window.refresh()))?;
                 cx.background_executor().timer(Duration::from_millis(180)).await;
-                let focused_after = cx.update(|cx| cx.active_window().is_some_and(|active| active.window_id() == window.window_id()))?;
+                let focused_after = cx.update(|cx| cx.active_window().is_some_and(|active| active.window_id() == window.window_id()));
                 ensure!(focused_after, "window connection/focus was lost after chooser");
                 Ok(serde_json::json!({"passed":true,"kind":kind,"focusedBefore":true,"focusedAfter":focused_after,"cancelled":true}))
             }.await;

@@ -1,3 +1,6 @@
+# Prepared upstream sources (scripts/prepare-gpui.py)
+/.gpui-src/
+
 # Build artifacts
 /target
 target/

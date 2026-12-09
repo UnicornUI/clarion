@@ -18,6 +18,7 @@
           fontconfig,
           freetype,
           glib,
+          fetchurl,
           libGL,
           libdisplay-info_0_3,
           libinput,
@@ -41,7 +42,12 @@
           withScreencastSupport ? true,
           withDinit ? false,
         }:
-
+        let
+          gpuiTarball = fetchurl {
+            url = "https://codeload.github.com/zed-industries/gpui/tar.gz/16411329f780092340c6138b9104502be0b021ca";
+            hash = "sha256-uCSqWgqZv4pzFCEk+GezDevhHNWDMSNiiZzML3Js9Ko=";
+          };
+        in
         rustPlatform.buildRustPackage {
           pname = "clarion";
           version = revision;
@@ -51,28 +57,23 @@
             fileset = lib.fileset.unions [
               ./build.rs
               ./clarion-config
-              ./clarion-core
-              ./clarion-motion
-              ./clarion-timing
-              ./clarion-scene
-              ./clarion-ipc
-              ./clarion-preferences
-              ./clarion-settings-core
               ./clarion-settings
-              ./clarion-launcher
               ./clarion-shell
               ./clarion-visual-tests
+              ./crates
               ./resources
               ./src
               ./third_party/smithay
               ./third_party/gpui
-              ./third_party/blade-graphics
+              ./scripts/prepare-gpui.py
               ./Cargo.toml
               ./Cargo.lock
             ];
           };
 
           postPatch = ''
+            install -Dm644 ${gpuiTarball} target/gpui-download/gpui-16411329f780092340c6138b9104502be0b021ca.tar.gz
+            python3 scripts/prepare-gpui.py
             patchShebangs resources/clarion-session
             substituteInPlace resources/clarion.desktop \
               --replace-fail 'Exec=clarion-session' "Exec=$out/bin/clarion-session"
@@ -90,6 +91,8 @@
 
           nativeBuildInputs = [
             rustPlatform.bindgenHook
+            git
+            python3
             pkg-config
             installShellFiles
             makeWrapper
@@ -251,6 +254,7 @@
                 cargo
                 clippy
                 cargo-insta
+                python3
                 ;
               inherit rustfmt';
             };

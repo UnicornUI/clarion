@@ -1,0 +1,111 @@
+From 3efff3fc87bfb4ae53902f9c6ef73644ae9181a2 Mon Sep 17 00:00:00 2001
+From: ancion <ancion@github.com>
+Date: Wed, 9 Dec 2026 22:55:16 +0800
+Subject: [PATCH] feat(wayland): add an independent glass/frost region
+
+Allow a client to name the surface-local rectangles the compositor should
+blur, independently of the input region. This lets a panel keep lifted or
+detached controls clickable without smearing the backdrop behind them.
+
+The region defaults to the existing rounded window shape, so current callers
+are unchanged. Implemented for the Wayland backend; other platforms keep the
+no-op default.
+
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 1e49f55..7c3b3f1 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1484,6 +1484,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     #[cfg(all(target_os = "linux", feature = "wayland"))]
+     fn set_exclusive_edge(&self, _edge: layer_shell::Anchor) {}
+     fn set_input_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
++    /// Surface-local rectangles the compositor should frost. `None` falls
++    /// back to the whole rounded window, keeping callers that only set the
++    /// input region unchanged.
++    fn set_glass_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
+     fn window_decorations(&self) -> Decorations {
+         Decorations::Server
+     }
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index f9906ce..4a3b4e6 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -3177,6 +3177,15 @@ impl Window {
+         self.platform_window.set_input_region(region);
+     }
+ 
++    /// Set the surface-local rectangles the compositor should frost.
++    ///
++    /// This is independent of [`Self::set_input_region`], so a panel can keep
++    /// lifted or detached controls clickable without smearing the backdrop
++    /// behind them. `None` restores the default rounded window shape.
++    pub fn set_glass_region(&self, region: Option<&[Bounds<Pixels>]>) {
++        self.platform_window.set_glass_region(region);
++    }
++
+     /// Return the `WindowBounds` to indicate that how a window should be opened
+     /// after it has been closed
+     pub fn window_bounds(&self) -> WindowBounds {
+diff --git a/crates/gpui_linux/src/linux/wayland/window.rs b/crates/gpui_linux/src/linux/wayland/window.rs
+index 461bc8d..1426bd5 100644
+--- a/crates/gpui_linux/src/linux/wayland/window.rs
++++ b/crates/gpui_linux/src/linux/wayland/window.rs
+@@ -128,6 +128,8 @@ pub struct WaylandWindowState {
+     input_handler: Option<PlatformInputHandler>,
+     decorations: WindowDecorations,
+     background_appearance: WindowBackgroundAppearance,
++    /// Surface-local rectangles to frost instead of the whole rounded window.
++    glass_region: Option<Vec<Bounds<Pixels>>>,
+     fullscreen: bool,
+     maximized: bool,
+     /// `Hidden` while the `xdg_toplevel` `suspended` state (xdg-shell v6) is set.
+@@ -633,6 +635,7 @@ impl WaylandWindowState {
+             input_handler: None,
+             decorations: WindowDecorations::Client,
+             background_appearance: WindowBackgroundAppearance::Opaque,
++            glass_region: None,
+             fullscreen: false,
+             maximized: false,
+             visibility: WindowVisibility::Visible,
+@@ -2220,6 +2223,13 @@ impl PlatformWindow for WaylandWindow {
+         state.surface.commit();
+     }
+ 
++    fn set_glass_region(&self, region: Option<&[Bounds<Pixels>]>) {
++        let mut state = self.borrow_mut();
++        state.glass_region = region.map(|rects| rects.to_vec());
++        update_window(state);
++        self.0.request_redraw();
++    }
++
+     fn window_decorations(&self) -> Decorations {
+         let state = self.borrow();
+         match state.decorations {
+@@ -2536,9 +2546,21 @@ fn update_window(mut state: RefMut<WaylandWindowState>) {
+                 state.background_effects = Some(background_effects);
+             }
+ 
+-            add_rounded_rect(area, state.client_corner_radii, |x, y, width, height| {
+-                region.add(x, y, width, height);
+-            });
++            if let Some(rects) = state.glass_region.clone() {
++                for rect in rects {
++                    let rect = rect.map(|pixels| f32::from(pixels) as i32);
++                    region.add(
++                        rect.origin.x,
++                        rect.origin.y,
++                        rect.size.width,
++                        rect.size.height,
++                    );
++                }
++            } else {
++                add_rounded_rect(area, state.client_corner_radii, |x, y, width, height| {
++                    region.add(x, y, width, height);
++                });
++            }
+ 
+             state
+                 .background_effects
+-- 
+2.56.1
+

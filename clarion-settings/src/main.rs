@@ -15,7 +15,7 @@ use clap::Parser;
 use std::borrow::Cow;
 
 use gpui::{
-    point, px, size, App, AppContext, Application, AssetSource, Bounds, SharedString,
+    point, px, size, App, AppContext, AssetSource, Bounds, SharedString,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 
@@ -57,7 +57,7 @@ fn main() -> anyhow::Result<()> {
     };
     // Keep the listener (and its lock) alive for the life of the process.
     std::mem::forget(instance);
-    Application::new()
+    gpui_platform::application()
         .with_assets(SettingsAssets)
         .run(move |cx: &mut App| {
             input::TextInput::bind_keys(cx);
@@ -77,7 +77,7 @@ fn main() -> anyhow::Result<()> {
                 window_decorations: Some(gpui::WindowDecorations::Client),
                 ..Default::default()
             };
-            if let Err(error) = cx.open_window(options, move |window, cx| {
+            if let Err(error) = cx.open_window_sync(options, move |window, cx| {
                 window.set_window_title("系统设置");
                 window.set_client_inset(px(0.));
                 let view = cx.new(SettingsApp::new);

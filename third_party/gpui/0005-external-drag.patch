@@ -1,0 +1,53 @@
+From 85d6ad7c4bc925c13e34f642cf23c015f206b7c1 Mon Sep 17 00:00:00 2001
+From: ancion <ancion@github.com>
+Date: Wed, 9 Dec 2026 22:55:16 +0800
+Subject: [PATCH] feat(window): expose native file drag start
+
+Make the existing platform hooks public via Window::can_start_external_drag
+and Window::start_external_drag. A view that owns a drag gesture (rather than
+letting on_drag promote it when the pointer leaves) can hand the file list to
+the platform directly. The source window receives FileDropEvent::Ended when
+the session finishes.
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index f9906ce..8e40e03 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -11,7 +11,8 @@ use crate::{
+     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
+     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
+     Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
+-    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
++    Edges, Effect, Entity, EntityId, EventEmitter, ExternalDragPayload, FileDropEvent, FontId,
++    Global, GlobalElementId,
+     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
+     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
+     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
+@@ -3697,6 +3698,24 @@ impl Window {
+         self.platform_window.start_window_move()
+     }
+ 
++    /// Whether the platform can start a native drag session from this window.
++    pub fn can_start_external_drag(&self) -> bool {
++        self.platform_window.can_start_external_drag()
++    }
++
++    /// Hand a file drag to the platform so the gesture continues into other
++    /// applications.
++    ///
++    /// Normally a drag started with [`InteractiveElement::on_drag`] is promoted
++    /// automatically once the pointer leaves the window. Call this when the
++    /// gesture is owned by the view instead, for example a native file drag
++    /// that begins on mouse-up. Returns `true` when the platform accepted the
++    /// drag; the view then receives [`FileDropEvent::Ended`] when the session
++    /// finishes.
++    pub fn start_external_drag(&mut self, payload: &ExternalDragPayload) -> bool {
++        self.platform_window.start_external_drag(payload)
++    }
++
+     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
+     pub fn set_client_inset(&mut self, inset: Pixels) {
+         self.client_inset = Some(inset);
+-- 
+2.56.1
+

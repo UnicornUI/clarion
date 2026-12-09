@@ -27,8 +27,7 @@ use gpui::prelude::*;
 use gpui::{
     div, fill, img, linear_color_stop, linear_gradient, point, px, rgb, rgba, size, AnyElement,
     AnyWindowHandle, App, Background, Bounds, BoxShadow, Context, Entity, FocusHandle, FontWeight,
-    Hsla, Image, ImageFormat, ImageSource, LayerShellAnchor, LayerShellKeyboardInteractivity,
-    LayerShellLayer, LayerShellMargins, LayerShellOptions, MouseButton, MouseMoveEvent, ObjectFit,
+    Hsla, Image, ImageFormat, ImageSource, MouseButton, MouseMoveEvent, ObjectFit,
     PathPromptOptions, Pixels, Point, Render, ScrollHandle, SharedString, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
@@ -1336,6 +1335,7 @@ impl Render for SettingsApp {
             .border_color(p.panel_border)
             .bg(p.chrome.opacity(0.10))
             .shadow(vec![BoxShadow {
+                inset: false,
                 color: p.shadow.opacity(0.55),
                 offset: point(px(0.), px(4.)),
                 blur_radius: px(18.),
@@ -1376,6 +1376,7 @@ impl Render for SettingsApp {
                         .border_color(p.search_border)
                         .bg(p.search_bg)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: p.shadow.opacity(0.5),
                             offset: point(px(0.), px(1.)),
                             blur_radius: px(3.),
@@ -1429,6 +1430,7 @@ impl Render for SettingsApp {
                     .border_1()
                     .border_color(p.control_border)
                     .shadow(vec![BoxShadow {
+                        inset: false,
                         color: p.shadow.opacity(0.5),
                         offset: point(px(0.), px(1.)),
                         blur_radius: px(6.),
@@ -1587,6 +1589,7 @@ impl Render for SettingsApp {
                             .border_color(p.control_border)
                             .bg(p.control)
                             .shadow(vec![BoxShadow {
+                                inset: false,
                                 color: p.shadow.opacity(0.7),
                                 offset: point(px(0.), px(10.)),
                                 blur_radius: px(28.),
@@ -1755,6 +1758,7 @@ impl Render for SettingsApp {
                         .border_color(p.control_border)
                         .bg(p.control)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: p.shadow.opacity(0.7),
                             offset: point(px(0.), px(10.)),
                             blur_radius: px(28.),
@@ -1919,6 +1923,7 @@ impl Render for SettingsApp {
                         .border_color(p.control_border)
                         .bg(p.control)
                         .shadow(vec![BoxShadow {
+                            inset: false,
                             color: p.shadow.opacity(0.7),
                             offset: point(px(0.), px(10.)),
                             blur_radius: px(28.),
@@ -2303,6 +2308,7 @@ impl Render for SettingsApp {
                     .border_color(p.panel_border)
                     .bg(p.chrome.opacity(0.98))
                     .shadow(vec![BoxShadow {
+                        inset: false,
                         color: p.shadow.opacity(0.6),
                         offset: point(px(0.), px(4.)),
                         blur_radius: px(14.),
@@ -2409,15 +2415,14 @@ fn open_dropdown_menu(
             size(px(output_width), px(output_height)),
         ))),
         titlebar: None,
-        kind: WindowKind::LayerShell(LayerShellOptions {
-            namespace: "clarion-settings-menu",
-            layer: LayerShellLayer::Overlay,
-            output: display_id,
-            anchor: LayerShellAnchor::ALL,
-            margins: LayerShellMargins::default(),
-            exclusive_zone: -1,
-            keyboard_interactivity: LayerShellKeyboardInteractivity::Exclusive,
-            keep_alive: false,
+        kind: WindowKind::LayerShell(gpui::layer_shell::LayerShellOptions {
+            namespace: "clarion-settings-menu".into(),
+            layer: gpui::layer_shell::Layer::Overlay,
+            anchor: gpui::layer_shell::Anchor::all(),
+            exclusive_zone: Some(px(-1.)),
+            exclusive_edge: None,
+            margin: None,
+            keyboard_interactivity: gpui::layer_shell::KeyboardInteractivity::Exclusive,
         }),
         display_id,
         is_movable: false,
@@ -2432,11 +2437,11 @@ fn open_dropdown_menu(
     let app = entity.downgrade();
     let main_handle = main_window.window_handle();
     let handle = cx
-        .open_window(options, move |window, cx| {
+        .open_window_sync(options, move |window, cx| {
             window.set_window_title("设置选项");
             let view = cx.new(|cx| MenuView::new(app, choices, selected, p, main_handle, card, cx));
             let focus = view.read(cx).focus.clone();
-            window.focus(&focus);
+            window.focus(&focus, cx);
             window.activate_window();
             view
         })
@@ -2532,6 +2537,7 @@ impl Render for MenuView {
             .border_color(p.control_border)
             .bg(p.control)
             .shadow(vec![BoxShadow {
+                inset: false,
                 color: p.shadow.opacity(0.65),
                 offset: point(px(0.), px(6.)),
                 blur_radius: px(20.),

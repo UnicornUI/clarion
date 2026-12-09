@@ -361,6 +361,10 @@ fn icon_fit(
 
 /// The image a native drag shows at the pointer: the entry's preview or type
 /// artwork, scaled to 64px and padded so the cursor does not cover it.
+///
+/// Kept while standalone GPUI grows drag-image support: the platform currently
+/// starts a native file drag without an icon surface.
+#[allow(dead_code)]
 pub(crate) fn drag_icon(
     path: Option<&Path>,
     is_dir: bool,
@@ -369,6 +373,7 @@ pub(crate) fn drag_icon(
     drag_icon_scoped(path, is_dir, tags, false)
 }
 
+#[allow(dead_code)]
 pub(crate) fn surface_drag_icon(
     path: Option<&Path>,
     is_dir: bool,
@@ -377,6 +382,7 @@ pub(crate) fn surface_drag_icon(
     drag_icon_scoped(path, is_dir, tags, true)
 }
 
+#[allow(dead_code)]
 fn drag_icon_scoped(
     path: Option<&Path>,
     is_dir: bool,

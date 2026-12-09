@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from GPUI 0.2.2 examples/input.rs (Zed Industries, Apache-2.0).
-// See third_party/gpui/LICENSE-APACHE for the upstream license.
+// See resources/licenses/gpui-LICENSE-APACHE for the upstream license.
 // This single-line input exercises GPUI's real text-input-v3 / IME path.
 
 use std::ops::Range;
@@ -12,7 +12,7 @@ use gpui::{
     ContentMask, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
     FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine, SharedString, Style,
-    TextRun, UTF16Selection, UnderlineStyle, Window,
+    TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -282,7 +282,7 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.is_selecting = true;
 
         if event.modifiers.shift {
@@ -611,14 +611,6 @@ struct SpikePrepaintState {
     horizontal_offset: Pixels,
 }
 
-impl IntoElement for SpikeTextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for SpikeTextElement {
     type RequestLayoutState = ();
     type PrepaintState = SpikePrepaintState;
@@ -801,7 +793,7 @@ impl Element for SpikeTextElement {
                 window.paint_quad(selection);
             }
             let origin = point(bounds.left() - prepaint.horizontal_offset, bounds.top());
-            let _ = line.paint(origin, window.line_height(), window, cx);
+            let _ = line.paint(origin, window.line_height(), TextAlign::Left, None, window, cx);
             if focus_handle.is_focused(window) {
                 if let Some(cursor) = prepaint.cursor.take() {
                     window.paint_quad(cursor);

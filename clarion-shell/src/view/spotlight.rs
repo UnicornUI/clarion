@@ -2249,7 +2249,7 @@ impl ShellView {
                 div()
                     .debug_selector(|| "spotlight-status-title".to_owned())
                     .min_w_0()
-                    .flex_shrink()
+                    .flex_shrink(1.)
                     .text_size(px(12.))
                     .text_color(p.fg)
                     .whitespace_nowrap()
@@ -2268,7 +2268,7 @@ impl ShellView {
                 div()
                     .debug_selector(|| "spotlight-status-detail".to_owned())
                     .min_w_0()
-                    .flex_shrink()
+                    .flex_shrink(1.)
                     .text_size(px(11.))
                     .text_color(p.muted)
                     .whitespace_nowrap()
@@ -4000,6 +4000,7 @@ impl ShellView {
                             .when(on, |track| track.justify_end())
                             .child(div().size(px(16.)).rounded_full().bg(rgb(0xffffff)).shadow(
                                 vec![BoxShadow {
+                                    inset: false,
                                     color: p.shadow.opacity(0.35),
                                     offset: point(px(0.), px(1.)),
                                     blur_radius: px(2.),

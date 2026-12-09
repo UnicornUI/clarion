@@ -1,0 +1,96 @@
+From dea754c5ff41356baa3d414f08e299b56886a591 Mon Sep 17 00:00:00 2001
+From: ancion <ancion@github.com>
+Date: Wed, 9 Dec 2026 22:55:15 +0800
+Subject: [PATCH] feat: support glyph-only text rotation
+
+Add Window::with_text_rotation, which rotates glyphs at paint time while the
+element's layout and hitbox stay axis aligned. This is useful for labels that
+follow a curve, such as the cards in a radial fan or a rotating dial.
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index f9906ce..420e424 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1537,6 +1537,8 @@ pub struct Window {
+     pub(crate) root: Option<AnyView>,
+     pub(crate) element_id_stack: ElementIdStack,
+     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
++    /// Rotation applied to painted glyphs, set by [`Window::with_text_rotation`].
++    pub(crate) text_rotation: Option<(Point<Pixels>, f32)>,
+     pub(crate) rendered_entity_stack: Vec<EntityId>,
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
+@@ -2745,6 +2747,7 @@ impl Window {
+             root: None,
+             element_id_stack: ElementIdStack::default(),
+             text_style_stack: Vec::new(),
++            text_rotation: None,
+             rendered_entity_stack: Vec::new(),
+             element_offset_stack: Vec::new(),
+             content_mask_stack: Vec::new(),
+@@ -4913,6 +4916,25 @@ impl Window {
+         );
+     }
+ 
++
++    /// Rotate text painted by `f` around `center` by `angle` radians.
++    ///
++    /// This rotates glyphs at paint time while the element's layout and hitbox
++    /// stay axis aligned. Useful for labels that follow a curve, such as the
++    /// cards in a radial fan. This method should only be called as part of
++    /// element drawing.
++    pub fn with_text_rotation<F, R>(&mut self, center: Point<Pixels>, angle: f32, f: F) -> R
++    where
++        F: FnOnce(&mut Self) -> R,
++    {
++        self.invalidator.debug_assert_paint_or_prepaint();
++        let previous = self.text_rotation;
++        self.text_rotation = Some((center, angle));
++        let result = f(self);
++        self.text_rotation = previous;
++        result
++    }
++
+     /// Push a text style onto the stack, and call a function with that style active.
+     /// Use [`Window::text_style`] to get the current, combined text style. This method
+     /// should only be called as part of element drawing.
+@@ -5716,6 +5738,18 @@ impl Window {
+                 size: tile.bounds.size.map(Into::into),
+             };
+             let content_mask = self.snapped_content_mask();
++            let transformation = if let Some((center, angle)) = self.text_rotation {
++                let center = point(
++                    ScaledPixels(center.x.0 * scale_factor),
++                    ScaledPixels(center.y.0 * scale_factor),
++                );
++                TransformationMatrix::unit()
++                    .translate(center)
++                    .rotate(crate::Radians(angle))
++                    .translate(point(ScaledPixels(-center.x.0), ScaledPixels(-center.y.0)))
++            } else {
++                TransformationMatrix::unit()
++            };
+ 
+             if subpixel_rendering {
+                 self.next_frame.scene.insert_primitive(SubpixelSprite {
+@@ -5725,7 +5759,7 @@ impl Window {
+                     content_mask,
+                     color: color.opacity(element_opacity),
+                     tile,
+-                    transformation: TransformationMatrix::unit(),
++                    transformation,
+                 });
+             } else {
+                 self.next_frame.scene.insert_primitive(MonochromeSprite {
+@@ -5735,7 +5769,7 @@ impl Window {
+                     content_mask,
+                     color: color.opacity(element_opacity),
+                     tile,
+-                    transformation: TransformationMatrix::unit(),
++                    transformation,
+                 });
+             }
+         }
+-- 
+2.56.1
+

@@ -1,0 +1,30 @@
+From a17853f32a332e17f223e45f44614cee5856c33b Mon Sep 17 00:00:00 2001
+From: ancion <ancion@github.com>
+Date: Wed, 9 Dec 2026 22:55:15 +0800
+Subject: [PATCH] feat(app): expose synchronous window creation
+
+Add a public App::open_window_sync for callers that cannot await the Task
+returned by open_window, for example action handlers that open a window and
+immediately use its handle.
+
+diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
+index 838cc40..37ca85c 100644
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -1783,7 +1783,12 @@ impl App {
+         })
+     }
+ 
+-    pub(crate) fn open_window_sync<V: 'static + Render>(
++    /// Open a window and wait until the platform has created it.
++    ///
++    /// Unlike [`Self::open_window`], this does not require a foreground
++    /// executor context: it creates the window synchronously and returns its
++    /// handle. Useful for callers that open windows from non-async code.
++    pub fn open_window_sync<V: 'static + Render>(
+         &mut self,
+         options: crate::WindowOptions,
+         build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+-- 
+2.56.1
+

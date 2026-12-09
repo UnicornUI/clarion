@@ -213,7 +213,8 @@ fn actual_hover_enlarges_bounded_icons_and_the_raised_pixels_remain_clickable(
     fixture.advance_motion(Duration::from_millis(250));
     let enlarged = fixture.bounds();
     assert!(enlarged.size.width > idle.size.width + px(15.));
-    assert!(enlarged.size.width <= px(48. * 1.6 + 0.01));
+    // Layout bounds snap to device pixels, so allow one logical pixel of rounding.
+    assert!(enlarged.size.width <= px(48. * 1.6 + 1.));
     let viewport = fixture.visual.update(|window, _| window.viewport_size());
     assert!(enlarged.left() >= px(0.) && enlarged.top() >= px(0.));
     assert!(enlarged.right() <= viewport.width && enlarged.bottom() <= viewport.height);
@@ -237,9 +238,13 @@ fn actual_hover_enlarges_bounded_icons_and_the_raised_pixels_remain_clickable(
         !fixture.animation_active(),
         "A settled pointer stops requesting animation frames"
     );
-    fixture
-        .visual
-        .simulate_mouse_move(point(px(-20.), px(-20.)), None, Modifiers::default());
+    // A pointer leaving the surface arrives as an exit event; a move outside
+    // the hitbox is not delivered to element listeners.
+    fixture.visual.simulate_event(MouseExitEvent {
+        position: raised,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
     fixture.advance_motion(Duration::from_secs(2));
     assert_eq!(fixture.bounds().size, idle.size);
     assert!(!fixture.animation_active());
@@ -1767,9 +1772,11 @@ fn hovering_a_tile_reveals_its_name_and_leaving_hides_it(cx: &mut TestAppContext
     assert!(tooltip.size.width > px(0.) && tooltip.size.height > px(0.));
     // The label stays inside the reserved band above the tray.
     assert!(tooltip.bottom() <= icon.top() + px(1.));
-    fixture
-        .visual
-        .simulate_mouse_move(point(px(-20.), px(-20.)), None, Modifiers::default());
+    fixture.visual.simulate_event(MouseExitEvent {
+        position: icon.center(),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
     fixture.visual.run_until_parked();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(view.dock_motion.tooltip_name.is_none());
@@ -2885,7 +2892,7 @@ fn hovering_without_thumbnails_shows_compact_window_cards_without_menu_actions(
 
 #[gpui::test]
 fn the_right_click_menu_opens_dock_settings(cx: &mut TestAppContext) {
-    let mut fixture = Fixture::new(cx, false);
+    let fixture = Fixture::new(cx, false);
     fixture.host.update(cx, |host, cx| {
         host.handle(Action::Panel(Panel::Dock(APP_ID.into())), cx);
     });

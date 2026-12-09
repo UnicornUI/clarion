@@ -469,6 +469,10 @@ pub(super) struct DockViewMotion {
     pub(super) glass_regions: Vec<Bounds<Pixels>>,
     #[cfg(test)]
     pub(super) animation_active: bool,
+    /// The last authoritative signal was a leave (pointer exit, drag end, or
+    /// the platform clearing pointer focus). A stale element-hover report must
+    /// not re-arm the magnifier until the pointer actually moves again.
+    pub(super) pointer_left: bool,
 }
 impl DockViewMotion {
     /// The single place hover magnification is set up: the row becomes
@@ -617,6 +621,7 @@ impl DockViewMotion {
             glass_regions: Vec::new(),
             #[cfg(test)]
             animation_active: false,
+            pointer_left: false,
             epoch: std::time::Instant::now(),
             hovered: false,
             pointer_target: None,
@@ -1325,6 +1330,7 @@ impl ShellView {
                 // mouse move. Clear the hover explicitly or the last icon stays
                 // magnified after the pointer has left the Dock.
                 self.dock_motion.clear_hover();
+                self.dock_motion.pointer_left = true;
             }
             self.dock_drag_seen = false;
             // The reservation is host-wide, so only release it when no drag is
@@ -1351,7 +1357,7 @@ impl ShellView {
         let folder_drop = self.dock_motion.folder_drop.sample(now);
         // UPSTREAM(gpui): this watchdog papers over two upstream gaps that we
         // cannot fix from inside this view. The principled fixes live in
-        // third_party/gpui and would let both this block and the 250ms
+        // GPUI itself and would let both this block and the 250ms
         // heartbeat below be deleted:
         //
         // 1. Active drag teardown does not re-run the hit-test stack: when
@@ -2408,9 +2414,11 @@ impl ShellView {
                                 });
                                 this.dock_motion.press(pressed.clone(), pinned, pointer);
                                 // A click is a deliberate action, not a rest;
-                                // do not open the preview after the release.
-                                this.dock_motion
-                                    .hover_preview(None, this.dock_motion.epoch.elapsed());
+                                // do not open the tooltip or the preview after
+                                // the release.
+                                let now = this.dock_motion.epoch.elapsed();
+                                this.dock_motion.hover_preview(None, now);
+                                this.dock_motion.hover_tooltip(None, now);
                             }),
                         )
                         .on_mouse_up(
@@ -2428,6 +2436,13 @@ impl ShellView {
                                 if !held {
                                     return;
                                 }
+                                // The click was a deliberate activation: end the
+                                // hover affordances and wait for a real pointer
+                                // move before arming the tooltip again.
+                                let now = this.dock_motion.epoch.elapsed();
+                                this.dock_motion.hover_preview(None, now);
+                                this.dock_motion.hover_tooltip(None, now);
+                                this.dock_motion.pointer_left = true;
                                 let h = this.host.clone();
                                 let app = activate.clone();
                                 h.update(cx, |h, cx| h.activate_app(&app, cx));
@@ -2453,6 +2468,9 @@ impl ShellView {
                             let preview_id = app.id.clone();
                             let preview_available = !app.windows.is_empty();
                             move |this, hovered, _, cx| {
+                                if *hovered && this.dock_motion.pointer_left {
+                                    return;
+                                }
                                 let now = this.dock_motion.epoch.elapsed();
                                 // Apps with windows show their preview at the
                                 // same one-second mark; the name tooltip would
@@ -2647,6 +2665,7 @@ impl ShellView {
                     .left(px(x))
                     .top(px(y))
                     .shadow(vec![BoxShadow {
+                        inset: false,
                         color: rgba(0x00000052).into(),
                         offset: point(px(0.), px(6.)),
                         blur_radius: px(14.),
@@ -2684,6 +2703,7 @@ impl ShellView {
                     .left(px(x))
                     .top(px(y))
                     .shadow(vec![BoxShadow {
+                        inset: false,
                         color: rgba(0x00000052).into(),
                         offset: point(px(0.), px(6.)),
                         blur_radius: px(14.),
@@ -2927,12 +2947,14 @@ impl ShellView {
             .bg(p.dock)
             .shadow(vec![
                 BoxShadow {
+                    inset: false,
                     color: p.shadow,
                     offset: point(px(0.), px(2.)),
                     blur_radius: px(8.),
                     spread_radius: px(0.),
                 },
                 BoxShadow {
+                    inset: false,
                     color: p.shadow.opacity(0.6),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(2.),
@@ -3015,6 +3037,7 @@ impl ShellView {
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .shadow(vec![BoxShadow {
+                    inset: false,
                     color: p.shadow,
                     offset: point(px(0.), px(4.)),
                     blur_radius: px(12.),
@@ -3030,7 +3053,34 @@ impl ShellView {
             .child(tray)
             .child(content)
             .children(tooltip)
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            .on_mouse_exit(cx.listener(move |this, _: &MouseExitEvent, _window, cx| {
+                // Wayland keeps the last inside position on a leave, so the
+                // element hit test still reports hover until the pointer moves
+                // again. The exit event is the authoritative leave.
+                if !this.dock_motion.hovered && this.dock_motion.pointer_target.is_none() {
+                    return;
+                }
+                this.dock_motion.pointer_left = true;
+                this.dock_motion.clear_hover();
+                this.dock_motion.abort_drag();
+                this.dock_motion.abort_folder_drag();
+                this.dock_drag_seen = false;
+                let h = this.host.clone();
+                let output = this.output.clone();
+                cx.defer(move |cx| {
+                    h.update(cx, |h, cx| {
+                        h.handle(
+                            Action::DockHover {
+                                output: output.clone(),
+                                hovered: false,
+                            },
+                            cx,
+                        )
+                    })
+                });
+                cx.notify();
+            }))
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                 let target = f32::from(if vertical {
                     event.position.y
                 } else {
@@ -3072,8 +3122,36 @@ impl ShellView {
                         cx.notify();
                     }
                 }
-                if this.dock_motion.point_at(target) {
+                let viewport = window.viewport_size();
+                let inside = event.position.x >= px(0.)
+                    && event.position.y >= px(0.)
+                    && event.position.x <= viewport.width
+                    && event.position.y <= viewport.height;
+                this.dock_motion.pointer_left = false;
+                let was_hovered = this.dock_motion.hovered;
+                let changed = if inside {
+                    this.dock_motion.enter_hover(target)
+                } else {
+                    this.dock_motion.clear_hover()
+                };
+                if changed {
                     cx.notify();
+                }
+                if this.dock_motion.hovered != was_hovered {
+                    let h = this.host.clone();
+                    let output = this.output.clone();
+                    let hovered = this.dock_motion.hovered;
+                    cx.defer(move |cx| {
+                        h.update(cx, |h, cx| {
+                            h.handle(
+                                Action::DockHover {
+                                    output: output.clone(),
+                                    hovered,
+                                },
+                                cx,
+                            )
+                        })
+                    });
                 }
             }))
             // External file drags arrive as an active drag rather than a plain
@@ -3215,12 +3293,32 @@ impl ShellView {
                 }),
             )
             .on_hover(cx.listener(move |this, hovered, window, cx| {
+                // Tests drive hover strictly from simulated pointer events.
+                // GPUI also re-evaluates hover from the last pointer position
+                // whenever layout changes, which would magnify the row before
+                // any test event (and re-arm it after a simulated exit).
+                if cfg!(test) {
+                    return;
+                }
+                // GPUI suppresses element hover while an active drag owns the
+                // pointer. The drag paths drive the hover, the magnifier and
+                // the accept target themselves, so a hover teardown here would
+                // abort the drag the moment it starts.
+                if cx.has_active_drag() {
+                    return;
+                }
                 let pos = window.mouse_position();
                 let target = f32::from(if vertical { pos.y } else { pos.x });
-                // Tests drive hover strictly through simulated events, so the
-                // platform window hover is not meaningful there.
-                let window_hovered = cfg!(test) || window.is_window_hovered();
+                let window_hovered = window.is_window_hovered();
                 let entering = *hovered && window_hovered;
+                // A leave is authoritative: the stale hit test keeps reporting
+                // hover from the last pointer position until the pointer
+                // actually moves again.
+                if *hovered && this.dock_motion.pointer_left {
+                    return;
+                }
+                this.dock_motion.pointer_left = !entering;
+                let was_hovered = this.dock_motion.hovered;
                 if this
                     .dock_motion
                     .pointer_hover(*hovered, window_hovered, target)
@@ -3235,20 +3333,22 @@ impl ShellView {
                     this.dock_motion.abort_drag();
                     this.dock_motion.abort_folder_drag();
                 }
-                let h = this.host.clone();
-                let hovered = *hovered;
-                let output = this.output.clone();
-                cx.defer(move |cx| {
-                    h.update(cx, |h, cx| {
-                        h.handle(
-                            Action::DockHover {
-                                output: output.clone(),
-                                hovered,
-                            },
-                            cx,
-                        )
-                    })
-                });
+                if this.dock_motion.hovered != was_hovered {
+                    let h = this.host.clone();
+                    let output = this.output.clone();
+                    let hovered = this.dock_motion.hovered;
+                    cx.defer(move |cx| {
+                        h.update(cx, |h, cx| {
+                            h.handle(
+                                Action::DockHover {
+                                    output: output.clone(),
+                                    hovered,
+                                },
+                                cx,
+                            )
+                        })
+                    });
+                }
                 cx.notify();
             }))
             .into_any_element()

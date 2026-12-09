@@ -108,6 +108,7 @@ pub fn card(body: impl IntoElement, p: Palette) -> impl IntoElement {
         .border_color(p.card_border)
         .bg(p.card)
         .shadow(vec![gpui::BoxShadow {
+            inset: false,
             color: p.shadow.opacity(0.14),
             offset: point(px(0.), px(1.)),
             blur_radius: px(14.),
@@ -236,6 +237,7 @@ pub fn toggle_state(
                 .rounded_full()
                 .bg(rgb(0xffffff))
                 .shadow(vec![gpui::BoxShadow {
+                    inset: false,
                     color: rgba(0x00000033).into(),
                     offset: point(px(0.), px(1.)),
                     blur_radius: px(2.),
@@ -322,10 +324,11 @@ pub fn slider(
                             point(x - px(10.), y - px(10.)),
                             size(px(20.), px(20.)),
                         );
-                        window.paint_shadows(
+                        window.paint_drop_shadows(
                             thumb,
                             gpui::Corners::all(px(10.)),
                             &[gpui::BoxShadow {
+                                inset: false,
                                 color: rgba(0x00000033).into(),
                                 offset: point(px(0.), px(1.)),
                                 blur_radius: px(3.),

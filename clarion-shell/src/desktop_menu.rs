@@ -856,6 +856,7 @@ impl DesktopMenuView {
             .border_1()
             .border_color(colors.line())
             .shadow(vec![BoxShadow {
+                inset: false,
                 color: colors.shadow(),
                 offset: point(px(0.), px(8.)),
                 blur_radius: px(24.),
@@ -920,6 +921,7 @@ impl Render for DesktopMenuView {
             .border_1()
             .border_color(colors.line())
             .shadow(vec![BoxShadow {
+                inset: false,
                 color: colors.shadow(),
                 offset: point(px(0.), px(8.)),
                 blur_radius: px(24.),

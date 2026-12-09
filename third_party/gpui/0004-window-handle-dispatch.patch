@@ -1,0 +1,35 @@
+From ebd9d2ae1051feb48e0d69cd1f304237b0c55547 Mon Sep 17 00:00:00 2001
+From: ancion <ancion@github.com>
+Date: Wed, 9 Dec 2026 22:55:15 +0800
+Subject: [PATCH] feat(window): let WindowHandle dispatch platform events
+
+Forward a synthetic PlatformInput into a window without borrowing its root
+view. Callers use this to forward drag/pointer events between cooperating
+surfaces, where updating the root view first would conflict with an active
+update.
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index f9906ce..7e59f34 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -8464,6 +8464,17 @@ impl<V: 'static + Render> WindowHandle<V> {
+         })?
+     }
+ 
++    /// Dispatches a platform event to this window without updating its root
++    /// view.
++    ///
++    /// This is useful when the event's listeners themselves need to update the
++    /// root view, which would conflict with an active root-view update.
++    pub fn dispatch_event(&self, event: PlatformInput, cx: &mut App) -> Result<()> {
++        cx.update_window(self.any_handle, |_, window, cx| {
++            window.dispatch_event(event, cx);
++        })
++    }
++
+     /// Read the root view out of this window.
+     ///
+     /// This will fail if the window is closed or if the root view's type does not match `V`.
+-- 
+2.56.1
+

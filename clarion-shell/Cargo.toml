@@ -12,7 +12,8 @@ base64.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-gpui = { version = "=0.2.2", default-features = false, features = ["wayland"] }
+gpui = { workspace = true, features = ["wayland"] }
+gpui_platform = { workspace = true }
 clarion-launcher = { path = "../crates/clarion-launcher" }
 clarion-app-catalog = { path = "../crates/clarion-app-catalog", features = ["recent", "sqlite"] }
 clarion-file-meta = { path = "../crates/clarion-file-meta" }
@@ -45,4 +46,4 @@ tempfile = "3"
 uuid = { version = "1", features = ["v5"] }
 
 [dev-dependencies]
-gpui = { version = "=0.2.2", default-features = false, features = ["wayland", "test-support"] }
+gpui = { workspace = true, features = ["wayland", "test-support"] }

@@ -12,12 +12,10 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 `clarion-timing`、`clarion-scene`、`clarion-config`、`clarion-preferences`、`clarion-ipc`、
 `clarion-settings-core`、`clarion-launcher` 及查找库）都在 `crates/` 下。
 
-`third_party/` 下是三个上游库的 vendored fork（被 workspace `exclude`，通过根
-`Cargo.toml` 的 `[patch]` 生效）。规模按 2026-11-29 实测（只算 `src/`）：
+`third_party/` 下有 Smithay 的 vendored fork（被 workspace `exclude`，通过根
+`Cargo.toml` 的 `[patch]` 生效），以及 GPUI 的 patch 记录（`third_party/gpui`，
+不含源码，见下节）。规模按 2026-11-29 实测（只算 `src/`）：
 
-- `third_party/gpui`：crates.io Zed GPUI 0.2.2，Shell 的 UI/窗口工具库，25 个文件
-  +2842/−281。本地补丁记录在 `third_party/gpui/CLARION_PATCHES.md`（layer-shell、
-  `set_glass_region`、区域上限、blade 渲染器等）。改动 GPUI 后必须同步更新该文档。
 - `third_party/smithay`：Smithay（Wayland compositor 库）。vendor 树的上游基线是
   git `65aa86fa5236e41775c313408102a5d5c2d1e2ca`（2026-11-03，与
   `docs/wiki/Development:-Upstream-Sync.md` 一致）；相对该基线只有 **8 个文件
@@ -30,11 +28,24 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
   vendor 基线，而且
   `[patch]` 只覆盖 `smithay`、不覆盖 `smithay-drm-extras`——同一上游仓库的两个 crate
   现在取自不同 rev；推进 vendor 时把那个 `rev` 一起提到 `65aa86fa` 才不会再次错位。
-- `third_party/blade-graphics`：crates.io blade-graphics 0.7.1（GPUI 的 Vulkan/GL/Metal
-  抽象），8 个文件 +205/−11，几乎全是 `src/vulkan/surface.rs` 里对
-  `VK_SUBOPTIMAL_KHR` swapchain 的重试恢复。补丁记录在
-  `third_party/blade-graphics/CLARION_PATCHES.md`；要调换帧数量、present mode 之类的
-  底层行为，改这里，不要绕到 gpui 或 Shell 里。
+## GPUI 依赖（2026-12-09 起）
+
+Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
+
+- 固定 upstream `zed-industries/gpui` 的 rev 记在 `third_party/gpui/BASE`
+  （当前 `16411329f780092340c6138b9104502be0b021ca`）。
+- 未合并到上游的改动以 `third_party/gpui/*.patch` 保存；`python3 scripts/prepare-gpui.py`
+  把 upstream 快照（下载或 `--source`）解到 gitignored 的 `.gpui-src/` 并应用补丁。
+  workspace 的 `gpui` / `gpui_platform` 是到 `.gpui-src` 的 path 依赖，所以**首次
+  clone 或改 `BASE` 后必须先跑这个脚本**。
+- fork <https://github.com/UnicornUI/gpui> 只用来提 PR：每个 `feat/*` 分支对应一个
+  patch，`main` 跟随上游，不承载长期下游代码。PR 合入后删除对应 patch、提升 `BASE`
+  的 rev，再 `--force` 重建。细节见 `docs/gpui-fork.md`。
+- `third_party/gpui/0008-published-deps.patch` 只是当前网络环境取不到 Zed `font-kit`/
+  `scap` git 依赖的权宜，不属于上游改动。
+- 旧的 0.2.2 fork 补丁清单在 `docs/gpui-0.2.2-fork-patches.md`，仅作历史参考。
+- 新增 GPUI 能力时优先找上游实现；确实缺失的写成通用平台 API，并同步 patch、fork
+  分支和 `docs/gpui-fork.md`。
 
 ## crates/ 共享查找库（2026-12-04 开始落地）
 
@@ -57,6 +68,7 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 Shell 改动后的验证顺序（release 成功后才安装）：
 
 ```sh
+python3 scripts/prepare-gpui.py   # 首次 clone，或 third_party/gpui/BASE 变化后
 cargo test --locked -p clarion-shell
 cargo build --locked --release -p clarion-shell
 python3 scripts/install-shell.py --binary target/release/clarion-shell

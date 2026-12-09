@@ -21,18 +21,29 @@ def manifest(path):
 
 
 def patched_checkouts(root_manifest):
-    """`third_party/<name>` paths reached through any `[patch]` table."""
+    """`third_party/<name>` checkouts selected by a patch or a path dependency.
+
+    Patch entries point at the checkout root. A workspace path dependency that
+    points under `third_party` (possibly into one crate of a multi-crate vendor
+    tree) is normalized to its two-component checkout root. Prepared upstream
+    trees such as `.gpui-src` are not third_party checkouts and are ignored.
+    """
     checkouts = {}
     for table in root_manifest.get("patch", {}).values():
         for crate, source in table.items():
             path = source.get("path") if isinstance(source, dict) else None
             if path and Path(path).parts[:1] == ("third_party",):
                 checkouts[crate] = Path(path)
+    for crate, source in root_manifest.get("workspace", {}).get("dependencies", {}).items():
+        path = source.get("path") if isinstance(source, dict) else None
+        if path and Path(path).parts[:1] == ("third_party",):
+            parts = Path(path).parts
+            checkouts[crate] = Path(*parts[:2])
     return checkouts
 
 
 def record_file(directory):
-    for name in ("CLARION_PATCHES.md", "README.realand.txt"):
+    for name in ("CLARION_PATCHES.md", "README.realand.txt", "CLARION_UPSTREAM.md"):
         candidate = directory / name
         if candidate.is_file():
             return candidate
@@ -45,6 +56,7 @@ def recorded_version(record):
     for pattern in (
         r"Base:[^\n]*?\*\*(\d+\.\d+\.\d+)\*\*",  # "Base: the published `x` **1.2.3** crate"
         r"^Version:\s*(\d+\.\d+\.\d+)\s*$",  # smithay's "Version: 0.7.0"
+        r"^Crate version:\s*(\d+\.\d+\.\d+)\s*$",  # gpui's workspace root record
     ):
         match = re.search(pattern, text, re.M)
         if match:
@@ -81,7 +93,11 @@ class VendorRecordTests(unittest.TestCase):
 
     def test_every_third_party_directory_is_patched(self):
         patched = {relative.name for relative in self.checkouts.values()}
-        for name in self.directories:
+        for name, directory in self.directories.items():
+            if not (directory / "Cargo.toml").is_file():
+                # A patch-record directory (third_party/gpui) is not a checkout;
+                # prepare-gpui.py consumes it directly.
+                continue
             with self.subTest(checkout=name):
                 self.assertIn(
                     name,
@@ -100,9 +116,15 @@ class VendorRecordTests(unittest.TestCase):
                     f"{relative} has no CLARION_PATCHES.md or README.realand.txt record",
                 )
                 package = manifest(directory / "Cargo.toml").get("package", {})
+                version = package.get("version")
+                if version is None:
+                    # Multi-crate vendor tree: the record describes the main crate.
+                    version = manifest(directory / "crates/gpui/Cargo.toml").get(
+                        "package", {}
+                    ).get("version")
                 self.assertEqual(
                     recorded_version(record),
-                    package.get("version"),
+                    version,
                     f"{record.relative_to(ROOT)} claims a different base version than "
                     f"{relative}/Cargo.toml; update the record when the fork moves",
                 )

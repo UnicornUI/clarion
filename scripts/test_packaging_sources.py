@@ -81,8 +81,16 @@ class NixSourceClosureTests(unittest.TestCase):
         for member in self.members:
             manifest = tomllib.loads((member / "Cargo.toml").read_text())
             for relative in local_paths(manifest):
-                dependency = (member / relative).resolve()
                 with self.subTest(member=member.relative_to(ROOT), dependency=relative):
+                    if Path(relative).parts[:1] == (".gpui-src",):
+                        # Materialized during the Nix build by the prepare
+                        # script, so it is not part of the checkout fileset.
+                        self.assertIn(
+                            "python3 scripts/prepare-gpui.py",
+                            (ROOT / "flake.nix").read_text(),
+                        )
+                        continue
+                    dependency = (member / relative).resolve()
                     self.assertTrue((dependency / "Cargo.toml").is_file())
                     self.assert_in_source(dependency / "Cargo.toml")
                     self.assert_in_source(dependency / "src")
@@ -143,14 +151,20 @@ class NativeShellPackagingClosureTests(unittest.TestCase):
         for dependency in ("fontconfig", "freetype", "wayland", "libxkbcommon", "vulkan-headers", "vulkan-loader", "libGL"):
             self.assertIn(dependency, inputs[1].split())
         shell = tomllib.loads((ROOT / "clarion-shell/Cargo.toml").read_text())
-        gpui = tomllib.loads((ROOT / "third_party/gpui/Cargo.toml").read_text())
+        # Materialized by scripts/prepare-gpui.py; CI and packaging run it first.
+        gpui = tomllib.loads((ROOT / ".gpui-src/crates/gpui/Cargo.toml").read_text())
+        gpui_linux = tomllib.loads(
+            (ROOT / ".gpui-src/crates/gpui_linux/Cargo.toml").read_text()
+        )
         # Headless tests compile GPUI's X11 backend even though the shipped Shell
         # client selects Wayland. Keep its native link dependencies in strictDeps.
         self.assertIn("test-support", shell["dev-dependencies"]["gpui"]["features"])
         self.assertIn("x11", gpui["features"]["test-support"])
         self.assertIn("xorg.libxcb", inputs[1].split())
-        xkb = gpui["target"]['cfg(any(target_os = "linux", target_os = "freebsd"))']["dependencies"]["xkbcommon"]
-        self.assertIn("x11", xkb["features"])
+        # Headless tests also build the Linux X11 backend; keep its native link
+        # inputs in strictDeps.
+        self.assertIn("xkbcommon/x11", gpui_linux["features"]["x11"])
+        self.assertIn("xkbcommon/wayland", gpui_linux["features"]["wayland"])
         self.assertIn("libxkbcommon", inputs[1].split())
         for library in ("-lfontconfig", "-lfreetype", "-lwayland-client", "-lxkbcommon", "-lvulkan", "-lEGL"):
             self.assertIn('"' + library + '"', source)

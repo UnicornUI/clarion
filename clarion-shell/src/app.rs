@@ -16,6 +16,7 @@ use clarion_ipc::{Action as CoreAction, DockEdge, DockTarget, MinimizeEffect};
 use clarion_launcher::files::FileHit;
 use clarion_launcher::usage::{unix_millis, LaunchHistory};
 use gpui::{prelude::*, *};
+use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -708,8 +709,9 @@ pub fn run(options: Options) -> anyhow::Result<()> {
     let thumbnail_service = crate::thumbnails::start_lazy(thumbnail_tx, preview);
     let (desktop_actions, desktop_events) = async_channel::bounded(32);
     let auto_hidden = prefs.dock_auto_hide;
-    Application::new()
+    gpui_platform::application()
         .with_assets(ShellAssets)
+        .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx: &mut App| {
             crate::input::TextInput::bind_keys(cx);
             DesktopView::bind_keys(cx);
@@ -832,7 +834,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 host.current_wallpaper = startup_wallpaper.clone();
                 let _ = cx;
             });
-            let retained = host.clone();
+            let retained = host.downgrade();
             cx.spawn(async move |cx| {
                 while let Ok(event) = events.recv().await {
                     if retained
@@ -844,7 +846,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 }
             })
             .detach();
-            let retained = host.clone();
+            let retained = host.downgrade();
             cx.spawn(async move |cx| {
                 while let Ok(event) = service_rx.recv().await {
                     if retained
@@ -856,7 +858,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 }
             })
             .detach();
-            let retained = host.clone();
+            let retained = host.downgrade();
             cx.spawn(async move |cx| {
                 while let Ok(event) = thumbnail_rx.recv().await {
                     if retained
@@ -868,7 +870,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 }
             })
             .detach();
-            let retained = host.clone();
+            let retained = host.downgrade();
             cx.spawn(async move |cx| loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(150))
@@ -878,7 +880,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 }
             })
             .detach();
-            let retained = host.clone();
+            let retained = host.downgrade();
             cx.spawn(async move |cx| {
                 while let Ok(action) = desktop_events.recv().await {
                     if retained
@@ -1704,7 +1706,7 @@ impl Host {
                     if window.viewport_size() != desired {
                         window.resize(desired);
                     }
-                    window.set_layer_exclusive_zone(self.prefs.bar_height.round() as i32);
+                    window.set_exclusive_zone(px(self.prefs.bar_height.round() as f32));
                     cx.notify()
                 });
             }
@@ -1755,11 +1757,11 @@ impl Host {
                     if resized {
                         window.resize(dimensions);
                     }
-                    window.set_layer_exclusive_zone(if self.prefs.dock_auto_hide {
-                        0
+                    window.set_exclusive_zone(px(if self.prefs.dock_auto_hide {
+                        0.
                     } else {
-                        thickness.round() as i32 + 8
-                    });
+                        thickness.round() + 8.
+                    }));
                     if notify_dock || resized {
                         cx.notify();
                     }
@@ -3096,12 +3098,12 @@ impl Host {
             if hover_popup {
                 // Hover previews are passive: they must not steal the
                 // application's keyboard focus. Click-open menus still take it.
-                LayerShellKeyboardInteractivity::None
+                KeyboardInteractivity::None
             } else {
-                LayerShellKeyboardInteractivity::Exclusive
+                KeyboardInteractivity::Exclusive
             },
             placement.margins,
-            LayerShellLayer::Overlay,
+            Layer::Overlay,
         );
         if placement.normal {
             options.kind = WindowKind::Normal;
@@ -3110,7 +3112,7 @@ impl Host {
             options.app_id = Some("io.github.clarion.DesktopPreferences".into());
         }
         let host = cx.entity();
-        match cx.open_window(options, move |window, cx| {
+        match cx.open_window_sync(options, move |window, cx| {
             if placement.normal {
                 window.set_window_title("桌面与程序坞");
                 let close_host = host.downgrade();
@@ -3138,7 +3140,7 @@ impl Host {
             let view = cx.new(|cx| ShellView::new(host, kind, output, state, cx));
             if !hover_popup {
                 view.update(cx, |view, cx| view.observe_activation(window, cx));
-                view.read(cx).focus(window, cx);
+                view.read(cx).focus_target(cx).focus(window, cx);
                 // Grab keyboard focus at the platform level so a later click
                 // elsewhere reports a deactivation and dismisses the popup.
                 // Without this a Dock menu opened by a right-click can keep its
@@ -3195,11 +3197,11 @@ impl Host {
             display,
             bounds,
             self.preview,
-            LayerShellAnchor::ALL,
+            Anchor::all(),
             -1,
-            LayerShellKeyboardInteractivity::Exclusive,
-            LayerShellMargins::default(),
-            LayerShellLayer::Overlay,
+            KeyboardInteractivity::Exclusive,
+            None,
+            Layer::Overlay,
         );
         let host = cx.entity();
         // The launcher's application menu mirrors the Dock click menu, recent
@@ -3211,11 +3213,11 @@ impl Host {
             .unwrap_or_default();
         let state = Arc::new(self.snapshot());
         self.menu_opening = true;
-        let opened = cx.open_window(options, move |window, cx| {
+        let opened = cx.open_window_sync(options, move |window, cx| {
             let view =
                 cx.new(|cx| ShellView::new_launcher_menu(host, output, state, id, anchor, cx));
             view.update(cx, |view, cx| view.observe_activation(window, cx));
-            view.read(cx).focus(window, cx);
+            view.read(cx).focus_target(cx).focus(window, cx);
             view
         });
         self.menu_opening = false;
@@ -3267,19 +3269,19 @@ impl Host {
             display,
             bounds,
             self.preview,
-            LayerShellAnchor::ALL,
+            Anchor::all(),
             -1,
-            LayerShellKeyboardInteractivity::Exclusive,
-            LayerShellMargins::default(),
-            LayerShellLayer::Overlay,
+            KeyboardInteractivity::Exclusive,
+            None,
+            Layer::Overlay,
         );
         let host = cx.entity();
         let state = Arc::new(self.snapshot());
         self.auth_return = self.spotlight_menu.or(self.menu).or(self.popup);
-        let opened = cx.open_window(options, move |window, cx| {
+        let opened = cx.open_window_sync(options, move |window, cx| {
             let close_host = host.downgrade();
             let view = cx.new(|cx| ShellView::new_auth(host, output, state, cx));
-            view.read(cx).focus(window, cx);
+            view.read(cx).focus_target(cx).focus(window, cx);
             // A platform close (preview mode or a compositor taking the
             // surface away) must cancel the pending request; otherwise the
             // service keeps it at the head of the queue forever. Leave the
@@ -3363,18 +3365,18 @@ impl Host {
             display,
             bounds,
             self.preview,
-            LayerShellAnchor::ALL,
+            Anchor::all(),
             -1,
-            LayerShellKeyboardInteractivity::Exclusive,
-            LayerShellMargins::default(),
-            LayerShellLayer::Overlay,
+            KeyboardInteractivity::Exclusive,
+            None,
+            Layer::Overlay,
         );
         let host = cx.entity();
         let state = Arc::new(self.snapshot());
         self.spotlight_menu_opening = true;
-        let opened = cx.open_window(options, move |window, cx| {
+        let opened = cx.open_window_sync(options, move |window, cx| {
             let view = cx.new(|cx| ShellView::new_spotlight_menu(host, state, menu, cx));
-            view.read(cx).focus(window, cx);
+            view.read(cx).focus_target(cx).focus(window, cx);
             view
         });
         self.spotlight_menu_opening = false;
@@ -3477,28 +3479,25 @@ impl Host {
         );
         let state = Arc::new(self.snapshot());
         self.toast = cx
-            .open_window(
+            .open_window_sync(
                 window_options(
                     "clarion-notification",
                     display,
                     bounds,
                     self.preview,
-                    LayerShellAnchor {
-                        top: true,
-                        right: true,
-                        ..Default::default()
-                    },
+                    Anchor::TOP | Anchor::RIGHT,
                     0,
-                    LayerShellKeyboardInteractivity::None,
-                    LayerShellMargins {
+                    KeyboardInteractivity::None,
+                    Some((
                         // The bar's exclusive zone already starts the overlay
                         // below the menu bar; adding the bar height here again
                         // pushed the banner a whole bar-height down.
-                        top: 14,
-                        right: 14,
-                        ..Default::default()
-                    },
-                    LayerShellLayer::Overlay,
+                        px(14.),
+                        px(14.),
+                        px(0.),
+                        px(0.),
+                    )),
+                    Layer::Overlay,
                 ),
                 move |_, cx| cx.new(|cx| ShellView::new(host, Surface::Toast, output, state, cx)),
             )
@@ -3846,17 +3845,17 @@ impl Host {
         let appearance = self.prefs.surface_appearance();
         let (reserved_top, reserved_bottom, reserved_left, reserved_right) = reserved;
         let external_wallpaper = self.wallpaper_surface.is_some();
-        cx.open_window(
+        cx.open_window_sync(
             window_options(
                 "clarion-desktop",
                 Some(display),
                 Bounds::new(point(px(0.), px(0.)), size(px(width), px(height))),
                 false,
-                LayerShellAnchor::ALL,
+                Anchor::all(),
                 -1,
-                LayerShellKeyboardInteractivity::OnDemand,
-                LayerShellMargins::default(),
-                LayerShellLayer::Bottom,
+                KeyboardInteractivity::OnDemand,
+                None,
+                Layer::Bottom,
             ),
             move |_, cx| {
                 cx.new(|cx| {
@@ -4090,22 +4089,17 @@ impl Host {
             let host = cx.entity();
             let output = name.to_owned();
             let state = Arc::new(self.snapshot());
-            let bar = cx.open_window(
+            let bar = cx.open_window_sync(
                 window_options(
                     "clarion-shell",
                     did,
                     Bounds::new(point(px(0.), px(0.)), size(px(width), px(bh))),
                     self.preview,
-                    LayerShellAnchor {
-                        top: true,
-                        left: true,
-                        right: true,
-                        ..Default::default()
-                    },
+                    Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
                     bh as i32,
-                    LayerShellKeyboardInteractivity::None,
-                    LayerShellMargins::default(),
-                    LayerShellLayer::Top,
+                    KeyboardInteractivity::None,
+                    None,
+                    Layer::Top,
                 ),
                 move |_, cx| cx.new(|cx| ShellView::new(host, Surface::Bar, output, state, cx)),
             );
@@ -4157,22 +4151,31 @@ impl Host {
             },
             cx,
         );
-        cx.open_window(
+        cx.open_window_sync(
             window_options(
                 "clarion-dock-edge",
                 did,
                 edge_bounds,
                 self.preview,
-                LayerShellAnchor {
-                    bottom,
-                    top: !bottom,
-                    left: self.prefs.dock_position == DockPosition::Left,
-                    right: self.prefs.dock_position == DockPosition::Right,
+                {
+                    let mut anchor = Anchor::empty();
+                    if bottom {
+                        anchor |= Anchor::BOTTOM;
+                    } else {
+                        anchor |= Anchor::TOP;
+                    }
+                    if self.prefs.dock_position == DockPosition::Left {
+                        anchor |= Anchor::LEFT;
+                    }
+                    if self.prefs.dock_position == DockPosition::Right {
+                        anchor |= Anchor::RIGHT;
+                    }
+                    anchor
                 },
                 0,
-                LayerShellKeyboardInteractivity::None,
-                LayerShellMargins::default(),
-                LayerShellLayer::Top,
+                KeyboardInteractivity::None,
+                None,
+                Layer::Top,
             ),
             move |_, cx| cx.new(|cx| ShellView::new(host, Surface::DockEdge, output, state, cx)),
         )
@@ -4224,11 +4227,10 @@ impl Host {
     ) -> Option<WindowHandle<ShellView>> {
         let metrics = self.dock_metrics(width, height);
         let thickness = metrics.thickness;
-        let mut anchor = LayerShellAnchor::default();
-        match self.prefs.dock_position {
-            DockPosition::Bottom => anchor.bottom = true,
-            DockPosition::Left => anchor.left = true,
-            DockPosition::Right => anchor.right = true,
+        let anchor = match self.prefs.dock_position {
+            DockPosition::Bottom => Anchor::BOTTOM,
+            DockPosition::Left => Anchor::LEFT,
+            DockPosition::Right => Anchor::RIGHT,
         };
         let bottom_dock = self.prefs.dock_position == DockPosition::Bottom;
         let surface_height = metrics.surface_height
@@ -4242,7 +4244,7 @@ impl Host {
         let host = cx.entity();
         let output = name.to_owned();
         let state = Arc::new(self.snapshot());
-        cx.open_window(
+        cx.open_window_sync(
             window_options(
                 "clarion-dock",
                 Some(display),
@@ -4254,24 +4256,24 @@ impl Host {
                 } else {
                     thickness as i32 + 8
                 },
-                LayerShellKeyboardInteractivity::None,
-                LayerShellMargins {
+                KeyboardInteractivity::None,
+                Some((
                     // A bottom Dock reaches the screen edge; the reserved gap
                     // lives inside the surface so the hover region covers it.
-                    bottom: 0,
-                    left: if self.prefs.dock_position == DockPosition::Left {
-                        8
+                    px(0.),
+                    px(if self.prefs.dock_position == DockPosition::Right {
+                        8.
                     } else {
-                        0
-                    },
-                    right: if self.prefs.dock_position == DockPosition::Right {
-                        8
+                        0.
+                    }),
+                    px(0.),
+                    px(if self.prefs.dock_position == DockPosition::Left {
+                        8.
                     } else {
-                        0
-                    },
-                    top: 0,
-                },
-                LayerShellLayer::Top,
+                        0.
+                    }),
+                )),
+                Layer::Top,
             ),
             move |_, cx| cx.new(|cx| ShellView::new(host, Surface::Dock, output, state, cx)),
         )
@@ -4557,11 +4559,11 @@ pub(crate) fn window_options(
     display: Option<DisplayId>,
     bounds: Bounds<Pixels>,
     preview: bool,
-    anchor: LayerShellAnchor,
+    anchor: Anchor,
     zone: i32,
-    keyboard: LayerShellKeyboardInteractivity,
-    margins: LayerShellMargins,
-    layer: LayerShellLayer,
+    keyboard: KeyboardInteractivity,
+    margins: Option<(Pixels, Pixels, Pixels, Pixels)>,
+    layer: Layer,
 ) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -4570,14 +4572,13 @@ pub(crate) fn window_options(
             WindowKind::Normal
         } else {
             WindowKind::LayerShell(LayerShellOptions {
-                namespace,
-                output: display,
+                namespace: namespace.into(),
                 layer,
                 anchor,
-                exclusive_zone: zone,
+                exclusive_zone: Some(px(zone as f32)),
+                exclusive_edge: None,
+                margin: margins,
                 keyboard_interactivity: keyboard,
-                margins,
-                keep_alive: true,
             })
         },
         display_id: display,
@@ -5190,16 +5191,11 @@ mod surface_backdrop_tests {
             None,
             Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(32.))),
             false,
-            LayerShellAnchor {
-                top: true,
-                left: true,
-                right: true,
-                ..Default::default()
-            },
+            Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
             32,
-            LayerShellKeyboardInteractivity::None,
-            LayerShellMargins::default(),
-            LayerShellLayer::Top,
+            KeyboardInteractivity::None,
+            None,
+            Layer::Top,
         )
     }
 

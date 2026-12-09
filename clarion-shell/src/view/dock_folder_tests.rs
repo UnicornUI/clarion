@@ -780,7 +780,7 @@ fn drag_folder_entry_to_dock(
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -894,7 +894,7 @@ fn dragging_a_file_over_an_open_folder_magnifies_the_app_under_it(cx: &mut TestA
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1006,7 +1006,7 @@ fn a_long_folder_grid_builds_only_the_visible_rows(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1041,7 +1041,7 @@ fn entering_a_subfolder_shows_its_entries(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1077,7 +1077,7 @@ fn terminal_reveal_button_and_label_rotate_as_one_group(cx: &mut TestAppContext)
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1119,7 +1119,7 @@ fn clicking_a_fan_file_opens_it(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1170,7 +1170,7 @@ fn clicking_a_list_or_grid_file_opens_it_with_its_default_app(cx: &mut TestAppCo
         let view = window.root(cx).unwrap();
         let mut visual = VisualTestContext::from_window(*window, cx);
         visual.update(|window, cx| {
-            view.read(cx).focus(window, cx);
+            view.read(cx).focus_target(cx).focus(window, cx);
             window.refresh();
         });
         visual.run_until_parked();
@@ -1235,7 +1235,7 @@ fn dragging_a_fan_item_to_a_compatible_app_launches_it(cx: &mut TestAppContext) 
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1301,7 +1301,7 @@ fn a_crowded_fan_shows_stacks_at_the_unexpanded_ends(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1352,7 +1352,7 @@ fn side_dock_fan_starts_upright_and_curves_upward_from_the_folder_tile(cx: &mut 
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1399,7 +1399,7 @@ fn folder_menu_uses_vertical_choice_lists(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1503,7 +1503,7 @@ fn folder_menu_changes_display_layout_and_sort(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1548,7 +1548,7 @@ fn auto_layout_opens_a_grid_from_the_folder_tile(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1605,7 +1605,7 @@ fn clicking_the_fan_backdrop_dismisses_the_folder(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1637,7 +1637,7 @@ fn escape_dismisses_an_open_fan(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1673,7 +1673,7 @@ fn list_rows_do_not_wrap_or_grow_long_names(cx: &mut TestAppContext) {
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1703,7 +1703,7 @@ fn the_terminal_card_becomes_the_back_button_inside_a_subfolder(cx: &mut TestApp
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -1810,7 +1810,7 @@ fn clicking_the_terminal_card_at_the_root_reveals_the_folder(cx: &mut TestAppCon
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();

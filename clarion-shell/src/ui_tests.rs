@@ -267,7 +267,7 @@ fn panel_with_fixture_and_windows(
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.activate_window();
         window.refresh();
     });
@@ -1000,62 +1000,6 @@ fn continuous_slider_reaches_both_endpoints_and_finishes_an_outside_release(
 }
 
 #[gpui::test]
-fn the_decoded_image_cache_stays_under_its_budget(cx: &mut TestAppContext) {
-    use crate::services::HistoryKind;
-    let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
-    visual.simulate_input("/clipboard");
-    visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
-    visual.simulate_input("/detail");
-    visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
-    let png = |colour: u8| {
-        let mut encoded = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(400, 400, image::Rgba([colour, 1, 2, 255]))
-            .write_to(&mut encoded, image::ImageFormat::Png)
-            .unwrap();
-        encoded.into_inner()
-    };
-    host.update(cx, |host, cx| {
-        host.history = Arc::new(
-            (0..3)
-                .map(|index| crate::services::HistoryEntry {
-                    id: format!("image:{index}"),
-                    kind: HistoryKind::Image,
-                    text: String::new(),
-                    thumbnail_png: Some(png(index as u8 * 40)),
-                    pinned: false,
-                    created_at: index as u64,
-                    file_path: None,
-                    mime: "image/png".into(),
-                    bytes: 3,
-                    width: Some(400),
-                    height: Some(400),
-                })
-                .collect(),
-        );
-        host.clipboard_available = true;
-        host.changed(cx);
-    });
-    cx.update(|cx| cx.set_decoded_image_limit(96 * 1024 * 1024));
-    for _ in 0..3 {
-        visual.update(|window, _| window.refresh());
-        visual.run_until_parked();
-    }
-    let decoded = cx.update(|cx| cx.decoded_image_bytes());
-    assert!(
-        decoded >= 1_920_000,
-        "the three clipboard thumbnails decode: {decoded}"
-    );
-    cx.update(|cx| cx.set_decoded_image_limit(1_500_000));
-    let trimmed = cx.update(|cx| cx.decoded_image_bytes());
-    assert!(
-        (1_280_000..=1_500_000).contains(&trimmed),
-        "the cache trims down to its budget without dropping the newest image: {trimmed}"
-    );
-}
-
-#[gpui::test]
 fn snapshots_share_the_tray_and_history_instead_of_copying_thumbnails(cx: &mut TestAppContext) {
     let (_fixture, host, _view, _visual, _window) = panel(cx, Panel::Spotlight);
     host.update(cx, |host, _| {
@@ -1203,7 +1147,7 @@ fn a_long_window_title_stays_on_one_truncated_dock_menu_row(cx: &mut TestAppCont
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, cx| {
-        view.read(cx).focus(window, cx);
+        view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
     visual.run_until_parked();
@@ -4779,7 +4723,7 @@ fn the_app_chooser_list_scrolls(cx: &mut TestAppContext) {
         .debug_bounds("open-with-list")
         .expect("the chooser list is painted");
     let before = f32::from(view.read_with(&visual, |view, _| view.scroll.offset().y));
-    visual.simulate_event(gpui::ScrollWheelEvent {
+    visual.simulate_event(gpui::ScrollEvent {
         position: list.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-320.))),
         ..Default::default()

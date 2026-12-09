@@ -907,7 +907,7 @@ mod tests {
     use std::collections::HashMap;
 
     use gpui::{
-        point, px, size, Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext,
+        point, px, size, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
         VisualTestContext,
     };
 
@@ -1008,7 +1008,7 @@ mod tests {
                 .debug_bounds(id)
                 .unwrap_or_else(|| panic!("missing actual control: {id}"));
             if bounds.center().y > px(460.) {
-                visual.simulate_event(ScrollWheelEvent {
+                visual.simulate_event(ScrollEvent {
                     position: point(px(320.), px(240.)),
                     delta: ScrollDelta::Pixels(point(px(0.), px(-500.))),
                     ..Default::default()

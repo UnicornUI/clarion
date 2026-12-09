@@ -38,14 +38,6 @@ struct RotatedText {
     angle: f32,
 }
 
-impl IntoElement for RotatedText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for RotatedText {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -1365,17 +1357,11 @@ impl ShellView {
                         // position through forwarded events.
                         // A native drag: the compositor routes the pointer, so
                         // other applications can accept the file too.
-                        let icon = crate::file_icons::surface_drag_icon(
-                            Some(&drag.path),
-                            drag_is_dir,
-                            &drag_tags,
-                        )
-                        .map(|(width, height, rgba)| gpui::FileDragIcon {
-                            width,
-                            height,
-                            rgba,
-                        });
-                        let native = window.start_file_drag(vec![drag.path.clone()], icon);
+                        // The fan/popup is a fullscreen layer surface, so the platform
+                        // never sees the pointer leave the window on its own.
+                        let native = window.start_external_drag(&gpui::ExternalDragPayload::Files(
+                            gpui::FileDragPaths::new([(drag.path.clone(), drag_is_dir)]),
+                        ));
                         if native {
                             drag_view.update(cx, |this, cx| this.begin_native_drag(window, cx));
                         } else {
@@ -1619,6 +1605,7 @@ impl ShellView {
                 .border_1()
                 .border_color(p.line)
                 .shadow(vec![BoxShadow {
+                    inset: false,
                     color: p.shadow,
                     offset: point(px(0.), px(3.)),
                     blur_radius: px(10.),
@@ -1713,8 +1700,8 @@ impl ShellView {
         let max_offset = entries.len().saturating_sub(capacity);
         overlay
             .opacity(fan_opacity.clamp(0., 1.))
-            .on_scroll_wheel(
-                cx.listener(move |this, event: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(
+                cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
                     let delta = f32::from(event.delta.pixel_delta(px(20.)).y);
                     if delta < 0. {
                         this.folder_fan_offset = (this.folder_fan_offset + 1).min(max_offset);
@@ -1950,17 +1937,11 @@ impl ShellView {
                     // The popup becomes an invisible fullscreen drag layer so
                     // the preview follows the pointer everywhere; its pointer
                     // events are forwarded to the Dock.
-                    let icon = crate::file_icons::surface_drag_icon(
-                        Some(&drag.path),
-                        drag_is_dir,
-                        &drag_tags,
-                    )
-                    .map(|(width, height, rgba)| gpui::FileDragIcon {
-                        width,
-                        height,
-                        rgba,
-                    });
-                    let native = window.start_file_drag(vec![drag.path.clone()], icon);
+                    // The fan/popup is a fullscreen layer surface, so the platform
+                    // never sees the pointer leave the window on its own.
+                    let native = window.start_external_drag(&gpui::ExternalDragPayload::Files(
+                        gpui::FileDragPaths::new([(drag.path.clone(), drag_is_dir)]),
+                    ));
                     if native {
                         drag_view.update(cx, |this, cx| this.begin_native_drag(window, cx));
                     } else {
@@ -2053,17 +2034,11 @@ impl ShellView {
                 move |drag, _offset, window, cx| {
                     // The grid popup becomes the same invisible fullscreen drag
                     // layer as the fan and list layouts.
-                    let icon = crate::file_icons::surface_drag_icon(
-                        Some(&drag.path),
-                        drag_is_dir,
-                        &drag_tags,
-                    )
-                    .map(|(width, height, rgba)| gpui::FileDragIcon {
-                        width,
-                        height,
-                        rgba,
-                    });
-                    let native = window.start_file_drag(vec![drag.path.clone()], icon);
+                    // The fan/popup is a fullscreen layer surface, so the platform
+                    // never sees the pointer leave the window on its own.
+                    let native = window.start_external_drag(&gpui::ExternalDragPayload::Files(
+                        gpui::FileDragPaths::new([(drag.path.clone(), drag_is_dir)]),
+                    ));
                     if native {
                         drag_view.update(cx, |this, cx| this.begin_native_drag(window, cx));
                     } else {

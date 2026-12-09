@@ -94,6 +94,7 @@ fn rounded_card(p: Palette, radius: f32) -> Div {
         // had a gradient rather than a flat glass tile.
         .bg(p.card)
         .shadow(vec![BoxShadow {
+            inset: false,
             color: p.shadow.opacity(0.5),
             offset: point(px(0.), px(1.)),
             blur_radius: px(3.),
@@ -1151,6 +1152,7 @@ impl RenderOnce for ControlSlider {
             .rounded_full()
             .focus(move |style| {
                 style.shadow(vec![BoxShadow {
+                    inset: false,
                     color: p.accent.opacity(0.55),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(2. * scale),
@@ -1257,10 +1259,11 @@ impl RenderOnce for ControlSlider {
                             ),
                             size(px(thumb_size), px(thumb_size)),
                         );
-                        window.paint_shadows(
+                        window.paint_drop_shadows(
                             thumb,
                             Corners::all(px(thumb_size / 2.)),
                             &[BoxShadow {
+                                inset: false,
                                 color: rgba(0x00000024).into(),
                                 offset: point(px(0.), px(scale)),
                                 blur_radius: px(3. * scale),
@@ -1285,7 +1288,7 @@ impl RenderOnce for ControlSlider {
                             {
                                 return;
                             }
-                            window.focus(&focus);
+                            window.focus(&focus, cx);
                             window.prevent_default();
                             down_state.update(cx, |state, _| state.dragging = true);
                             if let Some(value) = update_slider(
@@ -1835,7 +1838,7 @@ mod tests {
         // result, without enabling a host audio/backlight tool in this test.
         let (harness, visual) = cx.add_window_view(|window, cx| {
             let focus = cx.focus_handle();
-            window.focus(&focus);
+            window.focus(&focus, cx);
             cx.observe(&host, |_, _, cx| cx.notify()).detach();
             SliderHarness {
                 view,

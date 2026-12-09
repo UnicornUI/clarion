@@ -7,8 +7,8 @@ pub(crate) struct Placement {
     /// The layer-shell window bounds. A modal popup covers the whole output so
     /// it can catch a click outside the visible popup and dismiss itself.
     pub bounds: Bounds<Pixels>,
-    pub anchor: LayerShellAnchor,
-    pub margins: LayerShellMargins,
+    pub anchor: Anchor,
+    pub margins: Option<(Pixels, Pixels, Pixels, Pixels)>,
     pub normal: bool,
     /// A pointer triangle on the popup edge that names the owning Dock tile.
     pub arrow: Option<Arrow>,
@@ -831,8 +831,8 @@ pub(crate) fn launcher_menu_rect(
 fn modal_popup(w: f32, h: f32, x: f32, y: f32, width: f32, height: f32) -> Placement {
     Placement {
         bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
-        anchor: LayerShellAnchor::ALL,
-        margins: LayerShellMargins::default(),
+        anchor: Anchor::all(),
+        margins: None,
         normal: false,
         arrow: None,
         popup: Some(Bounds::new(
@@ -846,11 +846,11 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
     let bar = state.prefs.bar_height as f32;
     let top = bar + 8.;
     let available = (h - top - 12.).max(100.);
-    let mut anchor = LayerShellAnchor::default();
-    let mut margins = LayerShellMargins::default();
+    let mut anchor = Anchor::empty();
+    let mut margins = None;
     let (width, height, x, y) = match panel {
         Panel::Apps => {
-            anchor = LayerShellAnchor::ALL;
+            anchor = Anchor::all();
             (w, h, 0., 0.)
         }
         Panel::Spotlight => {
@@ -878,8 +878,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             } else {
                 24.
             };
-            anchor.bottom = true;
-            margins.bottom = bottom.round() as i32;
+            anchor = Anchor::BOTTOM;
+            margins = Some((px(0.), px(0.), px(bottom.round()), px(0.)));
             (width, 64., (w - width) / 2., h - bottom - 64.)
         }
         Panel::Dock(id) => {
@@ -922,8 +922,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             // anywhere outside it dismisses the menu.
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
-                anchor: LayerShellAnchor::ALL,
-                margins: LayerShellMargins::default(),
+                anchor: Anchor::all(),
+                margins: None,
                 normal: false,
                 arrow: Some(arrow),
                 popup: Some(Bounds::new(
@@ -954,8 +954,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 dock_popup_geometry(state, tile, width, body_height, w, h, top);
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
-                anchor: LayerShellAnchor::ALL,
-                margins: LayerShellMargins::default(),
+                anchor: Anchor::all(),
+                margins: None,
                 normal: false,
                 arrow: Some(arrow),
                 popup: Some(Bounds::new(
@@ -969,8 +969,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             if layout == FolderLayout::Fan {
                 return Placement {
                     bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
-                    anchor: LayerShellAnchor::ALL,
-                    margins: LayerShellMargins::default(),
+                    anchor: Anchor::all(),
+                    margins: None,
                     normal: false,
                     arrow: None,
                     popup: None,
@@ -987,8 +987,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 dock_popup_geometry(state, tile, width, body_height, w, h, top);
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
-                anchor: LayerShellAnchor::ALL,
-                margins: LayerShellMargins::default(),
+                anchor: Anchor::all(),
+                margins: None,
                 normal: false,
                 arrow: Some(arrow),
                 popup: Some(Bounds::new(
@@ -1018,8 +1018,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             );
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
-                anchor: LayerShellAnchor::ALL,
-                margins: LayerShellMargins::default(),
+                anchor: Anchor::all(),
+                margins: None,
                 normal: false,
                 arrow: Some(arrow),
                 popup: Some(Bounds::new(
@@ -1059,8 +1059,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 dock_popup_geometry(state, tile, width, body_height, w, h, top);
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
-                anchor: LayerShellAnchor::ALL,
-                margins: LayerShellMargins::default(),
+                anchor: Anchor::all(),
+                margins: None,
                 normal: false,
                 arrow: Some(arrow),
                 popup: Some(Bounds::new(
@@ -1369,7 +1369,7 @@ mod tests {
             apps.bounds,
             Bounds::new(point(px(0.), px(0.)), size(px(1440.), px(900.)))
         );
-        assert_eq!(apps.anchor, LayerShellAnchor::ALL);
+        assert_eq!(apps.anchor, Anchor::all());
         assert!(!apps.normal);
         let controls = placement(&state, &Panel::Controls, 1440., 900.);
         // The control center became a modal: the window covers the output so a
@@ -1386,9 +1386,9 @@ mod tests {
             f32::from(popup.origin.y),
             state.prefs.bar_height as f32 + 2.
         );
-        assert!(controls.anchor.top && controls.anchor.right);
+        assert!(controls.anchor.contains(Anchor::TOP) && controls.anchor.contains(Anchor::RIGHT));
         let capture = placement(&state, &Panel::Screenshot, 1440., 900.);
-        assert!(capture.anchor.bottom);
+        assert!(capture.anchor.contains(Anchor::BOTTOM));
         assert_eq!(capture.bounds.size.height, px(64.));
         let prefs = placement(&state, &Panel::Preferences, 1440., 900.);
         assert!(prefs.normal);

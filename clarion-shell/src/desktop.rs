@@ -20,6 +20,7 @@ use async_channel::Sender;
 use clarion_app_catalog::AppCatalog;
 use gpui::prelude::*;
 use gpui::*;
+use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use image::ImageReader;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -523,26 +524,35 @@ impl DesktopView {
         })
         .detach();
         let (work, incoming) = mpsc::sync_channel(16);
-        let (updates, received) = async_channel::bounded(4);
+        let (updates, received) = async_channel::bounded::<Update>(4);
         let alive = Arc::new(AtomicBool::new(true));
-        let worker_alive = alive.clone();
         let announced_ready = false;
-        let startup_error = std::thread::Builder::new()
-            .name("clarion-desktop-files".into())
-            .spawn(move || {
-                worker(
-                    environment,
-                    preview,
-                    defer_scan,
-                    incoming,
-                    updates,
-                    worker_alive,
-                )
-            })
-            .err()
-            .map(|error| format!("无法启动桌面文件服务：{error}"));
-        if let Some(error) = startup_error {
-            let _ = actions.try_send(DesktopAction::Notify { body: error });
+        // A real worker thread would wake the foreground task from outside
+        // GPUI's deterministic test scheduler, which aborts the process.
+        #[cfg(not(test))]
+        {
+            let worker_alive = alive.clone();
+            let startup_error = std::thread::Builder::new()
+                .name("clarion-desktop-files".into())
+                .spawn(move || {
+                    worker(
+                        environment,
+                        preview,
+                        defer_scan,
+                        incoming,
+                        updates,
+                        worker_alive,
+                    )
+                })
+                .err()
+                .map(|error| format!("无法启动桌面文件服务：{error}"));
+            if let Some(error) = startup_error {
+                let _ = actions.try_send(DesktopAction::Notify { body: error });
+            }
+        }
+        #[cfg(test)]
+        {
+            let _ = (environment, defer_scan, incoming, updates);
         }
         cx.spawn(async move |this, cx| {
             while let Ok(update) = received.recv().await {
@@ -757,13 +767,13 @@ impl DesktopView {
             display,
             bounds,
             false,
-            LayerShellAnchor::ALL,
+            Anchor::all(),
             -1,
-            LayerShellKeyboardInteractivity::Exclusive,
-            LayerShellMargins::default(),
-            LayerShellLayer::Overlay,
+            KeyboardInteractivity::Exclusive,
+            None,
+            Layer::Overlay,
         );
-        match cx.open_window(options, move |window, cx| {
+        match cx.open_window_sync(options, move |window, cx| {
             let menu = cx.new(|cx| {
                 DesktopMenuView::new(
                     desktop,
@@ -782,7 +792,7 @@ impl DesktopView {
                 )
             });
             let focus = menu.read(cx).focus_handle();
-            window.focus(&focus);
+            window.focus(&focus, cx);
             window.activate_window();
             menu
         }) {
@@ -948,7 +958,7 @@ impl DesktopView {
         self.input
             .update(cx, |input, cx| input.set_text(&entry.name, true, cx));
         window.activate_window();
-        window.focus(&self.input.focus_handle(cx));
+        window.focus(&self.input.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -965,7 +975,7 @@ impl DesktopView {
                 return;
             }
             self.new_folder = false;
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.enqueue(Work::CreateFolder(self.rename_name.clone()), cx);
         } else if let Some(path) = self.rename.clone() {
             if self
@@ -980,7 +990,7 @@ impl DesktopView {
                 return;
             }
             self.rename = None;
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.enqueue(
                 Work::Rename {
                     path,
@@ -1226,7 +1236,7 @@ impl DesktopView {
         self.input
             .update(cx, |input, cx| input.set_text(&self.rename_name, true, cx));
         window.activate_window();
-        window.focus(&self.input.focus_handle(cx));
+        window.focus(&self.input.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -1247,7 +1257,7 @@ impl DesktopView {
         self.new_folder = false;
         self.inspector = None;
         self.inspection_generation = self.inspection_generation.wrapping_add(1);
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -1775,7 +1785,7 @@ impl Render for DesktopView {
                         end: start,
                         base,
                     });
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     cx.notify();
                 }),
             )
@@ -1846,7 +1856,7 @@ impl Render for DesktopView {
                     this.marquee = None;
                     this.rename = None;
                     this.new_folder = false;
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.open_menu(event.position, window, cx);
                 }),
             );
@@ -1964,7 +1974,7 @@ impl Render for DesktopView {
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.close_menu(cx);
                         this.marquee = None;
                         if this.rename.as_ref() != Some(&path) {
@@ -2012,7 +2022,7 @@ impl Render for DesktopView {
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.rename = None;
                         this.new_folder = false;
                         this.marquee = None;
@@ -2056,15 +2066,18 @@ impl Render for DesktopView {
                                         view.preview,
                                     )
                                 });
-                            let icon =
-                                crate::file_icons::drag_icon(Some(&icon_path), is_dir, &tags).map(
-                                    |(width, height, rgba)| gpui::FileDragIcon {
-                                        width,
-                                        height,
-                                        rgba,
-                                    },
-                                );
-                            let native = !preview && window.start_file_drag(paths, icon);
+                            // The shell owns the gesture: the desktop is a
+                            // fullscreen layer surface, so the platform never
+                            // sees the pointer leave the window on its own.
+                            let native = !preview
+                                && window.start_external_drag(&gpui::ExternalDragPayload::Files(
+                                    gpui::FileDragPaths::new(
+                                        paths.into_iter().map(|path| {
+                                            let is_dir = path.is_dir();
+                                            (path, is_dir)
+                                        }),
+                                    ),
+                                ));
                             cx.new(|_| DesktopDragPreview {
                                 path: icon_path,
                                 is_dir,
@@ -2193,6 +2206,7 @@ impl Render for DesktopView {
                             .border_1()
                             .border_color(colors.line())
                             .shadow(vec![BoxShadow {
+                                inset: false,
                                 color: colors.shadow(),
                                 offset: point(px(0.), px(8.)),
                                 blur_radius: px(24.),
@@ -3425,7 +3439,7 @@ mod tests {
             )
             .detach();
             let focus = cx.focus_handle();
-            window.focus(&focus);
+            window.focus(&focus, cx);
             window.activate_window();
             DesktopView {
                 output: "isolated".into(),
@@ -3933,7 +3947,7 @@ mod tests {
             )
             .detach();
             let focus = cx.focus_handle();
-            window.focus(&focus);
+            window.focus(&focus, cx);
             window.activate_window();
             DesktopView {
                 output: "isolated".into(),

@@ -502,7 +502,7 @@ impl ShellView {
                         .border_1()
                         .border_color(p.line.opacity(0.5))
                         .flex()
-                        .flex_shrink()
+                        .flex_shrink(1.)
                         .min_w(px(0.))
                         .items_center()
                         .max_w(px(150.))
