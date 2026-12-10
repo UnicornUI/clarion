@@ -46,10 +46,10 @@ index f9906ce..4a3b4e6 100644
      /// Return the `WindowBounds` to indicate that how a window should be opened
      /// after it has been closed
      pub fn window_bounds(&self) -> WindowBounds {
-diff --git a/crates/gpui_linux/src/linux/wayland/window.rs b/crates/gpui_linux/src/linux/wayland/window.rs
+diff --git a/crates/gpui_platform_linux/src/linux/wayland/window.rs b/crates/gpui_platform_linux/src/linux/wayland/window.rs
 index 461bc8d..1426bd5 100644
---- a/crates/gpui_linux/src/linux/wayland/window.rs
-+++ b/crates/gpui_linux/src/linux/wayland/window.rs
+--- a/crates/gpui_platform_linux/src/linux/wayland/window.rs
++++ b/crates/gpui_platform_linux/src/linux/wayland/window.rs
 @@ -128,6 +128,8 @@ pub struct WaylandWindowState {
      input_handler: Option<PlatformInputHandler>,
      decorations: WindowDecorations,

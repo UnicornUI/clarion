@@ -1,3 +1,3 @@
 upstream=https://github.com/zed-industries/gpui
-rev=16411329f780092340c6138b9104502be0b021ca
-tarball_sha256=b824aa5a0a99bf8a73142124f867b30debe11cd583312362899ccc2f726cf4aa
+rev=531fd5df2f7fb9c6f8406f885c5254dfa5755ba9
+tarball_sha256=e1a0b8cde5bed7f08f007369b6a414a68ce97d87d71c1900eee03a9ea747c7c6

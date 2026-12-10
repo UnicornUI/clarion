@@ -153,8 +153,8 @@ class NativeShellPackagingClosureTests(unittest.TestCase):
         shell = tomllib.loads((ROOT / "clarion-shell/Cargo.toml").read_text())
         # Materialized by scripts/prepare-gpui.py; CI and packaging run it first.
         gpui = tomllib.loads((ROOT / ".gpui-src/crates/gpui/Cargo.toml").read_text())
-        gpui_linux = tomllib.loads(
-            (ROOT / ".gpui-src/crates/gpui_linux/Cargo.toml").read_text()
+        gpui_platform_linux = tomllib.loads(
+            (ROOT / ".gpui-src/crates/gpui_platform_linux/Cargo.toml").read_text()
         )
         # Headless tests compile GPUI's X11 backend even though the shipped Shell
         # client selects Wayland. Keep its native link dependencies in strictDeps.
@@ -163,8 +163,8 @@ class NativeShellPackagingClosureTests(unittest.TestCase):
         self.assertIn("xorg.libxcb", inputs[1].split())
         # Headless tests also build the Linux X11 backend; keep its native link
         # inputs in strictDeps.
-        self.assertIn("xkbcommon/x11", gpui_linux["features"]["x11"])
-        self.assertIn("xkbcommon/wayland", gpui_linux["features"]["wayland"])
+        self.assertIn("xkbcommon/x11", gpui_platform_linux["features"]["x11"])
+        self.assertIn("xkbcommon/wayland", gpui_platform_linux["features"]["wayland"])
         self.assertIn("libxkbcommon", inputs[1].split())
         for library in ("-lfontconfig", "-lfreetype", "-lwayland-client", "-lxkbcommon", "-lvulkan", "-lEGL"):
             self.assertIn('"' + library + '"', source)

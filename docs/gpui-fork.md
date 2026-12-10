@@ -4,7 +4,7 @@ Clarion does **not** vendor GPUI and does **not** depend on a long-lived fork.
 The build uses upstream [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
 at a pinned revision plus the small patch set in `third_party/gpui/`.
 
-- Upstream rev: `16411329f780092340c6138b9104502be0b021ca` (2026-12-09)
+- Upstream rev: `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9` (v0.3.0, 2026-12-09)
 - Branch/patch base record: `third_party/gpui/BASE`
 - Patch files: `third_party/gpui/*.patch`
 - Prepared checkout: `.gpui-src/` (gitignored, produced by the script)
@@ -39,7 +39,7 @@ only to open and review PRs; Clarion never depends on it.
 | `0005-external-drag.patch` | `feat/external-drag` |
 | `0006-external-paths-new.patch` | `feat/external-paths-new` |
 | `0007-file-drop-ended.patch` | `feat/file-drop-ended` |
-| `0008-published-deps.patch` | `clarion/published-deps` (do not upstream) |
+| `0008-cap-dispatcher-workers.patch` | `fix/dispatcher-worker-cap` |
 
 ## Lifecycle
 
@@ -48,9 +48,6 @@ only to open and review PRs; Clarion never depends on it.
    commit that contains it, and rebuild with `--force`.
 3. When all needed patches have landed, remove `third_party/gpui` and
    `scripts/prepare-gpui.py`, and depend on upstream directly.
-4. `0008-published-deps.patch` exists because this environment cannot reliably
-   fetch the Zed `font-kit` / `scap` git dependencies. Drop it once they are
-   fetchable; it is not an upstream candidate.
 
 The patch files are `git format-patch` mailboxes, so they recreate the commits
 with their messages on a normal upstream-derived fork:

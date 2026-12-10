@@ -7,16 +7,17 @@ and a few platform features are tracked below.
 ## Pin
 
 - Upstream: `https://github.com/zed-industries/gpui`
-- Revision: `16411329f780092340c6138b9104502be0b021ca` (2026-12-09)
+- Revision: `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9` (v0.3.0, 2026-12-09)
 - Not vendored: `scripts/prepare-gpui.py` materializes the upstream snapshot
   into gitignored `.gpui-src/` and applies `third_party/gpui/*.patch`; the workspace
   path-depends on `.gpui-src/crates/{gpui,gpui_platform}`.
 - Unmerged changes are one patch per upstream PR candidate. The fork
   `UnicornUI/gpui` is only the PR vehicle and is not a build dependency.
+- Linux dispatcher background workers are capped at 8 by
+  `0008-cap-dispatcher-workers.patch`, matching the old standalone behavior.
 - Record and lifecycle: `docs/gpui-fork.md`.
-- `0008-published-deps.patch` switches `font-kit`/`scap` to the published
-  `zed-font-kit 0.14.1-zed` / `zed-scap 0.0.8-zed` crates (environment network
-  limitation; not upstream).
+- 0.3.0 already uses the published `zed-font-kit 0.3.0` / `zed-scap 0.3.0`
+  crates, so the old published-deps workaround is no longer needed.
 
 ## API mapping
 

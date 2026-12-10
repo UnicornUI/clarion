@@ -24,8 +24,4 @@ publishing steps are in `docs/gpui-fork.md`.
   and run `python3 scripts/prepare-gpui.py --force`.
 - When a patch changes: update the topic branch and regenerate the file with
   `git format-patch --no-stat --stdout <upstream-base>..<branch>`.
-- `0008-published-deps.patch` is environment-only (the Zed `font-kit`/`scap`
-  git dependencies are unreliable here). It is not meant to be proposed
-  upstream; drop it when the dependencies can be fetched normally.
-
 Patch order is applied as listed; keep the numeric prefixes.

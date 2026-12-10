@@ -33,7 +33,7 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 
 - 固定 upstream `zed-industries/gpui` 的 rev 记在 `third_party/gpui/BASE`
-  （当前 `16411329f780092340c6138b9104502be0b021ca`）。
+  （当前 `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`，对应 crates.io v0.3.0）。
 - 未合并到上游的改动以 `third_party/gpui/*.patch` 保存；`python3 scripts/prepare-gpui.py`
   把 upstream 快照（下载或 `--source`）解到 gitignored 的 `.gpui-src/` 并应用补丁。
   workspace 的 `gpui` / `gpui_platform` 是到 `.gpui-src` 的 path 依赖，所以**首次
@@ -41,8 +41,10 @@ Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 - fork <https://github.com/UnicornUI/gpui> 只用来提 PR：每个 `feat/*` 分支对应一个
   patch，`main` 跟随上游，不承载长期下游代码。PR 合入后删除对应 patch、提升 `BASE`
   的 rev，再 `--force` 重建。细节见 `docs/gpui-fork.md`。
-- `third_party/gpui/0008-published-deps.patch` 只是当前网络环境取不到 Zed `font-kit`/
-  `scap` git 依赖的权宜，不属于上游改动。
+- 0.3.0 已直接使用 crates.io 发布的 `zed-font-kit` / `zed-scap`，旧的
+  published-deps 补丁已删除。
+- `0008-cap-dispatcher-workers.patch` 将 GPUI 后台 dispatcher 的 worker 上限设为 8
+  （旧行为），避免 32 核机器启动时创建 32 个 `Worker-*` 线程。
 - 旧的 0.2.2 fork 补丁清单在 `docs/gpui-0.2.2-fork-patches.md`，仅作历史参考。
 - 新增 GPUI 能力时优先找上游实现；确实缺失的写成通用平台 API，并同步 patch、fork
   分支和 `docs/gpui-fork.md`。

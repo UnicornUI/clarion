@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ancion <ancion@github.com>
+Date: Thu, 10 Dec 2026 14:00:00 +0800
+Subject: [PATCH] fix(platform): cap dispatcher background workers
+
+The Linux dispatcher used every logical CPU for its background worker pool.
+On large machines that creates dozens of idle OS threads for a desktop
+shell. Keep the existing minimum of two workers and cap the pool at eight,
+which is the old standalone GPUI behavior.
+
+--- a/crates/gpui/src/platform/threaded_dispatcher.rs
++++ b/crates/gpui/src/platform/threaded_dispatcher.rs
+@@ -13,6 +13,7 @@
+ };
+ 
+ const MIN_THREADS: usize = 2;
++const MAX_WORKERS: usize = 8;
+ 
+ /// A multithreaded [`PlatformDispatcher`] for tests and benchmarks.
+ ///
+@@ -127,8 +128,8 @@
+         let (main_sender, main_receiver) = PriorityQueueReceiver::new();
+         let idle = Arc::new(IdleTracker::default());
+ 
+-        let thread_count =
+-            thread::available_parallelism().map_or(MIN_THREADS, |i| i.get().max(MIN_THREADS));
++        let thread_count = thread::available_parallelism()
++            .map_or(MIN_THREADS, |i| i.get().clamp(MIN_THREADS, MAX_WORKERS));
+         for i in 0..thread_count {
+             let mut receiver: PriorityQueueReceiver<RunnableVariant> = background_receiver.clone();
+             let idle = idle.clone();
+--- a/crates/gpui_platform_linux/src/linux/dispatcher.rs
++++ b/crates/gpui_platform_linux/src/linux/dispatcher.rs
+@@ -26,12 +26,13 @@
+ }
+ 
+ const MIN_THREADS: usize = 2;
++const MAX_WORKERS: usize = 8;
+ 
+ impl LinuxDispatcher {
+     pub fn new(main_sender: PriorityQueueCalloopSender<RunnableVariant>) -> Self {
+         let (background_sender, background_receiver) = PriorityQueueReceiver::new();
+-        let thread_count =
+-            std::thread::available_parallelism().map_or(MIN_THREADS, |i| i.get().max(MIN_THREADS));
++        let thread_count = std::thread::available_parallelism()
++            .map_or(MIN_THREADS, |i| i.get().clamp(MIN_THREADS, MAX_WORKERS));
+ 
+         let mut background_threads = (0..thread_count)
+             .map(|i| {
