@@ -303,9 +303,7 @@ async fn handle_client(ctx: ClientCtx, stream: Async<'static, UnixStream>) -> an
 
         let large_reply = matches!(
             &reply,
-            Ok(Response::ManagementState(_))
-                | Ok(Response::FrameTimings(_))
-                | Ok(Response::WindowThumbnails(_))
+            Ok(Response::ManagementState(_)) | Ok(Response::FrameTimings(_))
         ) || matches!(&reply, Ok(Response::Windows(windows)) if windows.len() > 128);
         buf = if large_reply {
             ctx.owned_tasks
@@ -400,6 +398,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
         Request::Capabilities => Response::Capabilities(vec![
             "desktop-menu-focus-restore".to_owned(),
             "runtime-reduced-motion".to_owned(),
+            "window-previews".to_owned(),
         ]),
         Request::FrameTimings => {
             // Admission precedes the owner-thread copy, so concurrent clients
@@ -425,14 +424,15 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
                 .await?;
             Response::FrameTimings(timings)
         }
-        Request::WindowThumbnails { ids, max } => {
-            let (tx, rx) = async_channel::bounded(1);
+        Request::WindowPreviews {
+            output,
+            opacity,
+            previews,
+        } => {
             ctx.event_loop.insert_idle(move |state| {
-                let thumbnails = state.render_window_thumbnails(&ids, max);
-                let _ = tx.try_send(thumbnails);
+                state.clarion.set_window_previews(output, opacity, previews);
             });
-            let thumbnails = rx.recv().await.map_err(|e| e.to_string())?;
-            Response::WindowThumbnails(thumbnails)
+            Response::Handled
         }
         Request::Outputs => {
             let ipc_outputs = ctx.ipc_outputs.lock().unwrap().clone();

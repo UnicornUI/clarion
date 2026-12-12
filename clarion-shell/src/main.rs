@@ -19,7 +19,6 @@ mod preferences;
 mod services;
 mod startup;
 mod system_info;
-mod thumbnails;
 mod view;
 mod wallpaper_surface;
 mod wallpapers;

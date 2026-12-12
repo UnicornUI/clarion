@@ -93,12 +93,19 @@ pub enum Request {
     PickWindow,
     /// Request picking a color from the screen.
     PickColor,
-    /// Render downscaled previews of windows for the Shell's Dock.
-    WindowThumbnails {
-        /// Window ids from [`Window::id`].
-        ids: Vec<u64>,
-        /// Longest edge of each preview, in physical pixels.
-        max: u32,
+    /// Attach live window contents to rectangles on an output.
+    ///
+    /// The compositor draws the source window directly into the scene, so the
+    /// requesting client never receives or uploads the window pixels. Empty
+    /// `previews` removes every overlay on `output`.
+    WindowPreviews {
+        /// Output name the rectangles are relative to.
+        output: String,
+        /// Opacity applied to every preview in this update.
+        opacity: f64,
+        /// Source windows and their destination rectangles in output-logical
+        /// coordinates.
+        previews: Vec<WindowPreview>,
     },
     /// Perform an action.
     Action(Action),
@@ -208,8 +215,6 @@ pub enum Response {
     PickedWindow(Option<Window>),
     /// Information about the picked color.
     PickedColor(Option<PickedColor>),
-    /// Downscaled BGRA previews, one entry per requested id.
-    WindowThumbnails(Vec<Option<WindowThumbnail>>),
     /// Output configuration change result.
     OutputConfigChanged(OutputConfigChanged),
     /// A compositor-owned preview with an automatic recovery deadline.
@@ -241,18 +246,20 @@ pub struct PickedColor {
     pub rgb: [f64; 3],
 }
 
-/// A small BGRA preview of one window, rendered by the compositor.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+/// One live window rectangle drawn by the compositor for a client.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct WindowThumbnail {
-    /// Window id this preview belongs to.
+pub struct WindowPreview {
+    /// Window id from [`Window::id`].
     pub id: u64,
-    /// Width in pixels.
-    pub width: u32,
-    /// Height in pixels.
-    pub height: u32,
-    /// Row-major BGRA pixels, standard base64.
-    pub bgra: String,
+    /// Destination rectangle relative to the output's logical top-left.
+    pub x: f64,
+    /// Destination rectangle top.
+    pub y: f64,
+    /// Destination rectangle width.
+    pub width: f64,
+    /// Destination rectangle height.
+    pub height: f64,
 }
 
 /// Actions that clarion can perform.

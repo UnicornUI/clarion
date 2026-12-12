@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::app::panels::{
-    FOLDER_GRID_CELL_HEIGHT, FOLDER_GRID_CELL_WIDTH, FOLDER_GRID_COLUMNS, FOLDER_GRID_GAP,
-    FOLDER_GRID_IMAGE_HEIGHT, FOLDER_GRID_IMAGE_WIDTH, FOLDER_MENU_ACTION_ROW,
+    DOCK_MENU_ROW_RADIUS, FOLDER_GRID_CELL_HEIGHT, FOLDER_GRID_CELL_WIDTH, FOLDER_GRID_COLUMNS,
+    FOLDER_GRID_GAP, FOLDER_GRID_IMAGE_HEIGHT, FOLDER_GRID_IMAGE_WIDTH, FOLDER_MENU_ACTION_ROW,
     FOLDER_MENU_CHOICE_GAP, FOLDER_MENU_CHOICE_ROW, FOLDER_MENU_HEADER_ROW, FOLDER_MENU_INNER_GAP,
     FOLDER_MENU_LABEL_ROW, FOLDER_MENU_SEPARATOR_ROW,
 };
@@ -283,8 +283,7 @@ pub(super) fn fan_open_progress(elapsed: std::time::Duration) -> (f32, bool) {
 /// snapping back. The second value is the paint opacity, which follows the
 /// collapse and reaches zero as the folder icon is revealed; `false` means the
 /// window is ready to close.
-pub(super) const FAN_CLOSE_DURATION: std::time::Duration =
-    std::time::Duration::from_millis(360);
+pub(super) const FAN_CLOSE_DURATION: std::time::Duration = std::time::Duration::from_millis(360);
 
 pub(super) fn fan_close_progress(elapsed: std::time::Duration) -> (f32, f32, bool) {
     const ANTICIPATION: f32 = 4.;
@@ -392,11 +391,9 @@ fn section_label(label: &'static str, p: Palette) -> AnyElement {
         .h(px(FOLDER_MENU_LABEL_ROW))
         .flex()
         .items_center()
-        .gap(px(4.))
-        .px(px(6.))
+        .px(px(10.))
         .text_size(px(11.))
         .text_color(p.muted)
-        .child(div().w(px(16.)).flex_none())
         .child(label)
         .into_any_element()
 }
@@ -1700,17 +1697,15 @@ impl ShellView {
         let max_offset = entries.len().saturating_sub(capacity);
         overlay
             .opacity(fan_opacity.clamp(0., 1.))
-            .on_scroll(
-                cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
-                    let delta = f32::from(event.delta.pixel_delta(px(20.)).y);
-                    if delta < 0. {
-                        this.folder_fan_offset = (this.folder_fan_offset + 1).min(max_offset);
-                    } else {
-                        this.folder_fan_offset = this.folder_fan_offset.saturating_sub(1);
-                    }
-                    cx.notify();
-                }),
-            )
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
+                let delta = f32::from(event.delta.pixel_delta(px(20.)).y);
+                if delta < 0. {
+                    this.folder_fan_offset = (this.folder_fan_offset + 1).min(max_offset);
+                } else {
+                    this.folder_fan_offset = this.folder_fan_offset.saturating_sub(1);
+                }
+                cx.notify();
+            }))
             .into_any_element()
     }
 
@@ -2296,20 +2291,23 @@ impl ShellView {
             .flex()
             .items_center()
             .gap(px(4.))
-            .px(px(6.))
-            .rounded(px(5.))
+            .px(px(10.))
+            .rounded(px(DOCK_MENU_ROW_RADIUS))
             .cursor_pointer()
-            .hover(move |style| style.bg(p.line));
-        // Every row reserves the check column, including plain actions and
-        // the section labels, so all text starts at the same edge.
-        row = row.child(
-            div()
-                .w(px(16.))
-                .flex_none()
-                .text_size(px(12.))
-                .text_color(p.fg)
-                .child(check.unwrap_or("")),
-        );
+            .hover(move |style| style.bg(p.accent.opacity(0.18)));
+        // Choice rows reserve the check column; plain action rows have no
+        // leading glyph and must start at the row edge instead of one column
+        // into it.
+        if let Some(check) = check {
+            row = row.child(
+                div()
+                    .w(px(16.))
+                    .flex_none()
+                    .text_size(px(12.))
+                    .text_color(p.fg)
+                    .child(check),
+            );
+        }
         row.child(
             div()
                 .min_w_0()

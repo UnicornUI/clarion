@@ -41,10 +41,14 @@ pub(crate) const DOCK_ARROW: f32 = 9.;
 const DOCK_POPUP_GAP: f32 = 2.;
 /// One Dock context-menu button row. `ShellView::dock_menu_row` pins every
 /// text row to this height so the popup arithmetic and the painted rows agree.
-pub(crate) const DOCK_MENU_ROW: f32 = 27.;
+pub(crate) const DOCK_MENU_ROW: f32 = 30.;
 /// Row gap and body padding of the Dock context menu, matching the view.
 pub(crate) const DOCK_MENU_GAP: f32 = 4.;
-pub(crate) const DOCK_MENU_PAD: f32 = 10.;
+pub(crate) const DOCK_MENU_PAD: f32 = 14.;
+/// Outer menu/card radius and the inner row radius that stays concentric with
+/// the inset body padding.
+pub(crate) const DOCK_MENU_RADIUS: f32 = 24.;
+pub(crate) const DOCK_MENU_ROW_RADIUS: f32 = DOCK_MENU_RADIUS - DOCK_MENU_PAD;
 /// The menu body's one-point border on each side.
 pub(crate) const DOCK_MENU_BORDER: f32 = 2.;
 /// A Dock menu never gets narrower than a single compact text menu, even when
@@ -219,6 +223,58 @@ pub(crate) fn dock_card_height(card_width: f32) -> f32 {
         + DOCK_CARD_HEADER
         + DOCK_CARD_INNER_GAP
         + thumbnail_width / DOCK_CARD_ASPECT
+}
+
+/// The live compositor preview rectangles for an open Dock hover popup, in
+/// output-logical coordinates. The card row is the only part of the popup that
+/// receives window pixels; the title and controls stay in the Shell surface.
+/// Minimized windows keep their place in the row but get no live rectangle.
+pub(crate) fn dock_live_preview_rects(
+    state: &ViewState,
+    id: &str,
+    w: f32,
+    h: f32,
+) -> Vec<(u64, Bounds<Pixels>)> {
+    if !state.dock_hover_popup || !state.prefs.dock_hover_thumbnails {
+        return Vec::new();
+    }
+    let apps = state.dock_apps();
+    let Some(app) = apps.iter().find(|app| app.id == id) else {
+        return Vec::new();
+    };
+    let placement = placement(state, &Panel::Dock(id.to_owned()), w, h);
+    let Some(popup) = placement.popup else {
+        return Vec::new();
+    };
+    let metrics = dock_menu_metrics(state, id, dock_menu_available_width(state, w, h));
+    let arrow = placement.arrow;
+    let body_x = popup.origin.x
+        + match arrow.map(|arrow| arrow.edge) {
+            Some(ArrowEdge::Left) => px(DOCK_ARROW),
+            _ => px(0.),
+        };
+    let body_y = popup.origin.y;
+    let row_x = body_x + px(DOCK_MENU_PAD);
+    let row_y = body_y + px(DOCK_MENU_PAD);
+    let thumb_width = (metrics.card_width - 2. * (DOCK_CARD_PAD + DOCK_CARD_BORDER)).max(0.);
+    let thumb_height = thumb_width / DOCK_CARD_ASPECT;
+    let thumb_dx = px(DOCK_CARD_PAD + DOCK_CARD_BORDER);
+    let thumb_dy = px(DOCK_CARD_PAD + DOCK_CARD_BORDER + DOCK_CARD_HEADER + DOCK_CARD_INNER_GAP);
+
+    app.windows
+        .iter()
+        .take(DOCK_MENU_MAX_CARDS)
+        .enumerate()
+        .filter(|(_, window)| !window.is_minimized)
+        .map(|(index, window)| {
+            let card_x = row_x + px(index as f32 * (metrics.card_width + metrics.card_gap));
+            let rect = Bounds::new(
+                point(card_x + thumb_dx, row_y + thumb_dy),
+                size(px(thumb_width), px(thumb_height)),
+            );
+            (window.id, rect)
+        })
+        .collect()
 }
 
 /// A window card without its thumbnail: header (icon, title, controls) and
@@ -425,12 +481,7 @@ pub(crate) fn dock_panel_tile(
     idle_dock_tile(state, panel, w, h)
 }
 
-fn idle_dock_tile(
-    state: &ViewState,
-    panel: &Panel,
-    w: f32,
-    h: f32,
-) -> Option<Bounds<Pixels>> {
+fn idle_dock_tile(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Option<Bounds<Pixels>> {
     let apps = state.dock_apps();
     let metrics = dock_metrics(state, &apps, w, h);
     let slot = dock_panel_slot_for(state, &apps, &metrics, panel)?;
@@ -509,13 +560,14 @@ fn fallback_dock_tile(
     w: f32,
     h: f32,
 ) -> Bounds<Pixels> {
-    idle_dock_tile_slot(state, metrics, metrics.slot_count.saturating_sub(1), w, h)
-        .unwrap_or_else(|| {
+    idle_dock_tile_slot(state, metrics, metrics.slot_count.saturating_sub(1), w, h).unwrap_or_else(
+        || {
             Bounds::new(
                 point(px(w / 2.), px(h / 2.)),
                 size(px(metrics.icon_size), px(metrics.icon_size)),
             )
-        })
+        },
+    )
 }
 
 pub(crate) fn dock_tile_center(
@@ -912,9 +964,7 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                     w,
                     h,
                 )
-                .unwrap_or_else(|| {
-                    Bounds::new(point(px(0.), px(0.)), size(px(0.), px(0.)))
-                })
+                .unwrap_or_else(|| Bounds::new(point(px(0.), px(0.)), size(px(0.), px(0.))))
             });
             let (width, height, x, y, arrow) =
                 dock_popup_geometry(state, tile, width, body_height, w, h, top);
@@ -939,16 +989,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             let body_height = (dock_trash_menu_content_height() + DOCK_MENU_BORDER)
                 .min((available - DOCK_ARROW).max(0.));
             let tile = dock_panel_tile(state, &Panel::DockTrash, w, h).unwrap_or_else(|| {
-                idle_dock_tile_slot(
-                    state,
-                    &metrics,
-                    metrics.slot_count.saturating_sub(1),
-                    w,
-                    h,
-                )
-                .unwrap_or_else(|| {
-                    Bounds::new(point(px(0.), px(0.)), size(px(0.), px(0.)))
-                })
+                idle_dock_tile_slot(state, &metrics, metrics.slot_count.saturating_sub(1), w, h)
+                    .unwrap_or_else(|| Bounds::new(point(px(0.), px(0.)), size(px(0.), px(0.))))
             });
             let (width, height, x, y, arrow) =
                 dock_popup_geometry(state, tile, width, body_height, w, h, top);
@@ -1051,9 +1093,7 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                     w,
                     h,
                 )
-                .unwrap_or_else(|| {
-                    Bounds::new(point(px(w / 2.), px(h / 2.)), size(px(0.), px(0.)))
-                })
+                .unwrap_or_else(|| Bounds::new(point(px(w / 2.), px(h / 2.)), size(px(0.), px(0.))))
             });
             let (width, height, x, y, arrow) =
                 dock_popup_geometry(state, tile, width, body_height, w, h, top);
@@ -1497,6 +1537,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn live_preview_rects_follow_the_card_row_inside_the_popup(cx: &mut TestAppContext) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        let id = "beta";
+        cx.update(|cx| {
+            host.update(cx, |host, _| {
+                host.prefs.pinned_app_ids = Some(vec![id.into()]);
+                host.desktop.windows = (1..=2).map(|n| dock_window(n, id)).collect();
+            });
+        });
+        let state = host.read_with(cx, |host, _| {
+            let mut state = host.snapshot();
+            state.dock_hover_popup = true;
+            state.prefs.dock_hover_thumbnails = true;
+            state
+        });
+        let rects = dock_live_preview_rects(&state, id, 1440., 900.);
+        assert_eq!(rects.len(), 2);
+        let popup = placement(&state, &Panel::Dock(id.into()), 1440., 900.)
+            .popup
+            .expect("preview popup");
+        for (index, (_, rect)) in rects.iter().enumerate() {
+            assert!(rect.size.width > px(0.) && rect.size.height > px(0.));
+            let center = point(
+                rect.origin.x + rect.size.width / 2.,
+                rect.origin.y + rect.size.height / 2.,
+            );
+            assert!(popup.contains(&center));
+            if index > 0 {
+                assert!(rect.origin.x > rects[index - 1].1.origin.x);
+            }
+        }
+    }
+
+    #[gpui::test]
     fn dock_tile_rect_covers_the_tile_the_popup_points_at(cx: &mut TestAppContext) {
         let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
         let id = "beta";
@@ -1658,9 +1732,7 @@ mod tests {
                 DockPosition::Bottom => {
                     assert_eq!(arrow.edge, ArrowEdge::Bottom);
                     assert!((f32::from(popup.size.width) - DOCK_MENU_WIDTH).abs() < 0.01);
-                    assert!(
-                        (f32::from(popup.size.height) - (body + DOCK_ARROW)).abs() < 0.01
-                    );
+                    assert!((f32::from(popup.size.height) - (body + DOCK_ARROW)).abs() < 0.01);
                     // The triangle lands on the trash tile's center.
                     let arrow_x = f32::from(popup.origin.x) + arrow.offset;
                     assert!(
@@ -1676,8 +1748,7 @@ mod tests {
                     };
                     assert_eq!(arrow.edge, want);
                     assert!(
-                        (f32::from(popup.size.width) - (DOCK_MENU_WIDTH + DOCK_ARROW)).abs()
-                            < 0.01
+                        (f32::from(popup.size.width) - (DOCK_MENU_WIDTH + DOCK_ARROW)).abs() < 0.01
                     );
                     assert!((f32::from(popup.size.height) - body).abs() < 0.01);
                     let arrow_y = f32::from(popup.origin.y) + arrow.offset;

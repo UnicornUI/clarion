@@ -1190,11 +1190,9 @@ fn right_clicking_the_trash_opens_its_menu(cx: &mut TestAppContext) {
         .visual
         .debug_bounds("dock-trash")
         .expect("the trash tile is painted");
-    fixture.visual.simulate_mouse_down(
-        trash.center(),
-        MouseButton::Right,
-        Modifiers::default(),
-    );
+    fixture
+        .visual
+        .simulate_mouse_down(trash.center(), MouseButton::Right, Modifiers::default());
     fixture
         .visual
         .simulate_mouse_up(trash.center(), MouseButton::Right, Modifiers::default());
@@ -1372,9 +1370,11 @@ fn an_open_dock_menu_publishes_the_live_magnified_tile(cx: &mut TestAppContext) 
         "the pointer magnifies the tile before the menu opens"
     );
 
-    fixture
-        .visual
-        .simulate_mouse_down(magnified.center(), MouseButton::Right, Modifiers::default());
+    fixture.visual.simulate_mouse_down(
+        magnified.center(),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
     fixture
         .visual
         .simulate_mouse_up(magnified.center(), MouseButton::Right, Modifiers::default());
@@ -2626,26 +2626,11 @@ fn pinning_and_unpinning_a_folder_grows_the_icon_in_and_rides_it_out(cx: &mut Te
 
 #[test]
 fn hover_preview_waits_out_the_rest_delay_and_fires_once() {
-    use super::macos_dock::{DockViewMotion, PREFETCH_DELAY, PREVIEW_DELAY};
+    use super::macos_dock::{DockViewMotion, PREVIEW_DELAY};
 
     let mut motion = DockViewMotion::new(true);
     let start = Duration::ZERO;
     motion.hover_preview(Some("app"), start);
-    assert_eq!(
-        motion.tick_prefetch(start + PREFETCH_DELAY - Duration::from_millis(1)),
-        None,
-        "the thumbnail request waits for the prefetch stage"
-    );
-    assert_eq!(
-        motion.tick_prefetch(start + PREFETCH_DELAY),
-        Some("app".into()),
-        "the prefetch starts before the popup"
-    );
-    assert_eq!(
-        motion.tick_prefetch(start + PREFETCH_DELAY + Duration::from_millis(1)),
-        None,
-        "the prefetch fires once per hover"
-    );
     assert_eq!(
         motion.tick_preview(start + PREVIEW_DELAY / 2),
         (None, true),

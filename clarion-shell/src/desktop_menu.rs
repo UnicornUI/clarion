@@ -18,10 +18,13 @@ use crate::preferences::SurfaceAppearance;
 /// The compact fixed card. Every row and divider is a known size, so the frost
 /// mask can be requested for the exact painted outline before layout.
 pub(crate) const DESKTOP_MENU_WIDTH: f32 = 218.;
-pub(crate) const DESKTOP_MENU_ROW_H: f32 = 26.;
+pub(crate) const DESKTOP_MENU_ROW_H: f32 = 30.;
 pub(crate) const DESKTOP_MENU_SEPARATOR_H: f32 = 9.;
-pub(crate) const DESKTOP_MENU_PADDING: f32 = 8.;
-pub(crate) const DESKTOP_MENU_RADIUS: f32 = 12.;
+pub(crate) const DESKTOP_MENU_PADDING: f32 = 14.;
+pub(crate) const DESKTOP_MENU_RADIUS: f32 = 24.;
+/// A hovered row starts one padding step inside the card, so its radius is
+/// the outer radius minus that inset: the two arcs stay concentric.
+pub(crate) const DESKTOP_MENU_ROW_RADIUS: f32 = DESKTOP_MENU_RADIUS - DESKTOP_MENU_PADDING;
 pub(crate) const DESKTOP_MENU_ICON: f32 = 16.;
 
 /// The Open With flyout sits to the side of the primary card, one row below
@@ -89,11 +92,12 @@ pub(crate) fn menu_frost_regions(cards: &[Bounds<Pixels>]) -> Vec<Bounds<Pixels>
 #[derive(Clone, Copy)]
 pub(crate) struct MenuColors {
     appearance: SurfaceAppearance,
+    accent: Hsla,
 }
 
 impl MenuColors {
-    pub(crate) fn new(appearance: SurfaceAppearance) -> Self {
-        Self { appearance }
+    pub(crate) fn new(appearance: SurfaceAppearance, accent: Hsla) -> Self {
+        Self { appearance, accent }
     }
 
     pub(crate) fn surface(&self) -> Hsla {
@@ -138,12 +142,7 @@ impl MenuColors {
     }
 
     pub(crate) fn hover(&self) -> Hsla {
-        Hsla::from(rgb(if self.appearance.dark {
-            0xffffff
-        } else {
-            0x344966
-        }))
-        .opacity(0.07 + 0.04 * self.appearance.frost)
+        self.accent.opacity(0.18 + 0.04 * self.appearance.frost)
     }
 
     pub(crate) fn shadow(&self) -> Hsla {
@@ -158,6 +157,7 @@ pub(crate) struct DesktopMenuView {
     height: f32,
     reserved: [f32; 4],
     appearance: SurfaceAppearance,
+    accent: Hsla,
     has_selection: bool,
     has_image: bool,
     can_paste: bool,
@@ -184,6 +184,7 @@ impl DesktopMenuView {
         height: f32,
         reserved: [f32; 4],
         appearance: SurfaceAppearance,
+        accent: Hsla,
         has_selection: bool,
         has_image: bool,
         can_paste: bool,
@@ -199,6 +200,7 @@ impl DesktopMenuView {
             height,
             reserved,
             appearance,
+            accent,
             has_selection,
             has_image,
             can_paste,
@@ -222,8 +224,15 @@ impl DesktopMenuView {
         }
     }
 
+    pub(crate) fn set_accent(&mut self, accent: Hsla, cx: &mut Context<Self>) {
+        if self.accent != accent {
+            self.accent = accent;
+            cx.notify();
+        }
+    }
+
     fn colors(&self) -> MenuColors {
-        MenuColors::new(self.appearance)
+        MenuColors::new(self.appearance, self.accent)
     }
 
     fn card(&self) -> Bounds<Pixels> {
@@ -259,8 +268,8 @@ impl DesktopMenuView {
     fn submenu_card(&self) -> Bounds<Pixels> {
         let card = self.card();
         let [top, bottom, left, right] = self.reserved;
-        let height = open_with_menu_height(self.apps.len())
-            .min((self.height - top - bottom - 16.).max(80.));
+        let height =
+            open_with_menu_height(self.apps.len()).min((self.height - top - bottom - 16.).max(80.));
         let mut x = f32::from(card.right()) + DESKTOP_SUBMENU_GAP;
         if x + DESKTOP_MENU_WIDTH > self.width - right - 8. {
             x = f32::from(card.left()) - DESKTOP_MENU_WIDTH - DESKTOP_SUBMENU_GAP;
@@ -356,11 +365,11 @@ impl DesktopMenuView {
             .id(id)
             .debug_selector(move || id.to_owned())
             .h(px(DESKTOP_MENU_ROW_H))
-            .px(px(4.))
+            .px(px(12.))
             .flex()
             .items_center()
             .gap(px(8.))
-            .rounded(px(5.))
+            .rounded(px(DESKTOP_MENU_ROW_RADIUS))
             .text_size(px(13.))
             .line_height(px(16.))
             .cursor_pointer()
@@ -433,11 +442,11 @@ impl DesktopMenuView {
             .id("desktop-open-with")
             .debug_selector(|| "desktop-open-with".into())
             .h(px(DESKTOP_MENU_ROW_H))
-            .px(px(4.))
+            .px(px(12.))
             .flex()
             .items_center()
             .gap(px(8.))
-            .rounded(px(5.))
+            .rounded(px(DESKTOP_MENU_ROW_RADIUS))
             .text_size(px(13.))
             .line_height(px(16.))
             .cursor_pointer()
@@ -754,12 +763,7 @@ impl DesktopMenuView {
     /// One application row in the Open With flyout. The icon comes from the
     /// catalog (a rasterized theme icon) and the click launches that entry
     /// directly, without the modal chooser in between.
-    fn submenu_app_row(
-        &self,
-        index: usize,
-        app: &OpenWithApp,
-        path: PathBuf,
-    ) -> AnyElement {
+    fn submenu_app_row(&self, index: usize, app: &OpenWithApp, path: PathBuf) -> AnyElement {
         let hover = self.colors().hover();
         let desktop = self.desktop;
         let desktop_file = app.desktop_file.clone();
@@ -768,11 +772,11 @@ impl DesktopMenuView {
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
             .h(px(DESKTOP_MENU_ROW_H))
-            .px(px(4.))
+            .px(px(12.))
             .flex()
             .items_center()
             .gap(px(8.))
-            .rounded(px(5.))
+            .rounded(px(DESKTOP_MENU_ROW_RADIUS))
             .text_size(px(13.))
             .line_height(px(16.))
             .cursor_pointer()
@@ -830,9 +834,7 @@ impl DesktopMenuView {
                     "其他应用…",
                     Some(("application-x-executable-symbolic", "menu-open.svg")),
                     None,
-                    move |desktop, _, cx| {
-                        desktop.send(DesktopAction::OpenWith(other.clone()), cx)
-                    },
+                    move |desktop, _, cx| desktop.send(DesktopAction::OpenWith(other.clone()), cx),
                 )
                 .into_any_element(),
             )

@@ -18,9 +18,9 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context as _, Result};
 use async_channel::Sender;
 use clarion_app_catalog::AppCatalog;
+use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::prelude::*;
 use gpui::*;
-use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use image::ImageReader;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -467,6 +467,7 @@ pub struct DesktopView {
     scroll: ScrollHandle,
     reserved_edges: [f32; 4],
     appearance: SurfaceAppearance,
+    accent: Hsla,
     /// Folder highlighted while a file drag hovers it.
     drop_target: Option<PathBuf>,
     /// Insertion slot shown while an internal desktop drag hovers the grid.
@@ -509,6 +510,7 @@ impl DesktopView {
         preview: bool,
         defer_scan: bool,
         appearance: SurfaceAppearance,
+        accent: Hsla,
         wallpaper_transition: WallpaperTransition,
         wallpaper_transition_duration: Duration,
         cx: &mut Context<Self>,
@@ -664,6 +666,7 @@ impl DesktopView {
             scroll: ScrollHandle::new(),
             reserved_edges: [28., 78., 0., 0.],
             appearance,
+            accent,
             drop_target: None,
             drop_slot: None,
         }
@@ -707,6 +710,16 @@ impl DesktopView {
                 .update(cx, |input, cx| input.set_dark(appearance.dark, cx));
             if let Some(menu) = self.menu_window {
                 let _ = menu.update(cx, |menu, _, cx| menu.set_appearance(appearance, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn set_accent(&mut self, accent: Hsla, cx: &mut Context<Self>) {
+        if self.accent != accent {
+            self.accent = accent;
+            if let Some(menu) = self.menu_window {
+                let _ = menu.update(cx, |menu, _, cx| menu.set_accent(accent, cx));
             }
             cx.notify();
         }
@@ -761,6 +774,7 @@ impl DesktopView {
         let can_paste = desktop_clipboard().is_some();
         let reserved = self.reserved_edges;
         let appearance = self.appearance;
+        let accent = self.accent;
         let bounds = Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
         let options = crate::app::window_options(
             "clarion-desktop-menu",
@@ -782,6 +796,7 @@ impl DesktopView {
                     height,
                     reserved,
                     appearance,
+                    accent,
                     has_selection,
                     has_image,
                     can_paste,
@@ -1521,7 +1536,7 @@ impl DesktopView {
     /// inline editor therefore borrows the context menu's tint and rules so the
     /// two controls read as one material.
     fn edit_field(&self, focused: bool) -> AnyElement {
-        let colors = MenuColors::new(self.appearance);
+        let colors = MenuColors::new(self.appearance, self.accent);
         let line = if focused {
             colors.text().opacity(0.30)
         } else {
@@ -2071,12 +2086,10 @@ impl Render for DesktopView {
                             // sees the pointer leave the window on its own.
                             let native = !preview
                                 && window.start_external_drag(&gpui::ExternalDragPayload::Files(
-                                    gpui::FileDragPaths::new(
-                                        paths.into_iter().map(|path| {
-                                            let is_dir = path.is_dir();
-                                            (path, is_dir)
-                                        }),
-                                    ),
+                                    gpui::FileDragPaths::new(paths.into_iter().map(|path| {
+                                        let is_dir = path.is_dir();
+                                        (path, is_dir)
+                                    })),
                                 ));
                             cx.new(|_| DesktopDragPreview {
                                 path: icon_path,
@@ -2147,7 +2160,7 @@ impl Render for DesktopView {
                     )),
             );
         }
-        let colors = MenuColors::new(self.appearance);
+        let colors = MenuColors::new(self.appearance, self.accent);
         if let Some(inspector) = &self.inspector {
             let panel_width = (width - 64.).clamp(220., 760.);
             let panel_height = (height - top - bottom - 32.).clamp(180., 640.);
@@ -3446,6 +3459,7 @@ mod tests {
                 actions,
                 catalog,
                 preview: false,
+                accent: crate::view::accent_color("#0a84ff"),
                 entries,
                 directory: Some(directory.to_path_buf()),
                 wallpaper: None,
@@ -3553,8 +3567,8 @@ mod tests {
             .debug_bounds("desktop-open")
             .expect("the open row is painted");
         assert!(
-            f32::from(row.size.height) <= 28.,
-            "menu rows stay compact: {row:?}"
+            f32::from(row.size.height) <= crate::desktop_menu::DESKTOP_MENU_ROW_H + 0.1,
+            "menu rows stay at the shared row pitch: {row:?}"
         );
         assert!(
             f32::from(row.origin.x) - f32::from(card.origin.x) >= 6.,
@@ -3578,7 +3592,9 @@ mod tests {
             .debug_bounds("desktop-menu-hint-desktop-copy")
             .expect("the copy shortcut is painted");
         assert!(
-            hint.right() <= card.right() - px(10.) && hint.right() >= card.right() - px(22.),
+            hint.right() <= card.right() - px(crate::desktop_menu::DESKTOP_MENU_PADDING + 10.)
+                && hint.right()
+                    >= card.right() - px(crate::desktop_menu::DESKTOP_MENU_PADDING + 14.),
             "shortcut hints are right aligned inside the card: {hint:?} vs {card:?}"
         );
         for id in [
@@ -3954,6 +3970,7 @@ mod tests {
                 actions,
                 catalog: Arc::new(AppCatalog::default()),
                 preview: false,
+                accent: crate::view::accent_color("#0a84ff"),
                 entries,
                 directory: Some(directory.clone()),
                 wallpaper: None,

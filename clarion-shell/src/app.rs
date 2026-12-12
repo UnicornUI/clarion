@@ -15,8 +15,8 @@ use clarion_app_catalog::{AppCatalog, AppCategory, DesktopApp};
 use clarion_ipc::{Action as CoreAction, DockEdge, DockTarget, MinimizeEffect};
 use clarion_launcher::files::FileHit;
 use clarion_launcher::usage::{unix_millis, LaunchHistory};
-use gpui::{prelude::*, *};
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+use gpui::{prelude::*, *};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -100,8 +100,6 @@ pub enum Action {
     /// own coordinate space, so its popup drops from the clicked icon instead
     /// of the resting screen edge.
     AnchoredPanel(Panel, f32),
-    /// Fetch an app's window thumbnails before its hover preview opens.
-    PrefetchDockThumbnails(String),
     /// Warm one pinned Dock folder after its tile is hovered.
     PrefetchDockFolder(PathBuf),
     /// Open the Dock menu because the pointer rested on an app tile. The
@@ -198,8 +196,8 @@ pub enum Action {
     AutoHide(bool),
     Magnification(bool),
     ShowRecentApplications(bool),
-    /// Show window thumbnails in a running app's Dock hover preview. Off
-    /// switches that preview to the text window list with the action rows.
+    /// Show live window previews in a running app's Dock hover menu. Off
+    /// switches that menu to the text window list with the action rows.
     DockHoverThumbnails(bool),
     LauncherPresentation(LauncherPresentation),
     /// Open the launcher in whichever presentation the preferences select.
@@ -361,11 +359,29 @@ pub struct FolderClose {
 
 pub(crate) type FolderCloseCell = Arc<std::sync::Mutex<Option<FolderClose>>>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OsdKind {
+    Volume,
+    Brightness,
+}
+
+/// The short-lived system value overlay at the bottom of the output.
+#[derive(Clone, Debug)]
+pub struct OsdView {
+    pub kind: OsdKind,
+    pub value: f64,
+    pub muted: bool,
+    pub started: Instant,
+    pub closing_at: Option<Instant>,
+}
+
 #[derive(Clone)]
 pub struct ViewState {
     pub prefs: Preferences,
     pub desktop: backend::DesktopSnapshot,
     pub system: backend::SystemSnapshot,
+    /// The volume/brightness overlay currently painted over the output, if any.
+    pub osd: Option<OsdView>,
     /// The tiling mode shown by the control center's layout button.
     pub tiling_mode: clarion_ipc::TilingMode,
     /// Whether Stage Manager was toggled on from the control center.
@@ -440,12 +456,6 @@ pub struct ViewState {
     pub spotlight_menu_open: bool,
     /// The polkit authentication dialog, if one is waiting for the user.
     pub auth: Option<services::AuthView>,
-    /// Window previews keyed by Clarion window id. The map is shared so a
-    /// snapshot clone never copies decoded images.
-    pub thumbnails: Arc<HashMap<u64, Arc<RenderImage>>>,
-    /// The capture protocols are missing or unavailable; cards show their
-    /// app-icon fallback instead of a spinner.
-    pub thumbnails_unavailable: bool,
     /// The open Dock menu was opened by hover, so the panel closes when the
     /// pointer leaves both the tile and the popup.
     pub dock_hover_popup: bool,
@@ -488,7 +498,10 @@ impl ViewState {
     /// rendering without a popup cannot erase another output's anchor.
     pub(crate) fn clear_dock_anchor_for(&self, output: &str) {
         let mut anchor = self.dock_anchor.lock().unwrap();
-        if anchor.as_ref().is_some_and(|anchor| anchor.output == output) {
+        if anchor
+            .as_ref()
+            .is_some_and(|anchor| anchor.output == output)
+        {
             *anchor = None;
         }
     }
@@ -574,6 +587,8 @@ pub struct Host {
     /// release timer, and an older timer never erases a newer banner.
     pub error_generation: u64,
     pub panel: Option<Panel>,
+    /// The volume/brightness overlay currently painted over the output, if any.
+    pub(crate) osd: Option<OsdView>,
     /// The bar's clipboard button opened Spotlight directly on its clipboard
     /// page. Every other launcher entry clears it before opening.
     pub(crate) spotlight_clipboard: bool,
@@ -617,14 +632,6 @@ pub struct Host {
     /// or settings panel is not discarded by `Host::open`.
     pub(crate) auth: Option<services::AuthView>,
     pub(crate) auth_window: Option<WindowHandle<ShellView>>,
-    thumbnails: Arc<HashMap<u64, Arc<RenderImage>>>,
-    thumbnail_service: crate::thumbnails::ThumbnailService,
-    thumbnail_generation: u64,
-    thumbnail_targets: Vec<u64>,
-    /// The current target set refreshes continuously; one-shot sets only warm
-    /// the cache for windows that are not being previewed.
-    thumbnail_live: bool,
-    thumbnails_unavailable: bool,
     dock_hover_popup: bool,
     /// Whether the pointer still rests on the tile whose preview is open.
     dock_hover_tile: bool,
@@ -648,6 +655,10 @@ pub struct Host {
     exiting: Option<WindowHandle<ShellView>>,
     exit_generation: u64,
     toast: Option<WindowHandle<ShellView>>,
+    /// The volume/brightness overlay window and its invalidation stamp. A
+    /// newer value resets the stamp so an old expiry timer cannot close it.
+    osd_window: Option<WindowHandle<ShellView>>,
+    osd_generation: u64,
     /// Banners run their own clock: a new one queues below the ones still
     /// counting down instead of replacing them.
     toasts: Vec<(u32, std::time::Instant)>,
@@ -705,8 +716,6 @@ pub fn run(options: Options) -> anyhow::Result<()> {
     })?;
     let (service_tx, service_rx) = async_channel::bounded(128);
     let service = services::start(service_tx, preview);
-    let (thumbnail_tx, thumbnail_rx) = async_channel::bounded(64);
-    let thumbnail_service = crate::thumbnails::start_lazy(thumbnail_tx, preview);
     let (desktop_actions, desktop_events) = async_channel::bounded(32);
     let auto_hidden = prefs.dock_auto_hide;
     gpui_platform::application()
@@ -766,6 +775,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 error: None,
                 error_generation: 0,
                 panel: None,
+                osd: None,
                 spotlight_clipboard: false,
                 panel_output: None,
                 anchored: None,
@@ -789,12 +799,6 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 spotlight_menu_opening: false,
                 auth: None,
                 auth_window: None,
-                thumbnails: Arc::new(HashMap::new()),
-                thumbnail_service,
-                thumbnail_generation: 0,
-                thumbnail_targets: Vec::new(),
-                thumbnail_live: false,
-                thumbnails_unavailable: false,
                 dock_hover_popup: false,
                 dock_hover_tile: false,
                 dock_recents: Arc::new(Vec::new()),
@@ -805,6 +809,8 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 exiting: None,
                 exit_generation: 0,
                 toast: None,
+                osd_window: None,
+                osd_generation: 0,
                 toasts: Vec::new(),
                 options,
                 ready: false,
@@ -851,18 +857,6 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 while let Ok(event) = service_rx.recv().await {
                     if retained
                         .update(cx, |host, cx| host.service_event(event, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            let retained = host.downgrade();
-            cx.spawn(async move |cx| {
-                while let Ok(event) = thumbnail_rx.recv().await {
-                    if retained
-                        .update(cx, |host, cx| host.thumbnail_event(event, cx))
                         .is_err()
                     {
                         break;
@@ -981,6 +975,7 @@ impl Host {
             collapsing_menus: self.collapsing_menus.clone(),
             error: self.error.clone(),
             panel: self.panel.clone(),
+            osd: self.osd.clone(),
             spotlight_clipboard: self.spotlight_clipboard,
             panel_output: self.panel_output.clone(),
             dnd: self.dnd,
@@ -995,8 +990,6 @@ impl Host {
             panel_exit: self.panel_exit,
             spotlight_menu_open: self.spotlight_menu.is_some(),
             auth: self.auth.clone(),
-            thumbnails: self.thumbnails.clone(),
-            thumbnails_unavailable: self.thumbnails_unavailable,
             dock_hover_popup: self.dock_hover_popup,
             dock_hover_tile: self.dock_hover_tile,
             dock_recents: self.dock_recents.clone(),
@@ -1005,162 +998,29 @@ impl Host {
             dock_apps: self.dock_apps_arc(),
         }
     }
-    /// Point the capture service at the windows the Dock is currently
-    /// previewing. `prefetch_dock_thumbnails` warms one app when the pointer
-    /// enters its tile; keeping every live window warm here made a restarted
-    /// Shell inherit a large thumbnail cache before the user opened anything.
-    /// Minimized windows are excluded: their card shows the app icon.
-    fn sync_dock_thumbnails(&mut self, cx: &mut Context<Self>) {
-        if self.panel_exit {
-            // A closing preview keeps its frames until the fade ends.
-            return;
-        }
-        let (ids, live) = match &self.panel {
-            Some(Panel::Dock(id)) if self.dock_hover_popup && self.prefs.dock_hover_thumbnails => {
-                (self.dock_thumbnail_ids(id), true)
-            }
-            _ => (Vec::new(), false),
-        };
-        self.set_thumbnail_targets(ids, live, false, cx);
-    }
-
-    /// The visible cards of one app, in card order. Minimized windows are
-    /// omitted because their preview is the icon placeholder.
-    fn dock_thumbnail_ids(&self, id: &str) -> Vec<u64> {
-        let apps = self.dock_apps();
-        apps.iter()
-            .find(|app| app.id == id)
-            .map(|app| {
-                app.windows
-                    .iter()
-                    .take(crate::app::panels::DOCK_MENU_MAX_CARDS)
-                    .filter(|window| !window.is_minimized)
-                    .map(|window| window.id)
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// Refresh the hovered app's frames before its preview opens.
-    fn prefetch_dock_thumbnails(&mut self, id: String, cx: &mut Context<Self>) {
-        if !self.prefs.dock_hover_thumbnails || self.panel.is_some() {
-            return;
-        }
-        let ids = self.dock_thumbnail_ids(&id);
-        if ids.is_empty() {
-            return;
-        }
-        // Force one refresh even when the app's cards were already warmed; the
-        // popup opens a few hundred milliseconds later and should not show a
-        // stale frame from the background cache.
-        self.set_thumbnail_targets(ids, false, true, cx);
-    }
-
-    fn set_thumbnail_targets(
+    /// Hand live preview geometry to the compositor. The compositor draws the
+    /// source windows itself, so no window pixels cross IPC or enter GPUI's
+    /// image atlas.
+    pub(crate) fn set_window_previews(
         &mut self,
-        ids: Vec<u64>,
-        live: bool,
-        force: bool,
-        cx: &mut Context<Self>,
+        output: String,
+        opacity: f64,
+        previews: Vec<clarion_ipc::WindowPreview>,
     ) {
-        if !force && ids == self.thumbnail_targets && live == self.thumbnail_live {
+        if self.preview
+            || !self
+                .desktop
+                .capabilities
+                .iter()
+                .any(|capability| capability == "window-previews")
+        {
             return;
         }
-        self.thumbnail_targets = ids.clone();
-        self.thumbnail_live = live;
-        self.thumbnail_generation = self.thumbnail_generation.wrapping_add(1);
-        // Only the current target set may keep decoded frames. A hover
-        // prefetch is a short-lived warm set; when the preview or panel goes
-        // away, the stale frames leave with it and release their atlas tiles.
-        let keep: std::collections::HashSet<u64> = ids.iter().copied().collect();
-        let stale: Vec<u64> = self
-            .thumbnails
-            .keys()
-            .copied()
-            .filter(|id| !keep.contains(id))
-            .collect();
-        for id in stale {
-            if let Some(image) = Arc::make_mut(&mut self.thumbnails).remove(&id) {
-                cx.drop_image(image, None);
-            }
-        }
-        self.thumbnail_service
-            .set_targets(self.thumbnail_generation, ids, live);
-    }
-
-    fn clear_thumbnail_targets(&mut self, cx: &mut Context<Self>) {
-        self.set_thumbnail_targets(Vec::new(), false, false, cx);
-    }
-
-    /// Drop every decoded preview and its GPU atlas tile. Only window loss or
-    /// an unrecoverable capture error clears the warm cache.
-    fn clear_thumbnail_images(&mut self, cx: &mut Context<Self>) {
-        let images: Vec<Arc<RenderImage>> = Arc::make_mut(&mut self.thumbnails)
-            .drain()
-            .map(|(_, image)| image)
-            .collect();
-        for image in images {
-            cx.drop_image(image, None);
-        }
-    }
-
-    /// Repaint only the open popup when a preview arrives. The bar, Dock and
-    /// desktop do not depend on thumbnail pixels, so they keep their layout.
-    fn refresh_popup(&mut self, cx: &mut Context<Self>) {
-        let Some(popup) = self.popup else {
-            return;
-        };
-        let state = Arc::new(self.snapshot());
-        let _ = popup.update(cx, |view, _, cx| {
-            view.state = state;
-            cx.notify();
+        let _ = self.backend.send(backend::Command::SetWindowPreviews {
+            output,
+            opacity,
+            previews,
         });
-    }
-
-    pub(crate) fn thumbnail_event(
-        &mut self,
-        event: crate::thumbnails::Event,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            crate::thumbnails::Event::Frame {
-                generation,
-                id,
-                frame,
-            } => {
-                if generation != self.thumbnail_generation || !self.thumbnail_targets.contains(&id)
-                {
-                    return;
-                }
-                // The capture service already downscaled the frame into
-                // GPUI's BGRA layout, so this only wraps it: no PNG decoding
-                // on the UI thread and no blank frame while an asset task
-                // catches up.
-                let Some(buffer) = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
-                    frame.width,
-                    frame.height,
-                    frame.bgra,
-                ) else {
-                    return;
-                };
-                let render = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-                if let Some(old) = Arc::make_mut(&mut self.thumbnails).insert(id, render) {
-                    cx.drop_image(old, None);
-                }
-                self.refresh_popup(cx);
-            }
-            crate::thumbnails::Event::Closed { id } => {
-                if let Some(image) = Arc::make_mut(&mut self.thumbnails).remove(&id) {
-                    cx.drop_image(image, None);
-                    self.refresh_popup(cx);
-                }
-            }
-            crate::thumbnails::Event::Unavailable { reason } => {
-                self.thumbnails_unavailable = true;
-                eprintln!("window thumbnails unavailable: {reason}");
-                self.refresh_popup(cx);
-            }
-        }
     }
 
     /// A Dock folder popup covers the whole output, so anything the menu opens
@@ -1338,20 +1198,6 @@ impl Host {
                     self.idle_since = Instant::now();
                 }
                 self.desktop = snapshot;
-                // A preview for a window that just vanished must not survive
-                // into the next session.
-                let stale: Vec<u64> = self
-                    .thumbnails
-                    .keys()
-                    .copied()
-                    .filter(|id| !self.desktop.windows.iter().any(|window| window.id == *id))
-                    .collect();
-                for id in stale {
-                    if let Some(image) = Arc::make_mut(&mut self.thumbnails).remove(&id) {
-                        cx.drop_image(image, None);
-                    }
-                }
-                self.sync_dock_thumbnails(cx);
                 // Focus and title changes are harmless, but a change in the
                 // app's window set would leave the fixed-size popup with a
                 // stale card row. Close only in that case.
@@ -1383,6 +1229,9 @@ impl Host {
                 self.changed(cx);
             }
             backend::Event::System(mut snapshot) => {
+                let previous_volume = self.system.volume;
+                let previous_muted = self.system.muted;
+                let previous_brightness = self.system.brightness;
                 let trash_changed = snapshot.trash_full != self.system.trash_full;
                 dock_dirty = trash_changed;
                 if !self.prefs.clock_show_seconds {
@@ -1406,6 +1255,17 @@ impl Host {
                     return;
                 }
                 self.system = snapshot;
+                if let (Some(before), Some(current)) = (previous_volume, self.system.volume) {
+                    if (before - current).abs() > 0.0005 || self.system.muted != previous_muted {
+                        self.show_osd(OsdKind::Volume, current, self.system.muted, cx);
+                    }
+                }
+                if let (Some(before), Some(current)) = (previous_brightness, self.system.brightness)
+                {
+                    if (before - current).abs() > 0.0005 {
+                        self.show_osd(OsdKind::Brightness, current, false, cx);
+                    }
+                }
             }
             backend::Event::PowerProfile {
                 profile,
@@ -1444,17 +1304,19 @@ impl Host {
                     let structural = dock_layout_changed(&self.prefs, &prefs);
                     let presentation = launcher_presentation_changed(&self.prefs, &prefs);
                     let wallpaper_dir = self.prefs.wallpaper_dir != prefs.wallpaper_dir;
-                    let thumbnails =
-                        self.prefs.dock_hover_thumbnails != prefs.dock_hover_thumbnails;
+                    let auto_hide_enabled = prefs.dock_auto_hide && !self.prefs.dock_auto_hide;
                     if !prefs.dock_auto_hide {
                         self.auto_hidden = false;
+                    } else if auto_hide_enabled {
+                        // Enabling auto-hide must not depend on the idle timer:
+                        // any pointer/panel event can keep postponing it. The
+                        // edge surface still reveals the Dock on hover.
+                        self.auto_hidden = true;
+                        self.idle_since = Instant::now();
                     }
                     self.prefs = prefs;
                     if wallpaper_dir {
                         self.invalidate_wallpaper_scan();
-                    }
-                    if thumbnails {
-                        self.sync_dock_thumbnails(cx);
                     }
                     if structural {
                         self.rebuild_dock(cx);
@@ -1470,8 +1332,12 @@ impl Host {
                 let mut next = self.prefs.clone();
                 if next.apply_patch(&patch).is_ok() && next != self.prefs {
                     let structural = dock_layout_changed(&self.prefs, &next);
+                    let auto_hide_enabled = next.dock_auto_hide && !self.prefs.dock_auto_hide;
                     if !next.dock_auto_hide {
                         self.auto_hidden = false;
+                    } else if auto_hide_enabled {
+                        self.auto_hidden = true;
+                        self.idle_since = Instant::now();
                     }
                     if next.reduce_motion != self.prefs.reduce_motion {
                         self.core(CoreAction::SetReducedMotion {
@@ -1482,13 +1348,9 @@ impl Host {
                     }
                     let presentation = launcher_presentation_changed(&self.prefs, &next);
                     let wallpaper_dir = self.prefs.wallpaper_dir != next.wallpaper_dir;
-                    let thumbnails = self.prefs.dock_hover_thumbnails != next.dock_hover_thumbnails;
                     self.prefs = next;
                     if wallpaper_dir {
                         self.invalidate_wallpaper_scan();
-                    }
-                    if thumbnails {
-                        self.sync_dock_thumbnails(cx);
                     }
                     self.save(cx);
                     if structural {
@@ -1723,6 +1585,7 @@ impl Host {
                 };
                 let _ = desktop.update(cx, |desktop, _, cx| {
                     desktop.set_appearance(self.prefs.surface_appearance(), cx);
+                    desktop.set_accent(crate::view::accent_color(&self.prefs.accent), cx);
                     desktop.set_wallpaper_transition(
                         transition,
                         Duration::from_secs_f64(self.prefs.wallpaper_transition_duration),
@@ -1810,6 +1673,12 @@ impl Host {
         }
         if let Some(toast) = self.toast {
             let _ = toast.update(cx, |v, _, cx| {
+                v.state = state.clone();
+                cx.notify()
+            });
+        }
+        if let Some(osd) = self.osd_window {
+            let _ = osd.update(cx, |v, _, cx| {
                 v.state = state.clone();
                 cx.notify()
             });
@@ -2134,11 +2003,6 @@ impl Host {
                 } else {
                     self.spotlight_clipboard = true;
                     self.open(Panel::Spotlight, cx);
-                }
-            }
-            Action::PrefetchDockThumbnails(id) => {
-                if self.prefs.dock_hover_thumbnails {
-                    self.prefetch_dock_thumbnails(id, cx);
                 }
             }
             Action::PrefetchDockFolder(path) => {
@@ -2466,6 +2330,30 @@ impl Host {
                 }
             }
             Action::Backend(command) => {
+                // Control-center moves should show the overlay immediately;
+                // the worker's next hardware poll would otherwise arrive a
+                // few seconds late. Keep the optimistic value in the snapshot
+                // so that poll does not raise a second overlay for it.
+                match &command {
+                    backend::Command::SetVolume(value) => {
+                        self.system.volume = Some(value.clamp(0., 1.));
+                        self.show_osd(OsdKind::Volume, *value, self.system.muted, cx);
+                    }
+                    backend::Command::SetMuted(muted) => {
+                        self.system.muted = *muted;
+                        self.show_osd(
+                            OsdKind::Volume,
+                            self.system.volume.unwrap_or(0.),
+                            *muted,
+                            cx,
+                        );
+                    }
+                    backend::Command::SetOutputBrightness { value, .. } => {
+                        self.system.brightness = Some(value.clamp(0., 1.));
+                        self.show_osd(OsdKind::Brightness, *value, false, cx);
+                    }
+                    _ => {}
+                }
                 let _ = self.backend.send(command);
             }
             Action::Theme(theme) => {
@@ -2525,7 +2413,18 @@ impl Host {
             }
             Action::AutoHide(value) => {
                 self.prefs.dock_auto_hide = value;
-                self.auto_hidden = false;
+                // Enabling auto-hide should take effect immediately. Waiting
+                // for the idle timer lets hover/panel events postpone it, and
+                // the Dock visibly stays on screen even though its exclusive
+                // zone is already gone.
+                self.auto_hidden = value;
+                // Enabling auto-hide rebuilds the Dock and its edge surface.
+                // A hover reported by the old surface cannot be trusted to
+                // send a matching leave after it is removed; keeping that
+                // stale flag would suspend auto-hide indefinitely.
+                self.dock_hover_outputs.clear();
+                self.dock_hover = false;
+                self.dock_edge_hover = false;
                 self.save(cx);
                 self.rebuild_dock(cx);
             }
@@ -2541,7 +2440,6 @@ impl Host {
             Action::DockHoverThumbnails(value) => {
                 self.prefs.dock_hover_thumbnails = value;
                 self.save(cx);
-                self.sync_dock_thumbnails(cx);
                 self.changed(cx);
             }
             Action::LauncherPresentation(value) => {
@@ -2771,6 +2669,13 @@ impl Host {
         }
     }
     fn close(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.panel, Some(Panel::Dock(_))) {
+            let output = self
+                .panel_output
+                .clone()
+                .unwrap_or_else(|| self.active_output());
+            self.set_window_previews(output, 0., Vec::new());
+        }
         self.preferences_placed = None;
         // The launcher's menu is not part of the panel's exit ride; it folds
         // away at once and its launcher keeps focus for the fade.
@@ -2818,7 +2723,6 @@ impl Host {
             self.dock_hover_popup = false;
             self.dock_hover_tile = false;
             self.discard(cx);
-            self.sync_dock_thumbnails(cx);
             // The Dock must see the released panel in the same frame so its
             // pinned tile can shrink instead of staying magnified for a
             // heartbeat.
@@ -2833,7 +2737,6 @@ impl Host {
             self.panel_output = None;
             self.dock_anchor.lock().unwrap().take();
             self.folder_close.lock().unwrap().take();
-            self.sync_dock_thumbnails(cx);
             self.folder_drag_layer = false;
             self.tray_menu.clear();
             self.expanded_menus.clear();
@@ -2846,8 +2749,9 @@ impl Host {
         self.panel_exit = true;
         // `panel` stays visible so the fading view keeps painting a real popup;
         // the release clears it once the surface is gone. The hover flag and
-        // the decoded thumbnails also live until then: a closing preview must
-        // keep its card layout instead of swapping to the click menu mid-fade.
+        // the live preview rectangles also live until then: a closing preview
+        // must keep its card layout instead of swapping to the click menu
+        // mid-fade.
         let state = Arc::new(self.snapshot());
         let generation = self.exit_generation;
         let _ = window.update(cx, |view, _, cx| {
@@ -2870,6 +2774,13 @@ impl Host {
     /// Remove the current popup immediately. A superseding open never lingers:
     /// a fade that a newer window replaces is cut short instead of racing it.
     fn discard(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.panel, Some(Panel::Dock(_))) {
+            let output = self
+                .panel_output
+                .clone()
+                .unwrap_or_else(|| self.active_output());
+            self.set_window_previews(output, 0., Vec::new());
+        }
         self.preferences_placed = None;
         self.cancel_popup_exit(cx);
         // The menu is a surface of its own; it never outlives its launcher.
@@ -2989,7 +2900,6 @@ impl Host {
         self.expanded_menus.clear();
         self.collapsing_menus.clear();
         self.anchored = None;
-        self.sync_dock_thumbnails(cx);
         if let Some(window) = self.exiting.take() {
             let _ = window.update(cx, |_, window, _| window.remove_window());
         }
@@ -3064,7 +2974,6 @@ impl Host {
             .filter(|output| self.outputs.contains_key(output))
             .unwrap_or_else(|| self.active_output());
         self.panel_output = Some(output.clone());
-        self.sync_dock_thumbnails(cx);
         let view = self.outputs.get(&output);
         let display = view.map(|v| v.display);
         let (w, h) = view.map(|v| (v.width, v.height)).unwrap_or((1200., 800.));
@@ -3072,13 +2981,9 @@ impl Host {
         // The Dock will snap its magnifier to the maximum when it sees the new
         // panel, but the panel's first paint must not wait for that frame: seed
         // the shared anchor with the same fully magnified rectangle now.
-        if let Some(anchor) = panels::pinned_dock_anchor(
-            &state,
-            self.panel.as_ref().unwrap(),
-            &output,
-            w,
-            h,
-        ) {
+        if let Some(anchor) =
+            panels::pinned_dock_anchor(&state, self.panel.as_ref().unwrap(), &output, w, h)
+        {
             *self.dock_anchor.lock().unwrap() = Some(anchor);
         }
         let kind = Surface::Panel;
@@ -3161,8 +3066,6 @@ impl Host {
                 self.dock_hover_tile = false;
                 self.dock_anchor.lock().unwrap().take();
                 self.folder_close.lock().unwrap().take();
-                self.clear_thumbnail_targets(cx);
-                self.clear_thumbnail_images(cx);
             }
         }
         // Publish the new panel to every surface at once. The Dock needs it in
@@ -3424,6 +3327,116 @@ impl Host {
     pub(crate) const TOAST_LIFETIME: Duration = Duration::from_secs(6);
     /// How long a banner spends folding away before its row is dropped.
     pub(crate) const TOAST_FADE: Duration = Duration::from_millis(260);
+    /// The volume/brightness overlay stays up this long after the last change.
+    pub(crate) const OSD_LIFETIME: Duration = Duration::from_millis(1400);
+    /// The overlay fades out for this long before its window is released.
+    pub(crate) const OSD_FADE: Duration = Duration::from_millis(180);
+    pub(crate) const OSD_WIDTH: f32 = 300.;
+    pub(crate) const OSD_HEIGHT: f32 = 54.;
+    pub(crate) const OSD_BOTTOM_MARGIN: f32 = 28.;
+
+    /// Show or refresh the bottom-centre volume/brightness overlay. A newer
+    /// value invalidates the previous expiry timer.
+    pub(crate) fn show_osd(
+        &mut self,
+        kind: OsdKind,
+        value: f64,
+        muted: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        let value = if value.is_finite() {
+            value.clamp(0., 1.)
+        } else {
+            return;
+        };
+        if let Some(current) = &self.osd {
+            if current.kind == kind
+                && (current.value - value).abs() < 0.0005
+                && current.muted == muted
+                && current.closing_at.is_none()
+                && now.duration_since(current.started) < Self::OSD_LIFETIME
+            {
+                return;
+            }
+        }
+        let started = self.osd.as_ref().map_or(now, |current| current.started);
+        self.osd = Some(OsdView {
+            kind,
+            value,
+            muted,
+            started,
+            closing_at: None,
+        });
+        self.osd_generation = self.osd_generation.wrapping_add(1);
+        let generation = self.osd_generation;
+        if self.osd_window.is_none() {
+            self.open_osd_window(cx);
+        }
+        self.changed(cx);
+        let host = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Self::OSD_LIFETIME).await;
+            let _ = host.update(cx, |host, cx| host.expire_osd(generation, cx));
+        })
+        .detach();
+    }
+
+    fn open_osd_window(&mut self, cx: &mut Context<Self>) {
+        let output = self.active_output();
+        let display = self.outputs.get(&output).map(|view| view.display);
+        let host = cx.entity();
+        let bounds = Bounds::centered(display, size(px(Self::OSD_WIDTH), px(Self::OSD_HEIGHT)), cx);
+        let state = Arc::new(self.snapshot());
+        self.osd_window = cx
+            .open_window_sync(
+                window_options(
+                    "clarion-osd",
+                    display,
+                    bounds,
+                    self.preview,
+                    Anchor::BOTTOM,
+                    0,
+                    KeyboardInteractivity::None,
+                    Some((px(0.), px(0.), px(Self::OSD_BOTTOM_MARGIN), px(0.))),
+                    Layer::Overlay,
+                ),
+                move |_, cx| cx.new(|cx| ShellView::new(host, Surface::Osd, output, state, cx)),
+            )
+            .ok();
+    }
+
+    fn expire_osd(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.osd_generation != generation {
+            return;
+        }
+        let Some(osd) = &mut self.osd else {
+            return;
+        };
+        if osd.closing_at.is_some() {
+            return;
+        }
+        osd.closing_at = Some(Instant::now());
+        self.changed(cx);
+        let host = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Self::OSD_FADE).await;
+            let _ = host.update(cx, |host, cx| {
+                if host.osd_generation == generation {
+                    host.close_osd_window(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn close_osd_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.osd_window.take() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        }
+        self.osd = None;
+        self.changed(cx);
+    }
 
     fn show_toast(&mut self, id: u32, cx: &mut Context<Self>) {
         if self.panel == Some(Panel::Notifications) || self.toasts.iter().any(|(t, _)| *t == id) {
@@ -3614,7 +3627,12 @@ impl Host {
 
     fn build_dock_apps(&self) -> Vec<DockApp> {
         let mut ids = self.pinned();
-        for window in &self.desktop.windows {
+        for window in self
+            .desktop
+            .windows
+            .iter()
+            .filter(|window| !placeholder_window(window))
+        {
             let id = self
                 .catalog
                 .apps()
@@ -3645,13 +3663,14 @@ impl Host {
                     .windows
                     .iter()
                     .filter(|w| {
-                        if id.starts_with("window:") {
-                            synthetic_dock_id(w) == id
-                        } else if let Some(app) = app {
-                            window_matches_app(w, app)
-                        } else {
-                            window_matches_app_id(w, &id)
-                        }
+                        !placeholder_window(w)
+                            && if id.starts_with("window:") {
+                                synthetic_dock_id(w) == id
+                            } else if let Some(app) = app {
+                                window_matches_app(w, app)
+                            } else {
+                                window_matches_app_id(w, &id)
+                            }
                     })
                     .cloned()
                     .collect::<Vec<_>>();
@@ -3773,6 +3792,12 @@ impl Host {
         order
     }
     fn rebuild_dock(&mut self, cx: &mut Context<Self>) {
+        // The old Dock/edge windows are about to be removed. Forget their
+        // hover state before the replacements are created, or a pointer that
+        // leaves during the swap can leave auto-hide stuck visible.
+        self.dock_hover_outputs.clear();
+        self.dock_hover = false;
+        self.dock_edge_hover = false;
         let names = self.outputs.keys().cloned().collect::<Vec<_>>();
         for name in names {
             let Some((display, width, height)) = self
@@ -3843,6 +3868,7 @@ impl Host {
         let catalog = self.catalog.clone();
         let output = name.to_owned();
         let appearance = self.prefs.surface_appearance();
+        let accent = crate::view::accent_color(&self.prefs.accent);
         let (reserved_top, reserved_bottom, reserved_left, reserved_right) = reserved;
         let external_wallpaper = self.wallpaper_surface.is_some();
         cx.open_window_sync(
@@ -3872,6 +3898,7 @@ impl Host {
                         false,
                         defer_scan,
                         appearance,
+                        accent,
                         transition,
                         Duration::from_secs_f64(self.prefs.wallpaper_transition_duration),
                         cx,
@@ -4296,7 +4323,6 @@ impl Host {
         if self.prefs.dock_auto_hide
             && !self.auto_hidden
             && !self.dock_hover
-            && !self.dock_edge_hover
             && self.panel.is_none()
             && self.idle_since.elapsed() > Duration::from_millis(850)
         {
@@ -4585,7 +4611,7 @@ pub(crate) fn window_options(
         window_background: if preview
             || matches!(
                 namespace,
-                "clarion-desktop" | "clarion-desktop-menu" | "clarion-dock-edge"
+                "clarion-desktop" | "clarion-desktop-menu" | "clarion-dock-edge" | "clarion-osd"
             ) {
             WindowBackgroundAppearance::Transparent
         } else {
@@ -4810,6 +4836,13 @@ fn synthetic_dock_id(window: &clarion_ipc::Window) -> String {
 /// for `org.gnome.Nautilus.desktop`. Comparing only the desktop file stem
 /// leaves unmatched windows behind, which previously showed as a row of
 /// duplicate generic icons.
+/// Wine keeps service windows (tray plumbing, IME owners) mapped at 1x1.
+/// They are not app windows; counting them adds empty Dock previews.
+fn placeholder_window(window: &clarion_ipc::Window) -> bool {
+    let (width, height) = window.layout.window_size;
+    width < 8 && height < 8
+}
+
 fn window_matches_app(window: &clarion_ipc::Window, app: &DesktopApp) -> bool {
     clarion_app_catalog::identity::matches_window(
         window.app_id.as_deref(),

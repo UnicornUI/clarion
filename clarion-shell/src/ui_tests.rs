@@ -600,6 +600,56 @@ fn a_click_outside_the_system_menu_dismisses_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_osd_paints_a_bottom_centered_pill_with_an_icon_and_track(cx: &mut TestAppContext) {
+    let (_fixture, host, _view, _visual, _window) = panel(cx, Panel::Preferences);
+    host.update(cx, |host, cx| {
+        host.system.volume = Some(0.65);
+        host.osd = Some(crate::app::OsdView {
+            kind: crate::app::OsdKind::Volume,
+            value: 0.65,
+            muted: false,
+            started: std::time::Instant::now(),
+            closing_at: None,
+        });
+        host.changed(cx);
+    });
+    let state = host.read_with(cx, |host, _| Arc::new(host.snapshot()));
+    let osd = cx.add_window(|window, cx| {
+        window.resize(size(px(Host::OSD_WIDTH), px(Host::OSD_HEIGHT)));
+        ShellView::new(host.clone(), super::Surface::Osd, "test".into(), state, cx)
+    });
+    let mut visual = VisualTestContext::from_window(*osd, cx);
+    visual.run_until_parked();
+    let pill = visual
+        .debug_bounds("osd-pill")
+        .expect("the OSD pill is painted");
+    assert!((f32::from(pill.size.width) - Host::OSD_WIDTH).abs() <= 0.5);
+    assert!((f32::from(pill.size.height) - Host::OSD_HEIGHT).abs() <= 0.5);
+    assert!(visual.debug_bounds("osd-icon").is_some());
+    assert!(visual.debug_bounds("osd-track").is_some());
+}
+
+#[gpui::test]
+fn continuous_osd_values_keep_the_same_entrance_clock(cx: &mut TestAppContext) {
+    let (_fixture, host, _view, _visual, _window) = panel(cx, Panel::Preferences);
+    let (first, second) = host.update(cx, |host, cx| {
+        host.show_osd(crate::app::OsdKind::Volume, 0.2, false, cx);
+        let first = host.osd.as_ref().expect("the first OSD is present").started;
+        host.show_osd(crate::app::OsdKind::Volume, 0.4, false, cx);
+        let second = host
+            .osd
+            .as_ref()
+            .expect("the updated OSD is present")
+            .started;
+        (first, second)
+    });
+    assert_eq!(
+        first, second,
+        "continuous values must not replay the entrance fade"
+    );
+}
+
+#[gpui::test]
 fn the_bar_battery_indicator_opens_the_standalone_battery_popup(cx: &mut TestAppContext) {
     let (_fixture, host, view, _visual, _window) = panel(cx, Panel::Preferences);
     host.update(cx, |host, cx| {
@@ -4269,6 +4319,45 @@ fn the_file_tag_row_stays_hidden_before_a_query(cx: &mut TestAppContext) {
     );
 }
 #[gpui::test]
+fn live_preview_target_matches_the_painted_thumbnail_rect(cx: &mut TestAppContext) {
+    let (_fixture, host, _view, mut visual, _window) = preview_with_apps_and_windows(
+        cx,
+        &[("alpha", "Alpha", "")],
+        vec![dock_window(1, "alpha", "Alpha window")],
+    );
+    let painted = visual
+        .debug_bounds("dock-thumb-1")
+        .expect("the thumbnail rectangle is painted");
+    let viewport = visual.update(|window, _| window.viewport_size());
+    let state = host.read_with(cx, |host, _| host.snapshot());
+    let targets = crate::app::panels::dock_live_preview_rects(
+        &state,
+        "alpha.desktop",
+        f32::from(viewport.width),
+        f32::from(viewport.height),
+    );
+    assert_eq!(targets.len(), 1);
+    let target = targets[0].1;
+    let close = |a: f32, b: f32| (a - b).abs() <= 1.5;
+    assert!(close(
+        f32::from(target.origin.x),
+        f32::from(painted.origin.x)
+    ));
+    assert!(close(
+        f32::from(target.origin.y),
+        f32::from(painted.origin.y)
+    ));
+    assert!(close(
+        f32::from(target.size.width),
+        f32::from(painted.size.width)
+    ));
+    assert!(close(
+        f32::from(target.size.height),
+        f32::from(painted.size.height)
+    ));
+}
+
+#[gpui::test]
 fn dock_hover_previews_paint_the_window_and_focus_on_click(cx: &mut TestAppContext) {
     let (_fixture, host, _view, mut visual, _window) = preview_with_apps_and_windows(
         cx,
@@ -4428,8 +4517,7 @@ fn the_dock_click_menu_lists_actions_and_recent_paths_without_previews(cx: &mut 
 
 #[gpui::test]
 fn the_trash_menu_opens_the_trash_and_stays_inert_while_empty(cx: &mut TestAppContext) {
-    let (_fixture, host, _view, mut visual, _window) =
-        panel_with_apps(cx, Panel::DockTrash, &[]);
+    let (_fixture, host, _view, mut visual, _window) = panel_with_apps(cx, Panel::DockTrash, &[]);
     let received = cx.update(|cx| testing::capture_backend(&host, cx));
     let open = visual
         .debug_bounds("trash-open")
@@ -4460,7 +4548,11 @@ fn the_trash_menu_opens_the_trash_and_stays_inert_while_empty(cx: &mut TestAppCo
     {
         backend::Command::Action(clarion_ipc::Action::Spawn { command }) => assert_eq!(
             command,
-            vec!["gio".to_string(), "open".to_string(), "trash:///".to_string()]
+            vec![
+                "gio".to_string(),
+                "open".to_string(),
+                "trash:///".to_string()
+            ]
         ),
         other => panic!("unexpected command: {other:?}"),
     }
@@ -4533,68 +4625,6 @@ fn minimized_dock_windows_preview_a_placeholder_and_close_from_the_menu(cx: &mut
     host.read_with(cx, |host, _| {
         assert!(host.panel.is_none(), "end-process dismisses the menu");
     });
-}
-
-#[gpui::test]
-fn a_thumbnail_frame_replaces_the_card_placeholder(cx: &mut TestAppContext) {
-    let (_fixture, host, view, mut visual, _window) = preview_with_apps_and_windows(
-        cx,
-        &[("alpha", "Alpha", "")],
-        vec![dock_window(1, "alpha", "Alpha window")],
-    );
-    assert!(
-        visual.debug_bounds("dock-card-placeholder-1").is_some(),
-        "the first paint shows the app-icon placeholder"
-    );
-    assert!(visual.debug_bounds("dock-card-image-1").is_none());
-
-    host.update(cx, |host, cx| {
-        host.thumbnail_event(
-            crate::thumbnails::Event::Frame {
-                generation: 1,
-                id: 1,
-                frame: crate::thumbnails::ThumbnailFrame::solid(16, 10, [20, 120, 220, 255]),
-            },
-            cx,
-        )
-    });
-    // The frame must already be decoded and paintable, not waiting on GPUI's
-    // background image asset task; otherwise replacing it blinks the card for
-    // one frame on every refresh.
-    view.read_with(&visual, |view, _| {
-        let image = view
-            .state
-            .thumbnails
-            .get(&1)
-            .expect("the decoded frame is in the view state");
-        assert!(image.as_bytes(0).is_some(), "the frame is decoded eagerly");
-        assert!(image.size(0).width.0 > 0);
-    });
-    let first_id = view.read_with(&visual, |view, _| view.state.thumbnails[&1].id);
-    host.update(cx, |host, cx| {
-        host.thumbnail_event(
-            crate::thumbnails::Event::Frame {
-                generation: 1,
-                id: 1,
-                frame: crate::thumbnails::ThumbnailFrame::solid(16, 10, [220, 60, 20, 255]),
-            },
-            cx,
-        )
-    });
-    view.read_with(&visual, |view, _| {
-        let image = view.state.thumbnails.get(&1).expect("second frame");
-        assert_ne!(image.id, first_id, "a new capture replaces the old texture");
-        assert!(
-            image.as_bytes(0).is_some(),
-            "the replacement is decoded before the next paint"
-        );
-    });
-    visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("dock-card-image-1").is_some(),
-        "the decoded thumbnail is painted in the card"
-    );
-    assert!(visual.debug_bounds("dock-card-placeholder-1").is_none());
 }
 
 #[gpui::test]

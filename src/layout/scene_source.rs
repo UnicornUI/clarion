@@ -32,6 +32,8 @@ use crate::scene::stage_composition::StageComposition;
 use crate::scene::tab_indicator::{TabIndicator, TabIndicatorRenderElement};
 use crate::scene::workspace_composition::Composition;
 use crate::scene::workspace_resources::WorkspaceResources;
+use crate::window::mapped::MappedId;
+use crate::window::Mapped;
 
 /// Sampling feedback is the sole operation available to offscreen composition.
 /// The scene cannot recover the window or traverse its desktop owner.
@@ -58,6 +60,18 @@ impl<W: LayoutElement> WindowLookup<W> for Layout<W> {
     fn window(&self, core_id: u64) -> Option<&W> {
         self.windows()
             .find_map(|(_, window)| (window.core_id() == core_id).then_some(window))
+    }
+}
+
+/// Lookup by the stable `MappedId` carried over IPC for window previews.
+pub trait MappedWindowLookup {
+    fn window_by_mapped_id(&self, id: MappedId) -> Option<&Mapped>;
+}
+
+impl MappedWindowLookup for Layout<Mapped> {
+    fn window_by_mapped_id(&self, id: MappedId) -> Option<&Mapped> {
+        self.windows()
+            .find_map(|(_, window)| (window.id() == id).then_some(window))
     }
 }
 

@@ -14,8 +14,6 @@ pub(crate) fn test_host(
     .unwrap();
     let (events, _receiver) = async_channel::unbounded();
     let service = services::start(events, true);
-    let (thumbnail_tx, _thumbnail_rx) = async_channel::unbounded();
-    let thumbnail_service = crate::thumbnails::start(thumbnail_tx, true);
     let (desktop_actions, _desktop_events) = async_channel::unbounded();
     cx.new(|_| Host {
         prefs: Preferences::default(),
@@ -51,6 +49,7 @@ pub(crate) fn test_host(
         error: None,
         error_generation: 0,
         panel: None,
+        osd: None,
         spotlight_clipboard: false,
         panel_output: None,
         anchored: None,
@@ -75,12 +74,6 @@ pub(crate) fn test_host(
         auth: None,
         auth_window: None,
         auth_return: None,
-        thumbnails: Arc::new(HashMap::new()),
-        thumbnail_service,
-        thumbnail_generation: 0,
-        thumbnail_targets: Vec::new(),
-        thumbnail_live: false,
-        thumbnails_unavailable: false,
         dock_hover_popup: false,
         dock_hover_tile: false,
         dock_recents: Arc::new(Vec::new()),
@@ -90,6 +83,8 @@ pub(crate) fn test_host(
         exiting: None,
         exit_generation: 0,
         toast: None,
+        osd_window: None,
+        osd_generation: 0,
         toasts: Vec::new(),
         options: Options {
             preview: true,

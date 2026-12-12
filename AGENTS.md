@@ -88,7 +88,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `clarion-*.patch`）、`Cargo.toml` 的 `[patch]` 与 `rev`、以及上面的 third_party 段由
   `python3 -m pytest -q scripts/test_vendor_records.py` 交叉核对（fork 的基线版本、上游 rev、
   patch 涉及的文件是否还在）。改其中任一处先跑它；它失败就说明记录已经落后于代码。
-- 全量测试基线：`clarion-shell` **505 passed / 2 ignored**（2026-12-08 实测；工作区 `cargo test --locked` 为 1210 passed / 198 ignored）。已知顺序相关 flake：
+- 全量测试基线：`clarion-shell` **502 passed / 2 ignored**（2026-12-12 实测；工作区 `cargo test --locked` 为 1212 passed / 198 ignored）。已知顺序相关 flake：
   `view::dock_folder_tests::dragging_a_file_over_an_open_folder_magnifies_the_app_under_it`
   在整套并行跑时失败、单独运行通过，未改动的基线同样复现，不要当成新回归。
 - clippy 有既有基线警告（bin 5 条），不要新增；不要为了消警告去改无关代码。
@@ -138,6 +138,19 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   （`dock-overflow-badge`）由 `DockViewMotion::overflow_badge` 驱动，抽屉打开时淡出、
   收回动画结束（`Host` 释放面板）后再淡入；命中点仍是格子中心，不受入场影响。
 - `clarion-shell/src/preferences.rs`：`SurfaceAppearance`（共享透明度/磨砂策略）。
+- Dock hover 窗口预览走 DWM 式合成器预览：Shell 只通过 `Request::WindowPreviews`
+  发送源窗口 id 和目标矩形（GPUI 的视口与矩形已经是窗口逻辑像素，不要再乘/除
+  output scale），合成器在 `ScenePass::WindowPreviews` 直接采样窗口纹理，并按目标矩形
+  横纵独立拉伸（DWM 默认行为，不保留源窗口宽高比，窄窗口也铺满固定卡片）。该 pass 位于
+  `OverlayLayer` 之前（场景列表是前到后、渲染反向提交），所以预览能覆盖承载它的 Shell
+  弹窗；放在 `OverlayLayer` 里会被同一窗口盖住。没有 `WindowThumbnails`/base64 回读或
+  静态缩略图缓存：Shell 只发实时矩形，合成器是唯一像素来源。打开动画完成后启用，关闭时
+  清空；`RenderTarget::ScreenCapture` 的隐私规则和最小化窗口占位保持不变。
+- `Surface::Osd`：音量和亮度的底部居中 OSD。它是独立的 Overlay layer-shell，
+  输入 region 为空，圆角胶囊作为 glass region；左侧用 `speaker`/`speaker-muted`/`sun`，
+  右侧是主题强调色的量值滑杆。系统快照中音量、静音或亮度变化时显示 1.4s，
+  新值会重置计时并复用同一个窗口和入场进度（连续调整不会重新淡入），控制中心滑杆
+  会立即触发；亮度/音量硬件键由 system worker 的心跳检测到后触发。
 - `clarion-shell/src/view/system_menu.rs`：顶栏最左 Clarion 标记的下拉菜单（关于本机 / 系统设置 /
   最近使用 │ 睡眠 / 重启 / 关机 │ 锁定 / 退出登录）。行表固定，行高与
   `app/panels.rs::system_menu_height()` 同步；图标全部走系统图标主题的 symbolic 变体，

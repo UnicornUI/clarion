@@ -208,6 +208,9 @@ pub struct Clarion {
     pub(crate) output_preview: Option<crate::output_preview::OutputPreview>,
     pub(crate) confirmed_output_preview: Option<crate::output_preview::ConfirmedOutputPreview>,
     pub(crate) last_cancelled_output_preview: Option<u64>,
+    /// Live window rectangles requested by the Shell and drawn above the
+    /// overlay layer. Source pixels never leave the compositor.
+    pub(crate) window_previews: Vec<crate::scene::WindowPreview>,
 
     pub config_file_watcher: Option<Watcher>,
 
@@ -2624,63 +2627,6 @@ impl State {
         self.clarion.queue_redraw_all();
     }
 
-    /// Render small BGRA previews for the Shell's Dock. This is the dedicated
-    /// thumbnail path: the window is scaled on the GPU and only the final
-    /// small image is read back, so the standard window-capture protocol keeps
-    /// its native-resolution semantics.
-    pub(crate) fn render_window_thumbnails(
-        &mut self,
-        ids: &[u64],
-        max: u32,
-    ) -> Vec<Option<clarion_ipc::WindowThumbnail>> {
-        use base64::Engine as _;
-        // The Dock shows at most eight cards. Bounding the batch keeps the
-        // base64 reply comfortably below the IPC line limit.
-        let ids = &ids[..ids.len().min(8)];
-        let max = max.clamp(16, 512);
-        let mut thumbnails = Vec::with_capacity(ids.len());
-        for id in ids {
-            let Some((mapped, Some(output))) = self
-                .clarion
-                .find_mapped_output_by_id(crate::window::mapped::MappedId::from_raw(*id))
-            else {
-                thumbnails.push(None);
-                continue;
-            };
-            let output = output.clone();
-            let scale = output.current_scale().fractional_scale();
-            let result = self
-                .backend
-                .with_renderer_for_output(Some(&output), |renderer| match renderer {
-                    crate::render_helpers::renderer::AnyRenderer::Gles(gles) => {
-                        crate::render_helpers::thumbnail::render_window_thumbnail(
-                            gles, mapped, scale, max,
-                        )
-                    }
-                    crate::render_helpers::renderer::AnyRenderer::Native(native) => {
-                        crate::render_helpers::thumbnail::render_window_thumbnail(
-                            native, mapped, scale, max,
-                        )
-                    }
-                });
-            let pixels = match result {
-                Some(Ok(pixels)) => pixels,
-                Some(Err(error)) => {
-                    warn!("error rendering thumbnail for window {id}: {error:#}");
-                    None
-                }
-                None => None,
-            };
-            thumbnails.push(pixels.map(|pixels| clarion_ipc::WindowThumbnail {
-                id: *id,
-                width: pixels.width,
-                height: pixels.height,
-                bgra: base64::engine::general_purpose::STANDARD.encode(pixels.bgra),
-            }));
-        }
-        thumbnails
-    }
-
     pub fn store_unmap_snapshot(&mut self, window: &Window, output: Option<&Output>) {
         if self.clarion.shutting_down {
             return;
@@ -2957,6 +2903,46 @@ impl State {
 }
 
 impl Clarion {
+    /// Replace the client-owned live preview rectangles for one output.
+    ///
+    /// The compositor renders the source windows directly, so this is the
+    /// DWM-like path: the client sends geometry, not pixels. Empty `previews`
+    /// removes the output's overlays.
+    pub(crate) fn set_window_previews(
+        &mut self,
+        output: String,
+        opacity: f64,
+        previews: Vec<clarion_ipc::WindowPreview>,
+    ) {
+        self.window_previews = if opacity.is_finite() && opacity > 0. {
+            previews
+                .into_iter()
+                .take(16)
+                .filter(|preview| {
+                    preview.id != 0
+                        && preview.x.is_finite()
+                        && preview.y.is_finite()
+                        && preview.width.is_finite()
+                        && preview.height.is_finite()
+                        && preview.width > 0.
+                        && preview.height > 0.
+                })
+                .map(|preview| crate::scene::WindowPreview {
+                    output: output.clone(),
+                    id: preview.id,
+                    rect: Rectangle::new(
+                        Point::from((preview.x, preview.y)),
+                        Size::from((preview.width, preview.height)),
+                    ),
+                    opacity: opacity.clamp(0., 1.),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.queue_redraw_all();
+    }
+
     /// Expose explicit synchronization only when the primary DRM device can
     /// wake surface commit blockers from timeline points.
     pub fn enable_drm_syncobj(&mut self, device: DrmDeviceFd) {
@@ -3319,6 +3305,7 @@ impl Clarion {
             output_preview: None,
             confirmed_output_preview: None,
             last_cancelled_output_preview: None,
+            window_previews: Vec::new(),
             config_file_watcher: None,
 
             event_loop,
@@ -4066,24 +4053,14 @@ impl Clarion {
         let action = match kind {
             crate::input::hot_corner::HotCornerKind::TopLeft => hot_corners.top_left_action,
             crate::input::hot_corner::HotCornerKind::TopRight => hot_corners.top_right_action,
-            crate::input::hot_corner::HotCornerKind::BottomLeft => {
-                hot_corners.bottom_left_action
-            }
-            crate::input::hot_corner::HotCornerKind::BottomRight => {
-                hot_corners.bottom_right_action
-            }
+            crate::input::hot_corner::HotCornerKind::BottomLeft => hot_corners.bottom_left_action,
+            crate::input::hot_corner::HotCornerKind::BottomRight => hot_corners.bottom_right_action,
         };
         action.unwrap_or(match kind {
             crate::input::hot_corner::HotCornerKind::TopLeft
-            | crate::input::hot_corner::HotCornerKind::BottomRight => {
-                HotCornerAction::Overview
-            }
-            crate::input::hot_corner::HotCornerKind::TopRight => {
-                HotCornerAction::Expo
-            }
-            crate::input::hot_corner::HotCornerKind::BottomLeft => {
-                HotCornerAction::None
-            }
+            | crate::input::hot_corner::HotCornerKind::BottomRight => HotCornerAction::Overview,
+            crate::input::hot_corner::HotCornerKind::TopRight => HotCornerAction::Expo,
+            crate::input::hot_corner::HotCornerKind::BottomLeft => HotCornerAction::None,
         })
     }
 
@@ -5362,7 +5339,8 @@ impl Clarion {
                     .push((core_id, from));
             }
             for (collect_output, windows) in by_output {
-                self.stage_manager_ui.begin_collect(&collect_output, &windows);
+                self.stage_manager_ui
+                    .begin_collect(&collect_output, &windows);
                 self.queue_redraw(&collect_output);
             }
         }
@@ -5376,7 +5354,8 @@ impl Clarion {
                     .push((core_id, to));
             }
             for (restore_output, windows) in by_output {
-                self.stage_manager_ui.begin_restore(&restore_output, &windows);
+                self.stage_manager_ui
+                    .begin_restore(&restore_output, &windows);
                 self.queue_redraw(&restore_output);
             }
         }
@@ -5511,7 +5490,8 @@ impl Clarion {
                 self.layout
                     .windows()
                     .find_map(|(_, mapped)| {
-                        (mapped.core_id() == core_id).then(|| workspace.stage_target_rect(&mapped.window))
+                        (mapped.core_id() == core_id)
+                            .then(|| workspace.stage_target_rect(&mapped.window))
                     })
                     .flatten()
             })
@@ -5575,6 +5555,7 @@ impl Clarion {
                 self.layout.scene_source(output)
             },
             windows: &self.layout,
+            mapped_windows: &self.layout,
             layers: crate::scene::SceneLayers {
                 mapped: &self.mapped_layer_surfaces,
             },
@@ -5593,11 +5574,14 @@ impl Clarion {
                 hotkeys: &self.hotkey_overlay,
                 window_switcher: &self.window_mru_ui,
                 stage_manager: &self.stage_manager_ui,
-                stage_rail: self
-                    .stage_manager_ui
-                    .plan(output, &self.layout, self.config.borrow().animations.off),
+                stage_rail: self.stage_manager_ui.plan(
+                    output,
+                    &self.layout,
+                    self.config.borrow().animations.off,
+                ),
             },
             pointer: self.pointer_scene(output),
+            window_previews: &self.window_previews,
             locked: self.is_locked(),
             transitions_allowed: matches!(self.lock_state, LockState::Unlocked),
             debug_draw_opaque_regions: self.debug_draw_opaque_regions,

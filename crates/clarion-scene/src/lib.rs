@@ -44,6 +44,9 @@ pub enum ScenePass {
     ScreenshotUi,
     HotkeyOverlay,
     WindowSwitcher,
+    /// Compositor-drawn window previews belong in front of Shell overlay
+    /// surfaces, not merely in the same back-to-front element list as them.
+    WindowPreviews,
     OverlayLayer,
     TopLayer,
     MovingWindow,
@@ -97,6 +100,7 @@ impl ScenePlan {
         }
         plan.push(HotkeyOverlay);
         plan.push(WindowSwitcher);
+        plan.push(WindowPreviews);
         plan.push(OverlayLayer);
         if inputs.desktop_available && inputs.desktop_above_top {
             plan.push(MovingWindow);
@@ -194,6 +198,10 @@ mod tests {
                     ..Default::default()
                 });
                 let index = |p| plan.passes().iter().position(|x| *x == p).unwrap();
+                // Window previews must be in front of the Shell's Overlay
+                // layer; the scene list is front-to-back and rendered in
+                // reverse order.
+                assert!(index(WindowPreviews) < index(OverlayLayer));
                 assert_eq!(
                     plan.passes()
                         .iter()

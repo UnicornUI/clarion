@@ -18,7 +18,9 @@ use anyhow::{bail, Context, Result};
 use async_channel::{Receiver, Sender};
 use clarion_app_catalog::AppCatalog;
 use clarion_ipc::state::{EventStreamState, EventStreamStatePart};
-use clarion_ipc::{Action, KeyboardLayouts, Output, Reply, Request, Response, Window, Workspace};
+use clarion_ipc::{
+    Action, KeyboardLayouts, Output, Reply, Request, Response, Window, WindowPreview, Workspace,
+};
 
 use crate::power::PowerProfile;
 use crate::preferences::{Environment, Preferences};
@@ -198,6 +200,12 @@ pub enum Event {
 #[derive(Clone, Debug)]
 pub enum Command {
     Action(Action),
+    /// Draw live window contents into rectangles owned by the Shell.
+    SetWindowPreviews {
+        output: String,
+        opacity: f64,
+        previews: Vec<WindowPreview>,
+    },
     PlacePreferences {
         id: u64,
         width: i32,
@@ -733,6 +741,24 @@ fn perform(
     match command {
         Command::Action(action) => {
             request(&options.environment, Request::Action(action))?;
+        }
+        Command::SetWindowPreviews {
+            output,
+            opacity,
+            previews,
+        } => {
+            anyhow::ensure!(
+                opacity.is_finite() && (0. ..=1.).contains(&opacity),
+                "Invalid preview opacity"
+            );
+            request(
+                &options.environment,
+                Request::WindowPreviews {
+                    output,
+                    opacity,
+                    previews,
+                },
+            )?;
         }
         Command::PlacePreferences {
             id,

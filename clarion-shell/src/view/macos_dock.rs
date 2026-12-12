@@ -14,12 +14,6 @@ const TOOLTIP_MAX_W: f32 = 220.;
 /// How long the pointer must rest on an icon before its name appears. macOS
 /// waits instead of showing the label the moment the pointer arrives.
 pub(super) const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
-/// Start fetching window thumbnails as soon as the pointer has rested long
-/// enough to mean a preview. The popup follows later, so the first frames are
-/// usually ready and the cards do not open on their loading placeholders.
-/// Keeping 500ms of lead time leaves room for a cold capture session, while
-/// 300ms of rest still filters out tiles the pointer merely crosses.
-pub(super) const PREFETCH_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
 /// The hover preview itself waits a little longer. Apps with open windows
 /// suppress the tooltip entirely, so the preview is the only hover result;
 /// the rest also leaves a quick secondary click to the Dock.
@@ -127,9 +121,7 @@ pub(super) fn folder_close_visual(
     };
     let duration = match kind {
         crate::app::FolderCloseKind::Fan => super::dock_folder::FAN_CLOSE_DURATION,
-        crate::app::FolderCloseKind::Popup => {
-            super::dock_folder::FOLDER_POPUP_CLOSE_DURATION
-        }
+        crate::app::FolderCloseKind::Popup => super::dock_folder::FOLDER_POPUP_CLOSE_DURATION,
     };
     let p = (elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0., 1.);
     let fade = ease(p / CONTROL_END);
@@ -428,9 +420,6 @@ pub(super) struct DockViewMotion {
     /// The app whose tile the pointer is resting on, waiting out
     /// `PREVIEW_DELAY` before its window preview opens.
     pub(super) preview_armed: Option<(String, std::time::Duration)>,
-    /// Set once the thumbnail prefetch has been requested for the currently
-    /// armed preview, so the 500ms stage fires only once.
-    pub(super) preview_prefetched: bool,
     /// The app tile that would accept the file currently being dragged.
     pub(super) drag_accept: Option<String>,
     /// A folder from outside the Dock is hovering the tray and the Dock is
@@ -620,9 +609,6 @@ impl DockViewMotion {
         if self.preview_armed.take().is_some() {
             changed = true;
         }
-        if std::mem::take(&mut self.preview_prefetched) {
-            changed = true;
-        }
         changed
     }
 
@@ -662,7 +648,6 @@ impl DockViewMotion {
             tooltip_name: None,
             tooltip_armed: None,
             preview_armed: None,
-            preview_prefetched: false,
             drag_accept: None,
             folder_drop_active: false,
             folder_drop_visible: false,
@@ -770,24 +755,11 @@ impl DockViewMotion {
                     return;
                 }
                 self.preview_armed = Some((id.to_owned(), now));
-                self.preview_prefetched = false;
             }
             None => {
                 self.preview_armed = None;
-                self.preview_prefetched = false;
             }
         }
-    }
-
-    /// Promote the armed preview to its thumbnail-prefetch stage. The popup
-    /// itself remains on the longer `PREVIEW_DELAY`.
-    pub(super) fn tick_prefetch(&mut self, now: std::time::Duration) -> Option<String> {
-        let (id, armed) = self.preview_armed.clone()?;
-        if self.preview_prefetched || now.saturating_sub(armed) < PREFETCH_DELAY {
-            return None;
-        }
-        self.preview_prefetched = true;
-        Some(id)
     }
 
     /// Promote an armed preview once its delay elapses. Returns the app id and
@@ -798,7 +770,6 @@ impl DockViewMotion {
         };
         if now.saturating_sub(armed) >= PREVIEW_DELAY {
             self.preview_armed = None;
-            self.preview_prefetched = false;
             (Some(id), false)
         } else {
             (None, true)
@@ -2183,9 +2154,9 @@ impl ShellView {
                     .on_drop::<gpui::ExternalPaths>(|_, _, cx| cx.stop_propagation());
             } else if let Some(folder) = folder {
                 if !folder_dragged {
-                    let close = host.folder_close().filter(|close| {
-                        close.output == self.output && close.root == folder.path
-                    });
+                    let close = host
+                        .folder_close()
+                        .filter(|close| close.output == self.output && close.root == folder.path);
                     let folder_open = close.is_none()
                         && matches!(
                             host.panel.as_ref(),
@@ -2905,23 +2876,6 @@ impl ShellView {
         let dragging = cx.has_active_drag()
             || self.dock_motion.drag.is_some()
             || self.dock_motion.folder_drag.is_some();
-        let prefetch = if dragging {
-            None
-        } else {
-            self.dock_motion.tick_prefetch(now)
-        };
-        if let Some(id) = prefetch {
-            let h = self.host.clone();
-            let output = self.output.clone();
-            cx.defer(move |cx| {
-                h.update(cx, |h, cx| {
-                    h.handle(
-                        Action::on_output(output.clone(), Action::PrefetchDockThumbnails(id)),
-                        cx,
-                    )
-                })
-            });
-        }
         let (preview, preview_pending) = if dragging {
             self.dock_motion.hover_preview(None, now);
             (None, false)
@@ -3123,80 +3077,82 @@ impl ShellView {
                 });
                 cx.notify();
             }))
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
-                let target = f32::from(if vertical {
-                    event.position.y
-                } else {
-                    event.position.x
-                });
-                if cx.has_active_drag() {
-                    this.dock_drag_seen = true;
-                }
-                if this.dock_motion.folder_drag.is_some() {
-                    this.dock_motion.track_folder_drag(target);
-                    cx.notify();
-                } else if this.dock_motion.drag.is_some() {
-                    this.dock_motion.track_drag(target);
-                    cx.notify();
-                } else if this.dock_motion.folder_press.as_ref().is_some_and(|press| {
-                    (target - press.pointer).abs() >= crate::dock_motion::DRAG_THRESHOLD
-                }) {
-                    let folders = this.state.dock_folders.clone();
-                    if this.dock_motion.begin_folder_drag(target, &folders) {
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    let target = f32::from(if vertical {
+                        event.position.y
+                    } else {
+                        event.position.x
+                    });
+                    if cx.has_active_drag() {
+                        this.dock_drag_seen = true;
+                    }
+                    if this.dock_motion.folder_drag.is_some() {
                         this.dock_motion.track_folder_drag(target);
                         cx.notify();
+                    } else if this.dock_motion.drag.is_some() {
+                        this.dock_motion.track_drag(target);
+                        cx.notify();
+                    } else if this.dock_motion.folder_press.as_ref().is_some_and(|press| {
+                        (target - press.pointer).abs() >= crate::dock_motion::DRAG_THRESHOLD
+                    }) {
+                        let folders = this.state.dock_folders.clone();
+                        if this.dock_motion.begin_folder_drag(target, &folders) {
+                            this.dock_motion.track_folder_drag(target);
+                            cx.notify();
+                        }
+                    } else if this
+                        .dock_motion
+                        .press
+                        .as_ref()
+                        .is_some_and(|press| press.pinned)
+                        && (target - this.dock_motion.press.as_ref().unwrap().pointer).abs()
+                            >= crate::dock_motion::DRAG_THRESHOLD
+                    {
+                        let pinned: Vec<DockApp> = this
+                            .host
+                            .read(cx)
+                            .dock_apps()
+                            .into_iter()
+                            .filter(|app| app.pinned)
+                            .collect();
+                        if this.dock_motion.begin_drag(target, &pinned) {
+                            cx.notify();
+                        }
                     }
-                } else if this
-                    .dock_motion
-                    .press
-                    .as_ref()
-                    .is_some_and(|press| press.pinned)
-                    && (target - this.dock_motion.press.as_ref().unwrap().pointer).abs()
-                        >= crate::dock_motion::DRAG_THRESHOLD
-                {
-                    let pinned: Vec<DockApp> = this
-                        .host
-                        .read(cx)
-                        .dock_apps()
-                        .into_iter()
-                        .filter(|app| app.pinned)
-                        .collect();
-                    if this.dock_motion.begin_drag(target, &pinned) {
+                    let viewport = window.viewport_size();
+                    let inside = event.position.x >= px(0.)
+                        && event.position.y >= px(0.)
+                        && event.position.x <= viewport.width
+                        && event.position.y <= viewport.height;
+                    this.dock_motion.pointer_left = false;
+                    let was_hovered = this.dock_motion.hovered;
+                    let changed = if inside {
+                        this.dock_motion.enter_hover(target)
+                    } else {
+                        this.dock_motion.clear_hover()
+                    };
+                    if changed {
                         cx.notify();
                     }
-                }
-                let viewport = window.viewport_size();
-                let inside = event.position.x >= px(0.)
-                    && event.position.y >= px(0.)
-                    && event.position.x <= viewport.width
-                    && event.position.y <= viewport.height;
-                this.dock_motion.pointer_left = false;
-                let was_hovered = this.dock_motion.hovered;
-                let changed = if inside {
-                    this.dock_motion.enter_hover(target)
-                } else {
-                    this.dock_motion.clear_hover()
-                };
-                if changed {
-                    cx.notify();
-                }
-                if this.dock_motion.hovered != was_hovered {
-                    let h = this.host.clone();
-                    let output = this.output.clone();
-                    let hovered = this.dock_motion.hovered;
-                    cx.defer(move |cx| {
-                        h.update(cx, |h, cx| {
-                            h.handle(
-                                Action::DockHover {
-                                    output: output.clone(),
-                                    hovered,
-                                },
-                                cx,
-                            )
-                        })
-                    });
-                }
-            }))
+                    if this.dock_motion.hovered != was_hovered {
+                        let h = this.host.clone();
+                        let output = this.output.clone();
+                        let hovered = this.dock_motion.hovered;
+                        cx.defer(move |cx| {
+                            h.update(cx, |h, cx| {
+                                h.handle(
+                                    Action::DockHover {
+                                        output: output.clone(),
+                                        hovered,
+                                    },
+                                    cx,
+                                )
+                            })
+                        });
+                    }
+                }),
+            )
             // External file drags arrive as an active drag rather than a plain
             // hover. Keep the same pointer target and magnification state alive
             // so the app under the file animates exactly like a mouse hover.

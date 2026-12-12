@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Clarion's single visual system. No legacy themes or alternate launcher.
 use crate::{
-    app::{Action, DockApp, Host, Panel, SystemAction, ViewState},
+    app::{Action, DockApp, Host, OsdKind, Panel, SystemAction, ViewState},
     backend, battery,
     input::{BackspaceAtStart, DeleteAtEnd, QueryChanged, TextInput},
     preferences::{
@@ -127,6 +127,8 @@ pub enum Surface {
     /// so a pending permission prompt never discards the user's open panel.
     Auth,
     Toast,
+    /// The transient volume/brightness overlay at the bottom of the output.
+    Osd,
     DockEdge,
 }
 /// The palette header's leading mark and the cross-fade between two of them.
@@ -273,6 +275,9 @@ pub struct ShellView {
     /// drive the check, but a compositor that drops a leave must not strand
     /// the menu on screen.
     dock_hover_pulse: std::time::Instant,
+    /// Last preview geometry handed to the compositor. The compositor draws
+    /// the live window pixels; this only suppresses duplicate IPC updates.
+    dock_previews_sent: Option<(String, f64, Vec<clarion_ipc::WindowPreview>)>,
     /// Per-application expansion progress for folded notification stacks.
     notification_stacks: RefCell<HashMap<String, crate::dock_motion::Elastic>>,
     /// Applications whose stacks the user unfolded in this surface.
@@ -383,12 +388,15 @@ const LIGHT_PANEL_ALPHA_SCALE: f32 = 0.82;
 /// has not yet published its first live tile after the panel appeared.
 const DOCK_ANCHOR_FOLLOW: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// Resolve the user's accent hex once for surfaces that do not build a full
+/// `Palette` (the desktop context menu and its rename field).
+pub(crate) fn accent_color(value: &str) -> Hsla {
+    rgb(u32::from_str_radix(value.trim_start_matches('#'), 16).unwrap_or(0x0a84ff)).into()
+}
+
 impl Palette {
     fn new(host: &ViewState) -> Self {
-        let accent: Hsla = rgb(
-            u32::from_str_radix(host.prefs.accent.trim_start_matches('#'), 16).unwrap_or(0x0a84ff),
-        )
-        .into();
+        let accent = accent_color(&host.prefs.accent);
         Self::styled(
             host.dark(),
             accent,
@@ -830,6 +838,7 @@ impl ShellView {
             notification_drag: None,
             dock_hover_leave: None,
             dock_hover_pulse: std::time::Instant::now(),
+            dock_previews_sent: None,
             notification_stacks: Default::default(),
             notification_expanded: Default::default(),
             notification_heights: Default::default(),
@@ -2692,7 +2701,6 @@ impl ShellView {
             .take(crate::app::panels::DOCK_MENU_MAX_CARDS)
         {
             cards = cards.child(self.dock_window_card(
-                host,
                 app,
                 window,
                 metrics.card_width,
@@ -2723,13 +2731,13 @@ impl ShellView {
             .h(px(crate::app::panels::DOCK_MENU_ROW))
             .min_w_0()
             .max_w_full()
-            .px(px(8.))
-            .rounded(px(5.))
+            .px(px(12.))
+            .rounded(px(crate::app::panels::DOCK_MENU_ROW_RADIUS))
             .flex()
             .items_center()
             .gap(px(8.))
             .cursor_pointer()
-            .hover(move |style| style.bg(p.line))
+            .hover(move |style| style.bg(p.accent.opacity(0.18)))
             .on_click(move |_, _, cx| host.update(cx, |host, cx| host.handle(action.clone(), cx)));
         // Every row reserves the icon/check column, so a row without a glyph
         // still starts its label at the same edge as the others.
@@ -2938,8 +2946,8 @@ impl ShellView {
             .h(px(crate::app::panels::DOCK_MENU_ROW))
             .min_w_0()
             .max_w_full()
-            .px(px(8.))
-            .rounded(px(5.))
+            .px(px(12.))
+            .rounded(px(crate::app::panels::DOCK_MENU_ROW_RADIUS))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -2973,10 +2981,8 @@ impl ShellView {
             .h(px(crate::app::panels::DOCK_MENU_ROW))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(8.))
+            .px(px(12.))
             .debug_selector(|| "dock-recent-header".into())
-            .child(div().w(px(16.)).flex_none())
             .child(
                 div()
                     .text_size(px(12.))
@@ -3006,14 +3012,14 @@ impl ShellView {
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(8.))
+            .px(px(12.))
             .h(px(crate::app::panels::DOCK_MENU_ROW))
             .min_w_0()
             .max_w_full()
             .overflow_hidden()
-            .rounded(px(5.))
+            .rounded(px(crate::app::panels::DOCK_MENU_ROW_RADIUS))
             .cursor_pointer()
-            .hover(move |style| style.bg(p.line))
+            .hover(move |style| style.bg(p.accent.opacity(0.18)))
             .on_click(move |_, _, cx| {
                 host.update(cx, |host, cx| {
                     host.handle(
@@ -3099,7 +3105,6 @@ impl ShellView {
     /// Clicking the card itself focuses the window.
     fn dock_window_card(
         &self,
-        host: &ViewState,
         app: &DockApp,
         window: &clarion_ipc::Window,
         card_width: f32,
@@ -3168,6 +3173,7 @@ impl ShellView {
         ));
 
         let mut thumbnail = div()
+            .debug_selector(move || format!("dock-thumb-{}", window_id))
             .w(px(thumbnail_width))
             .h(px(thumbnail_height))
             .rounded(px(5.))
@@ -3177,8 +3183,8 @@ impl ShellView {
             .items_center()
             .justify_center();
         if minimized {
-            // A minimized window has no live frames. Always show the icon
-            // placeholder, even if an older thumbnail is still cached.
+            // A minimized window has no live frames; keep the app-icon
+            // placeholder as its card content.
             thumbnail = thumbnail.child(
                 div()
                     .flex()
@@ -3194,30 +3200,15 @@ impl ShellView {
                             .child("已最小化"),
                     ),
             );
-        } else if let Some(image) = host.thumbnails.get(&window_id) {
-            thumbnail = thumbnail.child(
-                img(image.clone())
-                    .size_full()
-                    .object_fit(ObjectFit::Contain)
-                    .debug_selector(move || format!("dock-card-image-{}", window_id)),
-            );
         } else {
-            let mut placeholder = div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(4.))
-                .debug_selector(move || format!("dock-card-placeholder-{}", window_id))
-                .child(self.icon(app.icon.clone(), 30., p));
-            if !host.thumbnails_unavailable {
-                placeholder = placeholder.child(
-                    div()
-                        .text_size(px(10.))
-                        .text_color(p.fg.opacity(0.45))
-                        .child("正在获取预览"),
-                );
-            }
-            thumbnail = thumbnail.child(placeholder);
+            // The compositor paints the live window above this rectangle.
+            // Keep only an icon here so the card has content during the
+            // entrance beat and never retains a second stale bitmap.
+            thumbnail = thumbnail.child(
+                div()
+                    .debug_selector(move || format!("dock-card-placeholder-{}", window_id))
+                    .child(self.icon(app.icon.clone(), 30., p)),
+            );
         }
 
         let mut card = div()
@@ -3246,6 +3237,163 @@ impl ShellView {
         card.into_any_element()
     }
 
+    /// The bottom-centre system value overlay. It is a passive layer-shell
+    /// surface: no input region, and only the pill itself is frosted.
+    fn osd(
+        &mut self,
+        host: &ViewState,
+        p: Palette,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(osd) = host.osd.as_ref() else {
+            window.set_glass_region(Some(&[]));
+            window.set_input_region(Some(&[]));
+            return div().size_full().into_any_element();
+        };
+        let now = std::time::Instant::now();
+        let opacity = if cfg!(test) || host.prefs.reduce_motion {
+            1.
+        } else {
+            let fade_in =
+                (now.saturating_duration_since(osd.started).as_secs_f32() / 0.16).clamp(0., 1.);
+            let fade_out = osd.closing_at.map_or(1., |closing| {
+                (1. - now.saturating_duration_since(closing).as_secs_f32() / 0.18).clamp(0., 1.)
+            });
+            fade_in.min(fade_out)
+        };
+        if opacity < 1. {
+            window.request_animation_frame();
+        }
+        let icon = match osd.kind {
+            OsdKind::Volume if osd.muted => "speaker-muted",
+            OsdKind::Volume => "speaker",
+            OsdKind::Brightness => "sun",
+        };
+        let value = if osd.muted {
+            0.
+        } else {
+            osd.value.clamp(0., 1.) as f32
+        };
+        let track_width = 218.;
+        let pill = div()
+            .debug_selector(|| "osd-pill".into())
+            .w(px(Host::OSD_WIDTH))
+            .h(px(Host::OSD_HEIGHT))
+            .rounded_full()
+            .bg(p.panel)
+            .border_1()
+            .border_color(p.rim)
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .px(px(17.))
+            .child(
+                div()
+                    .debug_selector(|| "osd-icon".into())
+                    .flex_shrink_0()
+                    .child(self.symbol(icon, 23., Palette { fg: p.fg, ..p })),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "osd-track".into())
+                    .w(px(track_width))
+                    .h(px(8.))
+                    .rounded_full()
+                    .bg(p.line)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(value))
+                            .rounded_full()
+                            .bg(p.accent),
+                    ),
+            );
+        let regions = if opacity > 0.15 {
+            rounded_region(Host::OSD_WIDTH, Host::OSD_HEIGHT, Host::OSD_HEIGHT / 2.)
+        } else {
+            Vec::new()
+        };
+        window.set_glass_region(Some(&regions));
+        window.set_input_region(Some(&[]));
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .opacity(opacity)
+            .child(pill)
+            .into_any_element()
+    }
+
+    /// Tell the compositor where the live Dock thumbnails go. The compositor
+    /// samples the source windows in its own scene; GPUI never receives their
+    /// pixels. Clear the list when the hover preview closes or the panel is
+    /// replaced.
+    fn sync_live_dock_previews(
+        &mut self,
+        host: &ViewState,
+        width: f32,
+        height: f32,
+        opacity: f64,
+        active: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if cfg!(test) {
+            // Unit tests drive Host state directly and do not have a
+            // compositor to render the live rectangles. Avoid scheduling a
+            // Host update from the paint path in that environment.
+            return;
+        }
+        let output = self.output.clone();
+        // `viewport_size` is already in window-local logical pixels; the
+        // compositor applies output scale once when it turns the destination
+        // rectangle into physical pixels. Dividing here would apply scale a
+        // second time and move half-sized previews on HiDPI outputs.
+        let previews = if active {
+            host.panel
+                .as_ref()
+                .and_then(|panel| match panel {
+                    Panel::Dock(id) => Some(
+                        crate::app::panels::dock_live_preview_rects(host, id, width, height)
+                            .into_iter()
+                            .map(|(id, rect)| clarion_ipc::WindowPreview {
+                                id,
+                                x: f64::from(rect.origin.x),
+                                y: f64::from(rect.origin.y),
+                                width: f64::from(rect.size.width),
+                                height: f64::from(rect.size.height),
+                            })
+                            .collect(),
+                    ),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let opacity = if previews.is_empty() {
+            0.
+        } else {
+            opacity.clamp(0., 1.)
+        };
+        let key = (output.clone(), opacity, previews.clone());
+        if self.dock_previews_sent.as_ref() == Some(&key) {
+            return;
+        }
+        if previews.is_empty() && self.dock_previews_sent.is_none() {
+            return;
+        }
+        self.dock_previews_sent = Some(key);
+        let host = self.host.clone();
+        cx.defer(move |cx| {
+            let _ = host.update(cx, |host, _| {
+                host.set_window_previews(output, opacity, previews);
+            });
+        });
+    }
+
     fn panel(
         &mut self,
         host: &ViewState,
@@ -3271,6 +3419,9 @@ impl ShellView {
         }
         let viewport = window.viewport_size();
         let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+        if !matches!(panel, Panel::Dock(_)) {
+            self.sync_live_dock_previews(host, width, height, 0., false, cx);
+        }
         // Menus read tighter than dashboards, so they use a smaller radius.
         let menu = matches!(
             &panel,
@@ -3325,7 +3476,9 @@ impl ShellView {
         // the tile is detected geometrically rather than through the Dock's
         // own hover state. Leaving both starts a short grace that lets the
         // pointer cross the arrow gap into the popup.
-        if host.dock_hover_popup {
+        // The GPUI test platform has no real pointer; tests drive dismissal
+        // through explicit actions. Only the live platform owns this grace.
+        if host.dock_hover_popup && !cfg!(test) {
             if let Panel::Dock(id) = &panel {
                 let now = std::time::Instant::now();
                 if now.duration_since(self.dock_hover_pulse)
@@ -3351,7 +3504,12 @@ impl ShellView {
                         h.update(cx, |h, cx| h.handle(Action::DockPreviewTile(over), cx))
                     });
                 }
-                if window.is_window_hovered() && (inside_popup || inside_tile) {
+                // The Dock reports the tile hover through `dock_hover_tile`
+                // even while the modal overlay owns the pointer; trust that
+                // report as well as the geometric hit test.
+                if window.is_window_hovered()
+                    && (inside_popup || inside_tile || host.dock_hover_tile)
+                {
                     self.dock_hover_leave = None;
                 } else {
                     let now = std::time::Instant::now();
@@ -3386,7 +3544,7 @@ impl ShellView {
         } else if panel == Panel::Controls || panel == Panel::Battery {
             crate::app::panels::CONTROLS_RADIUS
         } else if menu {
-            12.
+            crate::app::panels::DOCK_MENU_RADIUS
         } else {
             16.
         };
@@ -3513,7 +3671,7 @@ impl ShellView {
             // rounded edges.
             body.pt(px(16.)).text_size(px(14.))
         } else {
-            body.p(px(10.))
+            body.p(px(crate::app::panels::DOCK_MENU_PAD))
         };
         if panel == Panel::Spotlight {
             // The Applications-sheet header: leading glyph, the bare search
@@ -3634,18 +3792,19 @@ impl ShellView {
                 if folder_panel && !host.prefs.reduce_motion && !cfg!(test) {
                     if host.panel_exit {
                         let shared = host.folder_close().filter(|close| {
-                            close.output == self.output
-                                && close.kind == crate::app::FolderCloseKind::Popup
-                                && matches!(&panel, Panel::DockFolder { root } if &close.root == root)
-                        });
-                        let started = shared
-                            .as_ref()
-                            .map(|close| close.started)
-                            .unwrap_or_else(|| {
-                                *self
-                                    .folder_zoom_out
-                                    .get_or_insert_with(std::time::Instant::now)
-                            });
+                        close.output == self.output
+                            && close.kind == crate::app::FolderCloseKind::Popup
+                            && matches!(&panel, Panel::DockFolder { root } if &close.root == root)
+                    });
+                        let started =
+                            shared
+                                .as_ref()
+                                .map(|close| close.started)
+                                .unwrap_or_else(|| {
+                                    *self
+                                        .folder_zoom_out
+                                        .get_or_insert_with(std::time::Instant::now)
+                                });
                         dock_folder::folder_popup_close_progress(started.elapsed())
                     } else {
                         dock_folder::folder_popup_progress(self.popup_epoch.elapsed())
@@ -3816,6 +3975,14 @@ impl ShellView {
             } else {
                 1.
             };
+            self.sync_live_dock_previews(
+                host,
+                width,
+                height,
+                preview as f64,
+                dock_preview && !host.panel_exit && preview >= 0.999,
+                cx,
+            );
             // A submenu card mid-fade needs its own frames even after the
             // popup ride has settled.
             if self
@@ -3996,9 +4163,10 @@ impl ShellView {
             // blur cannot appear below the clipped entrance.
             let controls_frost_ready = panel != Panel::Controls || ride >= 0.99;
             self.panel_frost = (frost_visible && controls_frost_ready).then_some(frost_rect);
-            if panel == Panel::Spotlight {
+            if panel == Panel::Spotlight || menu {
                 // The sheet's corners shrink and swell with the box; the
-                // compositor mask uses the radius painted this frame.
+                // compositor mask uses the radius painted this frame. Menu
+                // cards use their larger rounded silhouette too.
                 self.panel_frost_radius = frost_visible.then_some(popup_radius);
             }
             let mut surfaced = div()
@@ -4177,8 +4345,10 @@ impl Render for ShellView {
             Surface::SpotlightMenu => self.spotlight_menu_surface(host, p, width, height, cx),
             Surface::Auth => polkit::auth_surface(self, host, p, width, height, window, cx),
             Surface::Toast => self.macos_toasts(host, p, window, cx),
+            Surface::Osd => self.osd(host, p, window, cx),
             Surface::DockEdge => {
                 let host = self.host.clone();
+                let exit_host = host.clone();
                 div()
                     .id("dock-edge")
                     .size_full()
@@ -4189,6 +4359,17 @@ impl Render for ShellView {
                         cx.defer(move |cx| {
                             host.update(cx, |host, cx| {
                                 host.handle(Action::DockEdgeHover(hovered), cx)
+                            })
+                        });
+                    })
+                    .on_mouse_exit(move |_, _, cx| {
+                        // The edge is only two pixels tall. A reconfigure can
+                        // still swallow its hover-exit report, and a stale
+                        // `true` would prevent the Dock from ever hiding.
+                        let host = exit_host.clone();
+                        cx.defer(move |cx| {
+                            host.update(cx, |host, cx| {
+                                host.handle(Action::DockEdgeHover(false), cx)
                             })
                         });
                     })

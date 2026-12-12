@@ -40,15 +40,20 @@ pub use elements::{
 };
 pub(crate) use layers::SceneLayers;
 pub(crate) use pointer::{SceneDndIcon, ScenePointer};
+use smithay::backend::renderer::element::utils::{
+    Relocate, RelocateRenderElement, RescaleRenderElement,
+};
 use smithay::backend::renderer::element::Kind;
 use smithay::desktop::layer_map_for_output;
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Point, Scale};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
 use smithay::wayland::shell::wlr_layer::Layer;
 
-use crate::layout::scene_source::{OutputSceneSource, WindowLookup};
+use crate::layout::scene_source::{MappedWindowLookup, OutputSceneSource, WindowLookup};
+use crate::layout::LayoutElement as _;
 use crate::render_helpers::debug::push_opaque_regions;
+use crate::render_helpers::encompassing_geo;
 use crate::render_helpers::renderer::ClarionRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::surface::push_elements_from_surface_tree;
@@ -58,6 +63,7 @@ use crate::ui::config_error_notification::ConfigErrorNotification;
 use crate::ui::exit_confirm_dialog::ExitConfirmDialog;
 use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::mru::WindowMruUi;
+use crate::ui::mru::{ThumbnailRenderElement, WindowMruUiRenderElement};
 use crate::ui::screen_transition::ScreenTransition;
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::ui::stage_manager::{StageManagerUi, StageRailPlan};
@@ -86,14 +92,31 @@ pub(crate) struct SceneUi<'a> {
 
 /// Restricted source view consumed synchronously to import client buffers. The
 /// resulting snapshot owns its render elements and borrows no desktop state.
+/// One live window rectangle owned by a client-side UI.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WindowPreview {
+    /// Output this rectangle belongs to.
+    pub output: String,
+    /// Source window id.
+    pub id: u64,
+    /// Destination rectangle in output-logical coordinates.
+    pub rect: Rectangle<f64, Logical>,
+    /// Opacity applied to the source window.
+    pub opacity: f64,
+}
+
 pub(crate) struct OutputScene<'a> {
     pub output: &'a Output,
     pub sources: OutputSceneSource<'a, Mapped>,
     pub windows: &'a dyn WindowLookup<Mapped>,
+    /// Preview ids travel over IPC as `MappedId`, not the layout's core id.
+    pub mapped_windows: &'a dyn MappedWindowLookup,
     pub layers: SceneLayers<'a>,
     pub effects: OutputEffects<'a>,
     pub ui: SceneUi<'a>,
     pub pointer: ScenePointer<'a>,
+    /// Live previews composited above the overlay layer.
+    pub window_previews: &'a [WindowPreview],
     pub locked: bool,
     pub transitions_allowed: bool,
     pub debug_draw_opaque_regions: bool,
@@ -342,6 +365,9 @@ impl OutputScene<'_> {
                         &mut |elem| push(elem.into()),
                     );
                 }
+                ScenePass::WindowPreviews => {
+                    self.render_window_previews(ctx.r(), push);
+                }
                 ScenePass::OverlayLayer => {
                     push_popups_from_layer!(Layer::Overlay);
                     push_normal_from_layer!(Layer::Overlay);
@@ -494,6 +520,94 @@ impl OutputScene<'_> {
         }
     }
 
+    /// Draw client-requested live window previews without taking pixels out
+    /// of the compositor. The source render elements are scaled directly into
+    /// the requested output rectangle; the client only owns the destination
+    /// geometry.
+    fn render_window_previews<R: ClarionRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        push: &mut dyn FnMut(OutputRenderElements<R>),
+    ) {
+        let output_name = self.output.name();
+        let output_scale = Scale::from(self.output.current_scale().fractional_scale());
+        for preview in self.window_previews {
+            if preview.output != output_name || preview.opacity <= 0. {
+                continue;
+            }
+            let Some(mapped) = self
+                .mapped_windows
+                .window_by_mapped_id(crate::window::mapped::MappedId::from_raw(preview.id))
+            else {
+                continue;
+            };
+            if mapped.is_minimized() {
+                // A minimized source has no current contents to expose.
+                continue;
+            }
+            if preview.rect.size.w <= 0. || preview.rect.size.h <= 0. {
+                continue;
+            }
+
+            let mut native = Vec::new();
+            let mut source_ctx = ctx.r();
+            // The same privacy route as window capture: a window that opted
+            // out of screen capture must not appear live in a Dock preview.
+            source_ctx.target = RenderTarget::ScreenCapture;
+            mapped.render_normal(
+                source_ctx,
+                Point::from((0., 0.)),
+                output_scale,
+                preview.opacity.clamp(0., 1.) as f32,
+                &mut |element| native.push(element),
+            );
+            if native.is_empty() {
+                continue;
+            }
+            let geo = encompassing_geo(output_scale, native.iter());
+            if geo.size.w <= 0 || geo.size.h <= 0 {
+                continue;
+            }
+
+            let target: Rectangle<i32, Physical> =
+                preview.rect.to_physical_precise_round(output_scale);
+            // DWM fills the destination rectangle: it stretches the source
+            // independently on each axis instead of preserving its aspect
+            // ratio. A narrow source window therefore still fills the whole
+            // fixed card (at the cost of distortion), matching the Windows
+            // taskbar preview instead of leaving empty side bands.
+            let Some(scale) = fill_scale(
+                geo.size.w as f64,
+                geo.size.h as f64,
+                target.size.w,
+                target.size.h,
+            ) else {
+                continue;
+            };
+            let scale_x = scale.x;
+            let scale_y = scale.y;
+            // `render_normal` is called at the output origin, so a window whose
+            // geometry starts away from zero keeps that offset in its element
+            // geometry. Normalise it before placing the scaled content.
+            let source_x = (geo.loc.x as f64 * scale_x).round() as i32;
+            let source_y = (geo.loc.y as f64 * scale_y).round() as i32;
+            let offset =
+                Point::<i32, Physical>::from((target.loc.x - source_x, target.loc.y - source_y));
+
+            for element in native {
+                let element = ThumbnailRenderElement::LayoutElement(element);
+                let element = RescaleRenderElement::from_element(
+                    element,
+                    Point::from((0, 0)),
+                    Scale::from((scale_x, scale_y)),
+                );
+                let element =
+                    RelocateRenderElement::from_element(element, offset, Relocate::Relative);
+                push(WindowMruUiRenderElement::Thumbnail(element).into());
+            }
+        }
+    }
+
     pub(crate) fn fill_xray_elements<R: ClarionRenderer>(&self, ctx: RenderCtx<R>) {
         self.layers
             .fill_xray_elements(self.output, self.effects.xray, ctx);
@@ -510,5 +624,43 @@ pub(crate) fn clear_xray_elements(xray: &Xray) {
         let mut buffer = buffer.borrow_mut();
         buffer.elements().clear();
         buffer.elements_native().clear();
+    }
+}
+
+/// DWM-style thumbnail transform: fill the destination independently on
+/// each axis. The caller keeps the source aspect only when it chooses a
+/// destination of that aspect.
+fn fill_scale(source_w: f64, source_h: f64, target_w: i32, target_h: i32) -> Option<Scale<f64>> {
+    if source_w <= 0.
+        || source_h <= 0.
+        || target_w <= 0
+        || target_h <= 0
+        || !source_w.is_finite()
+        || !source_h.is_finite()
+    {
+        return None;
+    }
+    let scale = Scale::from((
+        f64::from(target_w) / source_w,
+        f64::from(target_h) / source_h,
+    ));
+    (scale.x.is_finite() && scale.y.is_finite()).then_some(scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fill_scale;
+
+    #[test]
+    fn preview_fill_scales_each_axis_to_the_target_rectangle() {
+        let scale = fill_scale(1000., 500., 200, 200).unwrap();
+        assert!((scale.x - 0.2).abs() < f64::EPSILON);
+        assert!((scale.y - 0.4).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn preview_fill_rejects_empty_source_or_target() {
+        assert!(fill_scale(0., 500., 200, 200).is_none());
+        assert!(fill_scale(1000., 500., 0, 200).is_none());
     }
 }
