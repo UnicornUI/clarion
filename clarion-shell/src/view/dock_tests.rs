@@ -2991,3 +2991,12 @@ fn the_preview_waits_for_the_prefetch_lead() {
         "thumbnails get a head start before the popup opens"
     );
 }
+
+#[test]
+fn the_folder_collapse_chevron_follows_the_dock_edge() {
+    use super::macos_dock::collapse_chevron;
+
+    assert_eq!(collapse_chevron(DockPosition::Bottom).0, "⌄");
+    assert_eq!(collapse_chevron(DockPosition::Left).0, "‹");
+    assert_eq!(collapse_chevron(DockPosition::Right).0, "›");
+}

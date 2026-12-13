@@ -147,11 +147,22 @@ pub(super) fn folder_close_visual(
     )
 }
 
+/// The collapse control's glyph and its baseline nudge. A bottom Dock folds
+/// downward into the tray; a side Dock folds toward its screen edge.
+pub(super) fn collapse_chevron(position: DockPosition) -> (&'static str, f32) {
+    match position {
+        DockPosition::Bottom => ("⌄", 0.1),
+        DockPosition::Left => ("‹", 0.),
+        DockPosition::Right => ("›", 0.),
+    }
+}
+
 fn folder_tile_icon(
     folder: Option<&crate::app::DockFolderView>,
     size: f32,
     open: bool,
     p: Palette,
+    position: DockPosition,
 ) -> AnyElement {
     let Some(folder) = folder else {
         return crate::file_icons::icon(None, true, &[], size, 0.);
@@ -164,7 +175,9 @@ fn folder_tile_icon(
         .unwrap_or(&[]);
     if open {
         // The open folder is replaced by a rounded collapse control at the
-        // Dock anchor; folded content is indicated by the downward chevron.
+        // Dock anchor; the chevron points back toward the edge the Dock lives
+        // on, so it reads as "fold into the tray" on every edge.
+        let (chevron, pad) = collapse_chevron(position);
         return div()
             .size(px(size))
             .flex()
@@ -182,10 +195,10 @@ fn folder_tile_icon(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .pb(px(size * 0.1))
+                    .pb(px(size * pad))
                     .text_color(p.fg)
                     .text_size(px(size * 0.68))
-                    .child("⌄"),
+                    .child(chevron),
             )
             .into_any_element();
     }
@@ -1908,7 +1921,13 @@ impl ShellView {
                                 .top(px(y))
                                 .size(px(size))
                                 .opacity(t)
-                                .child(folder_tile_icon(Some(folder), icon, false, p)),
+                                .child(folder_tile_icon(
+                                    Some(folder),
+                                    icon,
+                                    false,
+                                    p,
+                                    host.prefs.dock_position,
+                                )),
                         );
                     }
                 }
@@ -1960,7 +1979,13 @@ impl ShellView {
                                 .size(px(icon))
                                 .relative()
                                 .opacity(progress)
-                                .child(folder_tile_icon(None, icon, false, p))
+                                .child(folder_tile_icon(
+                                    None,
+                                    icon,
+                                    false,
+                                    p,
+                                    host.prefs.dock_position,
+                                ))
                                 .child(
                                     div()
                                         .id("dock-folder-drop-plus")
@@ -2192,7 +2217,13 @@ impl ShellView {
                                 .size(px(size))
                                 .opacity(folder_alpha)
                                 .debug_selector(|| "dock-folder-artwork".into())
-                                .child(folder_tile_icon(Some(folder), size, false, p)),
+                                .child(folder_tile_icon(
+                                    Some(folder),
+                                    size,
+                                    false,
+                                    p,
+                                    host.prefs.dock_position,
+                                )),
                         );
                     }
                     if control_alpha > 0.001 {
@@ -2205,7 +2236,13 @@ impl ShellView {
                                 .top(px(inset))
                                 .size(px(size))
                                 .opacity(control_alpha)
-                                .child(folder_tile_icon(Some(folder), size, true, p)),
+                                .child(folder_tile_icon(
+                                    Some(folder),
+                                    size,
+                                    true,
+                                    p,
+                                    host.prefs.dock_position,
+                                )),
                         );
                     }
                     tile = tile.child(artwork);
@@ -2709,7 +2746,13 @@ impl ShellView {
                         blur_radius: px(14.),
                         spread_radius: px(0.),
                     }]);
-                tile = tile.child(folder_tile_icon(Some(folder), icon, false, p));
+                tile = tile.child(folder_tile_icon(
+                    Some(folder),
+                    icon,
+                    false,
+                    p,
+                    host.prefs.dock_position,
+                ));
                 icon_regions.push(Bounds::new(point(px(x), px(y)), size(px(icon), px(icon))));
                 content = content.child(tile);
             }
