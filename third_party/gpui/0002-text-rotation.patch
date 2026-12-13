@@ -8,10 +8,10 @@ element's layout and hitbox stay axis aligned. This is useful for labels that
 follow a curve, such as the cards in a radial fan or a rotating dial.
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index f9906ce..420e424 100644
+index d76123f..f448d24 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1537,6 +1537,8 @@ pub struct Window {
+@@ -1565,6 +1565,8 @@ pub struct Window {
      pub(crate) root: Option<AnyView>,
      pub(crate) element_id_stack: ElementIdStack,
      pub(crate) text_style_stack: Vec<TextStyleRefinement>,
@@ -20,7 +20,7 @@ index f9906ce..420e424 100644
      pub(crate) rendered_entity_stack: Vec<EntityId>,
      pub(crate) element_offset_stack: Vec<Point<Pixels>>,
      pub(crate) element_opacity: f32,
-@@ -2745,6 +2747,7 @@ impl Window {
+@@ -2774,6 +2776,7 @@ impl Window {
              root: None,
              element_id_stack: ElementIdStack::default(),
              text_style_stack: Vec::new(),
@@ -28,7 +28,7 @@ index f9906ce..420e424 100644
              rendered_entity_stack: Vec::new(),
              element_offset_stack: Vec::new(),
              content_mask_stack: Vec::new(),
-@@ -4913,6 +4916,25 @@ impl Window {
+@@ -4975,6 +4978,25 @@ impl Window {
          );
      }
  
@@ -54,43 +54,40 @@ index f9906ce..420e424 100644
      /// Push a text style onto the stack, and call a function with that style active.
      /// Use [`Window::text_style`] to get the current, combined text style. This method
      /// should only be called as part of element drawing.
-@@ -5716,6 +5738,18 @@ impl Window {
-                 size: tile.bounds.size.map(Into::into),
-             };
-             let content_mask = self.snapped_content_mask();
-+            let transformation = if let Some((center, angle)) = self.text_rotation {
-+                let center = point(
-+                    ScaledPixels(center.x.0 * scale_factor),
-+                    ScaledPixels(center.y.0 * scale_factor),
-+                );
-+                TransformationMatrix::unit()
-+                    .translate(center)
-+                    .rotate(crate::Radians(angle))
-+                    .translate(point(ScaledPixels(-center.x.0), ScaledPixels(-center.y.0)))
-+            } else {
-+                TransformationMatrix::unit()
-+            };
+@@ -5783,6 +5805,18 @@ impl Window {
+             state.color = color.opacity(self.element_opacity);
+         }
+         let scale_factor = self.scale_factor;
++        let transformation = if let Some((center, angle)) = self.text_rotation {
++            let center = point(
++                ScaledPixels(center.x.0 * scale_factor),
++                ScaledPixels(center.y.0 * scale_factor),
++            );
++            TransformationMatrix::unit()
++                .translate(center)
++                .rotate(crate::Radians(angle))
++                .translate(point(ScaledPixels(-center.x.0), ScaledPixels(-center.y.0)))
++        } else {
++            TransformationMatrix::unit()
++        };
+         let glyph_origin = origin.scale(scale_factor);
  
-             if subpixel_rendering {
-                 self.next_frame.scene.insert_primitive(SubpixelSprite {
-@@ -5725,7 +5759,7 @@ impl Window {
-                     content_mask,
-                     color: color.opacity(element_opacity),
+         let quantized_origin = Point::new(
+@@ -5824,7 +5858,7 @@ impl Window {
+                     content_mask: state.content_mask,
+                     color: state.color,
                      tile,
 -                    transformation: TransformationMatrix::unit(),
-+                    transformation,
++                transformation,
                  });
              } else {
                  self.next_frame.scene.insert_primitive(MonochromeSprite {
-@@ -5735,7 +5769,7 @@ impl Window {
-                     content_mask,
-                     color: color.opacity(element_opacity),
+@@ -5834,7 +5868,7 @@ impl Window {
+                     content_mask: state.content_mask,
+                     color: state.color,
                      tile,
 -                    transformation: TransformationMatrix::unit(),
-+                    transformation,
++                transformation,
                  });
              }
          }
--- 
-2.56.1
-

@@ -8,10 +8,10 @@ returned by open_window, for example action handlers that open a window and
 immediately use its handle.
 
 diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
-index 838cc40..37ca85c 100644
+index 6820ad2..9569493 100644
 --- a/crates/gpui/src/app.rs
 +++ b/crates/gpui/src/app.rs
-@@ -1783,7 +1783,12 @@ impl App {
+@@ -1784,7 +1784,12 @@ impl App {
          })
      }
  
@@ -25,6 +25,3 @@ index 838cc40..37ca85c 100644
          &mut self,
          options: crate::WindowOptions,
          build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
--- 
-2.56.1
-

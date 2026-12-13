@@ -164,7 +164,9 @@ class NativeShellPackagingClosureTests(unittest.TestCase):
         # Headless tests also build the Linux X11 backend; keep its native link
         # inputs in strictDeps.
         self.assertIn("xkbcommon/x11", gpui_platform_linux["features"]["x11"])
-        self.assertIn("xkbcommon/wayland", gpui_platform_linux["features"]["wayland"])
+        # The Wayland backend enables xkbcommon directly; only the X11 backend
+        # requests its x11 sub-feature.
+        self.assertIn("xkbcommon", gpui_platform_linux["features"]["wayland"])
         self.assertIn("libxkbcommon", inputs[1].split())
         for library in ("-lfontconfig", "-lfreetype", "-lwayland-client", "-lxkbcommon", "-lvulkan", "-lEGL"):
             self.assertIn('"' + library + '"', source)

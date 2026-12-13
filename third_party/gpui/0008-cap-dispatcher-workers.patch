@@ -8,9 +8,11 @@ On large machines that creates dozens of idle OS threads for a desktop
 shell. Keep the existing minimum of two workers and cap the pool at eight,
 which is the old standalone GPUI behavior.
 
+diff --git a/crates/gpui/src/platform/threaded_dispatcher.rs b/crates/gpui/src/platform/threaded_dispatcher.rs
+index 74e5f30..5d81761 100644
 --- a/crates/gpui/src/platform/threaded_dispatcher.rs
 +++ b/crates/gpui/src/platform/threaded_dispatcher.rs
-@@ -13,6 +13,7 @@
+@@ -13,6 +13,7 @@ use crate::{
  };
  
  const MIN_THREADS: usize = 2;
@@ -18,7 +20,7 @@ which is the old standalone GPUI behavior.
  
  /// A multithreaded [`PlatformDispatcher`] for tests and benchmarks.
  ///
-@@ -127,8 +128,8 @@
+@@ -129,8 +130,8 @@ impl ThreadedDispatcher {
          let (main_sender, main_receiver) = PriorityQueueReceiver::new();
          let idle = Arc::new(IdleTracker::default());
  
@@ -29,16 +31,18 @@ which is the old standalone GPUI behavior.
          for i in 0..thread_count {
              let mut receiver: PriorityQueueReceiver<RunnableVariant> = background_receiver.clone();
              let idle = idle.clone();
+diff --git a/crates/gpui_platform_linux/src/linux/dispatcher.rs b/crates/gpui_platform_linux/src/linux/dispatcher.rs
+index 621a59a..341085e 100644
 --- a/crates/gpui_platform_linux/src/linux/dispatcher.rs
 +++ b/crates/gpui_platform_linux/src/linux/dispatcher.rs
-@@ -26,12 +26,13 @@
+@@ -26,12 +26,13 @@ pub(crate) struct LinuxDispatcher {
  }
  
  const MIN_THREADS: usize = 2;
 +const MAX_WORKERS: usize = 8;
  
  impl LinuxDispatcher {
-     pub fn new(main_sender: PriorityQueueCalloopSender<RunnableVariant>) -> Self {
+     pub(crate) fn new(main_sender: PriorityQueueCalloopSender<RunnableVariant>) -> Self {
          let (background_sender, background_receiver) = PriorityQueueReceiver::new();
 -        let thread_count =
 -            std::thread::available_parallelism().map_or(MIN_THREADS, |i| i.get().max(MIN_THREADS));

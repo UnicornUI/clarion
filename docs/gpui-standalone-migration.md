@@ -7,7 +7,7 @@ and a few platform features are tracked below.
 ## Pin
 
 - Upstream: `https://github.com/zed-industries/gpui`
-- Revision: `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9` (v0.3.0, 2026-12-09)
+- Revision: `26b190887dfb4601c3724658a1232e01766bd00c` (main, 2026-12-13; crates.io latest release is still v0.3.0)
 - Not vendored: `scripts/prepare-gpui.py` materializes the upstream snapshot
   into gitignored `.gpui-src/` and applies `third_party/gpui/*.patch`; the workspace
   path-depends on `.gpui-src/crates/{gpui,gpui_platform}`.
@@ -16,8 +16,10 @@ and a few platform features are tracked below.
 - Linux dispatcher background workers are capped at 8 by
   `0008-cap-dispatcher-workers.patch`, matching the old standalone behavior.
 - Record and lifecycle: `docs/gpui-fork.md`.
-- 0.3.0 already uses the published `zed-font-kit 0.3.0` / `zed-scap 0.3.0`
-  crates, so the old published-deps workaround is no longer needed.
+- The latest main uses the Git `zed-font-kit 0.14.1-zed`
+  (`94b0f28166665e8fd2f53ff6d268a14955c82269`); GPUI's screen-capture
+  support and its `zed-scap` dependency are gone. The old published-deps
+  workaround is still unnecessary.
 
 ## API mapping
 

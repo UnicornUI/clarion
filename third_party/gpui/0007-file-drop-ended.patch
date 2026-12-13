@@ -9,7 +9,7 @@ drag source learns its outbound drag finished even when the drop landed in
 another application.
 
 diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
-index 217e337..1f0651b 100644
+index f792b5f..2266a0d 100644
 --- a/crates/gpui/src/elements/div.rs
 +++ b/crates/gpui/src/elements/div.rs
 @@ -349,6 +349,26 @@ impl Interactivity {
@@ -39,7 +39,7 @@ index 217e337..1f0651b 100644
      /// Bind the given callback to the mouse drag event of the given type. Note that this
      /// will be called for all move events, inside or outside of this element, as long as the
      /// drag was started with this element under the mouse. Useful for implementing draggable
-@@ -1061,6 +1081,15 @@ pub trait InteractiveElement: Sized {
+@@ -1065,6 +1085,15 @@ pub trait InteractiveElement: Sized {
          self
      }
  
@@ -55,6 +55,3 @@ index 217e337..1f0651b 100644
      /// Bind the given callback to the mouse drag event of the given type. Note that this
      /// will be called for all move events, inside or outside of this element, as long as the
      /// drag was started with this element under the mouse. Useful for implementing draggable
--- 
-2.56.1
-

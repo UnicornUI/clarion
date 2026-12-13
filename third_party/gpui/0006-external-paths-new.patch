@@ -7,10 +7,10 @@ Let embedders and tests build a file-drop payload without constructing the
 inner SmallVec directly.
 
 diff --git a/crates/gpui/src/interactive.rs b/crates/gpui/src/interactive.rs
-index 054c0a6..c88f1c4 100644
+index 6adde60..5082618 100644
 --- a/crates/gpui/src/interactive.rs
 +++ b/crates/gpui/src/interactive.rs
-@@ -715,6 +715,11 @@ impl Deref for MouseExitEvent {
+@@ -731,6 +731,11 @@ impl Deref for MouseExitEvent {
  pub struct ExternalPaths(pub SmallVec<[PathBuf; 2]>);
  
  impl ExternalPaths {
@@ -22,6 +22,3 @@ index 054c0a6..c88f1c4 100644
      /// Convert this collection of paths into a slice.
      pub fn paths(&self) -> &[PathBuf] {
          &self.0
--- 
-2.56.1
-

@@ -10,7 +10,7 @@ the platform directly. The source window receives FileDropEvent::Ended when
 the session finishes.
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index f9906ce..8e40e03 100644
+index 80d8add..400dd40 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
 @@ -11,7 +11,8 @@ use crate::{
@@ -23,7 +23,7 @@ index f9906ce..8e40e03 100644
      GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
      KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
      Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
-@@ -3697,6 +3698,24 @@ impl Window {
+@@ -3745,6 +3746,24 @@ impl Window {
          self.platform_window.start_window_move()
      }
  
@@ -48,6 +48,3 @@ index f9906ce..8e40e03 100644
      /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
      pub fn set_client_inset(&mut self, inset: Pixels) {
          self.client_inset = Some(inset);
--- 
-2.56.1
-

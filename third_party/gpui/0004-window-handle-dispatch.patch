@@ -9,10 +9,10 @@ surfaces, where updating the root view first would conflict with an active
 update.
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index f9906ce..7e59f34 100644
+index f448d24..80d8add 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -8464,6 +8464,17 @@ impl<V: 'static + Render> WindowHandle<V> {
+@@ -8609,6 +8609,17 @@ impl<V: 'static + Render> WindowHandle<V> {
          })?
      }
  
@@ -30,6 +30,3 @@ index f9906ce..7e59f34 100644
      /// Read the root view out of this window.
      ///
      /// This will fail if the window is closed or if the root view's type does not match `V`.
--- 
-2.56.1
-
