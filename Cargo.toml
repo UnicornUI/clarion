@@ -37,14 +37,13 @@ tracy-client = { version = "0.18.4", default-features = false }
 [workspace.dependencies.smithay]
 # version = "0.4.1"
 git = "https://github.com/Smithay/smithay.git"
-rev = "2923f2248508307687de4e1d84e4d208b937ad42"
+rev = "2bfaac35071c939d093102ccb4edec072c55fe5b"
 default-features = false
 
 [workspace.dependencies.smithay-drm-extras]
 # version = "0.1.0"
 git = "https://github.com/Smithay/smithay.git"
-rev = "2923f2248508307687de4e1d84e4d208b937ad42"
-# path = "../smithay/smithay-drm-extras"
+rev = "2bfaac35071c939d093102ccb4edec072c55fe5b"
 
 [package]
 name = "clarion"
@@ -237,5 +236,6 @@ assets = [
 # Keep the compositor damage/occlusion fix reproducible across machines.
 [patch."https://github.com/Smithay/smithay.git"]
 smithay = { path = "third_party/smithay" }
+smithay-drm-extras = { path = "third_party/smithay/smithay-drm-extras" }
 
 [patch.crates-io]

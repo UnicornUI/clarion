@@ -1,23 +1,29 @@
-# Upstream sync (niri-edge → Clarion)
+# Upstream sync (niri → Clarion)
 
 This page records the state of the manual upstream sync between Clarion and
-[niri-edge](https://github.com/123llyrr/niri-edge), so the next sync can start
-from facts rather than re-discovering the same gaps.
+[niri](https://github.com/YaLTeR/niri), so the next sync can start from facts
+rather than re-discovering the same gaps.
 
 ## Current pins
 
 | Item | Value |
 | --- | --- |
-| Clarion branch | `dock/folder-pin` |
-| Last sync record | `f61c759` (2026-11-17) |
-| niri-edge reference | `7c0b45e2` (2026-11-11) |
-| Shared niri baseline | `45739bc` |
-| Smithay pin | `65aa86fa5236e41775c313408102a5d5c2d1e2ca` (2026-11-04) |
+| Clarion branch | `upstream/smithay-2bfaac35` |
+| Last full sync record | `f61c759` (2026-11-17) |
+| Upstream reference | niri `main` `87b89442` (2026-12-12) |
+| Shared niri baseline | `7f81a7f7` (2026-11-10, previous sync) |
+| Smithay pin | `2bfaac35071c939d093102ccb4edec072c55fe5b` (2026-12-09) |
 | Smithay local patch | `third_party/smithay/clarion-smithay.patch` |
+| Phase plan | `docs/niri-upstream-sync-2026-12-13.md` |
 
-Clarion's git history was rewritten; niri/niri-edge commit hashes are not
-ancestors of Clarion commits. Do **not** try to `git merge` niri-edge directly.
-Sync is a manual, code-level port plus this ledger.
+Upstream reference is niri `main` itself. `niri-edge` is retired: its toplevel
+capture and minimize branches are upstream or replaced by Clarion's own Shell
+minimize, and the fork stopped at `7c0b45e2` (2026-11-11). Clavis stays only as
+a historical visual reference.
+
+Clarion's git history was rewritten; niri commit hashes are not ancestors of
+Clarion commits. Do **not** try to `git merge` niri directly. Sync is a manual,
+code-level port plus this ledger.
 
 ## What has already been ported
 
@@ -71,17 +77,37 @@ as done unless new upstream work changes the same code.
 
 ### Smithay
 
-Smithay is pinned to the same revision as niri-edge (`65aa86fa`), so the
-Linux-relevant upstream fixes between Clarion's old pin (`2923f224`) and this
-one are included. `clarion-smithay.patch` is now only Clarion's local work:
-HDR/color properties staged in the same KMS commit, deferred-render retry,
-buffer-age reset without releasing held slots, and seat-handoff pause/destroy
-ordering. See `third_party/smithay/README.realand.txt`.
+Smithay follows niri and is pinned to `2bfaac35` (2026-12-09). Upstream fixes
+that arrived with this pin are in the base: server-side key repeat, xdg-decoration
+v2 (`decoration_destroyed`), SolidColor direct scanout, selection rebroadcast
+avoidance, and the layer opposite-anchor fix. `clarion-smithay.patch` is only
+Clarion's local work: HDR/color properties staged in the same KMS commit,
+deferred-render retry, buffer-age reset without releasing held slots, and
+seat-handoff pause/destroy ordering. See `third_party/smithay/README.realand.txt`.
 
-Note that only the patched `smithay` crate sits on `65aa86fa`. The unpatched
-`smithay-drm-extras` is still fetched from the git `rev` named in
-`Cargo.toml` (currently `2923f224`), so advancing the vendor means advancing
-that `rev` in the same change.
+Both `smithay` and `smithay-drm-extras` are now `[patch]`ed to the vendored tree
+(`third_party/smithay` and `third_party/smithay/smithay-drm-extras`), so they no
+longer resolve from different revs. `scripts/test_vendor_records.py` normalizes
+patch paths that point into a multi-crate vendor tree.
+
+Server-side key repeat is driven by `Clarion::key_repeat` (`KeyRepeat<State>`)
+with `set_compositor_side_repeat(true)`; the compositor-side bind repeat stays
+separate as `bind_repeat_timer`.
+
+Key repeat has two known limits. Smithay's input-method keyboard grab does not
+forward compositor-side repeats, so with fcitx5/ibus grabbing the keyboard, a
+`wl_keyboard` v10+ client gets the press once and no repeats; older clients keep
+client-side repeat. niri ships the same combination, so this is upstream parity,
+not a Clarion regression — fixing it would need a ninth local patch. The GPUI
+Shell is unaffected because its Wayland client binds `wl_seat` at version 9 and
+therefore still repeats client-side; do not raise that cap without teaching
+GPUI's `wl_keyboard` handler about compositor-side repeats.
+
+Layer surfaces now follow the upstream sizing rule: a non-zero requested size is
+honoured and centred inside an opposite-edge anchor, and only a zero size asks
+the compositor to fill the anchored dimension. `tests::layer_shell` was updated
+to request `(0, 0)` when it means "fill the output"; every Clarion Shell surface
+uses full-output bounds, so the change is identity for the bar, Dock and panels.
 
 ## Intentional differences (do not port blindly)
 
@@ -102,8 +128,10 @@ custom settings/performance tooling.
 1. **`debug { disable-pipewire-dmabuf; }`** — blocked on adding a PipeWire SHM
    screencast path. This is intentionally not a priority unless a real use case
    appears.
-2. **New niri-edge commits after `7c0b45e2`** — none in the local reference at
-   the time of this record. Re-check on the next sync.
+2. **Phases 2–7 of the 2026-12-13 plan** — see
+   `docs/niri-upstream-sync-2026-12-13.md`. The highest-value open items are the
+   viewport gesture rewrite, `offscreen-fps`, XDG `Suspended`, fullscreen layer
+   input ordering, `block-out-from kind="hide"`, and the spawnserver.
 
 `InputTime` propagation was completed after the first sync record; it is no
 longer a gap.
@@ -113,9 +141,9 @@ longer a gap.
 ### 1. Update and enumerate the reference
 
 ```sh
-cd ../niri-edge
+cd ../niri
 git fetch --all --tags
-git log --oneline 7c0b45e2..HEAD
+git log --oneline 7f81a7f7..HEAD   # previous sync baseline is in Current pins
 ```
 
 Record the new reference HEAD in this page before touching code. If upstream
@@ -156,7 +184,7 @@ re-implemented in Clarion under different names.
 
 ### 4. Update the Smithay pin
 
-If niri-edge moves Smithay:
+If niri moves Smithay:
 
 ```sh
 # In a checkout of Smithay at the new revision:
@@ -170,8 +198,14 @@ Then:
 1. Update the `Revision:` line in
    `third_party/smithay/README.realand.txt`.
 2. Regenerate `clarion-smithay.patch` if hunks changed; verify it applies to a
-   pristine checkout of the new revision.
-3. Update `Cargo.lock` (`cargo update -p smithay` or a normal build).
+   pristine checkout of the new revision (`patch -p1` and `git apply --check`).
+3. Point **both** `smithay` and `smithay-drm-extras` at the vendored tree in
+   `Cargo.toml` (`[patch]` accepts `third_party/smithay/smithay-drm-extras`; the
+   audit script normalizes it to the checkout root), then refresh `Cargo.lock`
+   with `cargo update -p smithay -p smithay-drm-extras`.
+4. Run `python3 -m pytest -q scripts/test_vendor_records.py` — it cross-checks the
+   recorded revision against `AGENTS.md`, the patch targets against the tree, and
+   the manifest pins against the documentation.
 4. Watch for dependency-coupled API changes. The `2923f224 -> 65aa86fa` move
    needed one adaptation: winit beta.4 changed the window-creation error type,
    so `src/backend/winit/native_window.rs` stores it as `String`.
@@ -218,4 +252,5 @@ VT switch and lock/unlock.
 
 | Date | Reference | Smithay | Branch HEAD | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-13 | niri `87b89442` | `2bfaac35` | `upstream/smithay-2bfaac35` | Phase 1: Smithay vendor bump, server-side key repeat, xdg-deco v2, SolidColor scanout. 86 upstream commits classified; 58 port items in 7 phases (`docs/niri-upstream-sync-2026-12-13.md`). |
 | 2026-11-17 | niri-edge `7c0b45e2` | `65aa86fa` | `f61c759` | 105 upstream commits classified; ext-image-copy, input/binds, InputTime, a11y, touchpad, pinch, restore-window and Smithay pin done. Only `disable-pipewire-dmabuf` remains intentionally open. |
