@@ -8854,7 +8854,13 @@ impl Clarion {
         }
     }
 
-    pub fn handle_focus_follows_mouse(&mut self, new_focus: &PointContents) {
+    /// `previous_location` overrides the seat pointer when the caller drives a non-pointer
+    /// cursor, such as a tablet tool.
+    pub fn handle_focus_follows_mouse(
+        &mut self,
+        new_focus: &PointContents,
+        previous_location: Option<Point<f64, Logical>>,
+    ) {
         // A pointer snapshot from the grid must not retarget its closing scene.
         if self.overview_layout_input_blocked() && new_focus.layer.is_none() {
             return;
@@ -8872,8 +8878,10 @@ impl Clarion {
             return;
         }
 
-        // Recompute the current pointer focus because we don't update it during animations.
-        let current_focus = self.contents_under(pointer.current_location());
+        // Recompute the current focus because we don't update it during animations. Tablet
+        // events pass their own previous position; the seat pointer does not follow them.
+        let previous_location = previous_location.unwrap_or_else(|| pointer.current_location());
+        let current_focus = self.contents_under(previous_location);
 
         if let Some(output) = &new_focus.output {
             if current_focus.output.as_ref() != Some(output) {

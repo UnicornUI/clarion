@@ -3844,7 +3844,7 @@ impl State {
             }
         }
 
-        self.clarion.handle_focus_follows_mouse(&under);
+        self.clarion.handle_focus_follows_mouse(&under, None);
 
         self.clarion.pointer_contents.clone_from(&under);
 
@@ -3932,7 +3932,7 @@ impl State {
 
         let under = self.clarion.contents_under(pos);
 
-        self.clarion.handle_focus_follows_mouse(&under);
+        self.clarion.handle_focus_follows_mouse(&under, None);
 
         self.clarion.pointer_contents.clone_from(&under);
 
@@ -5372,6 +5372,9 @@ impl State {
             };
             tool.axis(self, frame);
 
+            // `under.surface` is moved into the event below; keep a copy for focus-follows-mouse.
+            let contents = under.clone();
+
             tool.motion(
                 self,
                 under.surface,
@@ -5383,6 +5386,11 @@ impl State {
             );
 
             tool.frame(self, time);
+
+            if !tool.is_grabbed() && self.clarion.popup_grab.is_none() {
+                let previous = self.clarion.tablet_cursor_location;
+                self.clarion.handle_focus_follows_mouse(&contents, previous);
+            }
 
             self.clarion.pointer_visibility = PointerVisibility::Visible;
             self.clarion.tablet_cursor_location = Some(pos);
@@ -5585,6 +5593,9 @@ impl State {
                             .then(|| (event.wheel_delta(), event.wheel_delta_discrete())),
                     };
 
+                    // `under.surface` is moved into the event below.
+                    let contents = under.clone();
+
                     tool.proximity_in(
                         self,
                         under.surface,
@@ -5601,6 +5612,11 @@ impl State {
                     // so, then it might be worth delaying this frame() until the loop callback to
                     // batch all of them in.
                     tool.frame(self, time);
+
+                    if !tool.is_grabbed() && self.clarion.popup_grab.is_none() {
+                        let previous = self.clarion.tablet_cursor_location;
+                        self.clarion.handle_focus_follows_mouse(&contents, previous);
+                    }
 
                     self.clarion.pointer_visibility = PointerVisibility::Visible;
                     self.clarion.tablet_cursor_location = Some(pos);

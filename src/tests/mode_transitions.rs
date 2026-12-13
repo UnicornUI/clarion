@@ -928,7 +928,7 @@ fn closing_previews_in_every_mode_keep_client_input_and_activation_blocked() {
         let under = f.clarion().contents_under(point);
         assert!(under.window.is_none());
         assert!(under.surface.is_none());
-        f.clarion().handle_focus_follows_mouse(&stale);
+        f.clarion().handle_focus_follows_mouse(&stale, None);
         f.clarion_complete_animations();
         assert!(!f.clarion().layout.is_overview_visible());
     }

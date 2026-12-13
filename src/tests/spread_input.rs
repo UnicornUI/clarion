@@ -125,14 +125,14 @@ fn closing_spread_ignores_stale_hover_then_restores_focus_follows_mouse() {
     let stale_hover = f.clarion().contents_under(point);
     assert_eq!(stale_hover.window.as_ref().unwrap().0, second);
     f.clarion().layout.spread_key(Keysym::Escape);
-    f.clarion().handle_focus_follows_mouse(&stale_hover);
+    f.clarion().handle_focus_follows_mouse(&stale_hover, None);
     assert_eq!(f.clarion().layout.active_window().unwrap().window, first);
 
     f.clarion_complete_animations();
     let normal = f.clarion().contents_under(Point::from((620., 220.)));
     assert_eq!(normal.window.as_ref().unwrap().0, second);
     assert!(normal.surface.is_some());
-    f.clarion().handle_focus_follows_mouse(&normal);
+    f.clarion().handle_focus_follows_mouse(&normal, None);
     assert_eq!(f.clarion().layout.active_window().unwrap().window, second);
 }
 
@@ -167,6 +167,6 @@ fn closing_spread_keeps_top_panel_input_and_on_demand_hover_focus() {
     assert!(under.surface.is_some());
     assert!(under.layer.is_some());
     assert!(under.window.is_none());
-    f.clarion().handle_focus_follows_mouse(&under);
+    f.clarion().handle_focus_follows_mouse(&under, None);
     assert_eq!(f.clarion().layer_shell_on_demand_focus, under.layer);
 }
