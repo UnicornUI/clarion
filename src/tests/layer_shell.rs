@@ -142,6 +142,59 @@ fn focus_test_click(pointer: &ZwlrVirtualPointerV1, time: u32, x: u32, y: u32) {
 }
 
 #[test]
+fn fullscreen_window_above_top_layer_keeps_keyboard_focus() {
+    let mut config = clarion_config::Config::default();
+    config.input.focus_follows_mouse = None;
+    config.animations.off = true;
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1280, 800));
+    let client = f.add_client();
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(client);
+    let window = f.client(client).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(100, 100);
+    window.ack_last_and_commit();
+    f.double_roundtrip(client);
+
+    let window_id = f.clarion().layout.windows().next().unwrap().1.window.clone();
+    f.clarion().layout.set_fullscreen(&window_id, true);
+    f.double_roundtrip(client);
+    f.client(client).window(&surface).ack_last_and_commit();
+    f.double_roundtrip(client);
+    f.clarion_complete_animations();
+
+    let output = f.clarion_output(1);
+    assert!(
+        f.clarion()
+            .layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .render_above_top_layer(),
+        "fixture must have a fullscreen window above the top layer"
+    );
+    let app_focus = f.clarion().keyboard_focus.clone();
+
+    // An exclusive top layer would normally take keyboard focus, but the fullscreen
+    // window is rendered above the top layer.
+    map_focus_layer(
+        &mut f,
+        client,
+        Layer::Top,
+        "exclusive-top",
+        KeyboardInteractivity::Exclusive,
+    );
+    f.clarion_state().update_keyboard_focus();
+
+    assert_eq!(
+        f.clarion().keyboard_focus, app_focus,
+        "the fullscreen window must keep keyboard focus"
+    );
+}
+
+#[test]
 fn clarion_desktop_waits_for_click_focus_and_preserves_explicit_app_activation() {
     let (mut f, client, app_focus, app_id) = layer_focus_fixture();
     let desktop = map_focus_layer(
