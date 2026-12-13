@@ -35,6 +35,12 @@ pub(crate) enum ArrowEdge {
 /// Half-width of the pointer triangle and the height it protrudes, shared by
 /// the placement and the Dock menu view so the popup fits its own arrow.
 pub(crate) const DOCK_ARROW: f32 = 9.;
+
+/// Distance from the leading edge of a bottom Dock popup to its arrow tip.
+/// macOS does not centre the card under the icon: the card stays readable and
+/// the arrow sits near its lower-left corner, sliding only when the body hits
+/// an output edge.
+pub(crate) const DOCK_POPUP_ARROW_INSET: f32 = 50.;
 /// Clearance between the pointer tip and the icon's screen-facing edge. The
 /// card body sits one `DOCK_ARROW` further out, so a magnified icon still
 /// leaves just a small visual gap under the card.
@@ -47,7 +53,7 @@ pub(crate) const DOCK_MENU_GAP: f32 = 4.;
 pub(crate) const DOCK_MENU_PAD: f32 = 14.;
 /// Outer menu/card radius and the inner row radius that stays concentric with
 /// the inset body padding.
-pub(crate) const DOCK_MENU_RADIUS: f32 = 24.;
+pub(crate) const DOCK_MENU_RADIUS: f32 = crate::desktop_menu::DESKTOP_MENU_RADIUS;
 pub(crate) const DOCK_MENU_ROW_RADIUS: f32 = DOCK_MENU_RADIUS - DOCK_MENU_PAD;
 /// The menu body's one-point border on each side.
 pub(crate) const DOCK_MENU_BORDER: f32 = 2.;
@@ -765,10 +771,10 @@ pub(crate) fn resolved_folder_layout(state: &ViewState, root: &std::path::Path) 
 }
 
 /// Attach a Dock popup body to the live (or resting) tile rectangle. The
-/// arrow tip sits on the tile's screen-facing edge, so magnification lift,
-/// the reveal slide and edge-tile centering all move the card with the icon.
-/// `body_width`/`body_height` exclude the pointer arrow; the returned rect
-/// includes it.
+/// arrow tip sits on the tile's screen-facing edge; a click menu is offset so
+/// the arrow stays near the card's leading edge instead of its centre, while
+/// a hover preview passes `arrow_inset = None` and remains centred. The
+/// returned rect includes the pointer arrow.
 fn dock_popup_geometry(
     state: &ViewState,
     tile: Bounds<Pixels>,
@@ -777,6 +783,7 @@ fn dock_popup_geometry(
     w: f32,
     h: f32,
     top: f32,
+    arrow_inset: Option<f32>,
 ) -> (f32, f32, f32, f32, Arrow) {
     let center_x = f32::from(tile.origin.x) + f32::from(tile.size.width) / 2.;
     let center_y = f32::from(tile.origin.y) + f32::from(tile.size.height) / 2.;
@@ -787,7 +794,8 @@ fn dock_popup_geometry(
         DockPosition::Bottom => {
             let width = body_width;
             let height = body_height + DOCK_ARROW;
-            let x = (center_x - width / 2.).clamp(8., (w - width - 8.).max(8.));
+            let preferred_x = arrow_inset.map_or(center_x - width / 2., |inset| center_x - inset);
+            let x = preferred_x.clamp(8., (w - width - 8.).max(8.));
             let offset = (center_x - x).clamp(DOCK_ARROW, (width - DOCK_ARROW).max(DOCK_ARROW));
             // The tip only clears the icon's top edge by a hair; the arrow
             // wedge fills the rest of the distance to the card body.
@@ -966,8 +974,9 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 )
                 .unwrap_or_else(|| Bounds::new(point(px(0.), px(0.)), size(px(0.), px(0.))))
             });
+            let arrow_inset = (!state.dock_hover_popup).then_some(DOCK_POPUP_ARROW_INSET);
             let (width, height, x, y, arrow) =
-                dock_popup_geometry(state, tile, width, body_height, w, h, top);
+                dock_popup_geometry(state, tile, width, body_height, w, h, top, arrow_inset);
             // The popup is drawn inside a fullscreen modal window so a click
             // anywhere outside it dismisses the menu.
             return Placement {
@@ -992,8 +1001,16 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 idle_dock_tile_slot(state, &metrics, metrics.slot_count.saturating_sub(1), w, h)
                     .unwrap_or_else(|| Bounds::new(point(px(0.), px(0.)), size(px(0.), px(0.))))
             });
-            let (width, height, x, y, arrow) =
-                dock_popup_geometry(state, tile, width, body_height, w, h, top);
+            let (width, height, x, y, arrow) = dock_popup_geometry(
+                state,
+                tile,
+                width,
+                body_height,
+                w,
+                h,
+                top,
+                Some(DOCK_POPUP_ARROW_INSET),
+            );
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
                 anchor: Anchor::all(),
@@ -1025,8 +1042,16 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             let panel = Panel::DockFolder { root: root.clone() };
             let tile = dock_panel_tile(state, &panel, w, h)
                 .unwrap_or_else(|| fallback_dock_tile(state, &metrics, w, h));
-            let (width, height, x, y, arrow) =
-                dock_popup_geometry(state, tile, width, body_height, w, h, top);
+            let (width, height, x, y, arrow) = dock_popup_geometry(
+                state,
+                tile,
+                width,
+                body_height,
+                w,
+                h,
+                top,
+                Some(DOCK_POPUP_ARROW_INSET),
+            );
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
                 anchor: Anchor::all(),
@@ -1057,6 +1082,7 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 w,
                 h,
                 top,
+                Some(DOCK_POPUP_ARROW_INSET),
             );
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
@@ -1079,8 +1105,8 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             // so the tiles line up with the row instead of clipping.
             let (container_w, container_h) =
                 crate::view::macos_dock::drawer_size(f32::from(*icon_size), ids.len());
-            let width = (container_w + 20.).min(w - 24.);
-            let body_height = (container_h + 20.).min(available);
+            let width = (container_w + 2. * DOCK_MENU_PAD).min(w - 24.);
+            let body_height = (container_h + 2. * DOCK_MENU_PAD).min(available);
             let panel = Panel::DockOverflow {
                 ids: ids.clone(),
                 icon_size: *icon_size,
@@ -1095,8 +1121,16 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
                 )
                 .unwrap_or_else(|| Bounds::new(point(px(w / 2.), px(h / 2.)), size(px(0.), px(0.))))
             });
-            let (width, height, x, y, arrow) =
-                dock_popup_geometry(state, tile, width, body_height, w, h, top);
+            let (width, height, x, y, arrow) = dock_popup_geometry(
+                state,
+                tile,
+                width,
+                body_height,
+                w,
+                h,
+                top,
+                Some(DOCK_POPUP_ARROW_INSET),
+            );
             return Placement {
                 bounds: Bounds::new(point(px(0.), px(0.)), size(px(w), px(h))),
                 anchor: Anchor::all(),
@@ -1811,6 +1845,10 @@ mod tests {
         assert!(
             (f32::from(popup.origin.x) + arrow.offset - live_center_x).abs() < 0.01,
             "the arrow lands on the live center"
+        );
+        assert!(
+            (arrow.offset - DOCK_POPUP_ARROW_INSET).abs() < 0.5,
+            "the click menu keeps its arrow near the leading edge, not centred"
         );
         // The popup body clears the magnified icon by the arrow wedge plus the
         // small tip gap; it must not float far above it.

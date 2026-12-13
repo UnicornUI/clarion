@@ -59,11 +59,11 @@ pub fn cross_clearance(icon: f32) -> f32 {
     (icon / 3.).max(indicator_diameter(icon) + 4.).min(20.)
 }
 
-/// Clearance between the first or last icon and the tray end along the row. It
-/// is deliberately wider than the cross clearance so the row has breathing
-/// room at both ends.
+/// Clearance between the first or last icon and the tray end along the row.
+/// It stays slightly wider than the cross clearance so the ends have breathing
+/// room without leaving a visibly larger gap than the row sides.
 pub fn end_gap(icon: f32) -> f32 {
-    (cross_clearance(icon) + 6.).max(14.)
+    (cross_clearance(icon) + 3.).max(14.)
 }
 
 /// Outer corner radius of the tray. A fixed radius would swallow the end gap
@@ -915,7 +915,7 @@ mod tests {
         }
         assert_eq!(row_gap(48.), 12.);
         assert_eq!(cross_clearance(48.), 16.);
-        assert_eq!(end_gap(48.), 22.);
+        assert_eq!(end_gap(48.), 19.);
         assert_eq!(corner_radius(48.), 24.);
         // The indicator stays small even on the smallest icon.
         assert_eq!(indicator_diameter(MIN_ICON_SIZE), 4.);

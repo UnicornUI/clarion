@@ -96,6 +96,7 @@ pub(crate) fn test_host(
             no_wallpaper: true,
         },
         ready: false,
+        reduced_motion_initialized: false,
         startup_phase: StartupPhase::Background,
         prefs_save_generation: 0,
         desktop_ready_outputs: HashMap::new(),

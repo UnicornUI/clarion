@@ -290,6 +290,7 @@ impl State {
             self.redraw_static(surface_id);
             return;
         };
+        self.ready.store(false, Ordering::Release);
         self.publish_band(&new, width, height);
         if let Some(layer) = self.layers.get_mut(&surface_id) {
             layer.transition = Some(Transition {
@@ -343,6 +344,7 @@ impl State {
             if let Some(layer) = self.layers.get_mut(&surface_id) {
                 layer.transition = None;
             }
+            self.update_ready();
             trim_allocator();
         }
     }
@@ -407,8 +409,17 @@ impl State {
         };
         self.publish_band(&pixels, width, height);
         self.attach_pixels(surface_id, width, height, &pixels);
+        self.update_ready();
         drop(pixels);
         trim_allocator();
+    }
+
+    fn update_ready(&self) {
+        let ready = self
+            .layers
+            .values()
+            .all(|layer| layer.shown && layer.transition.is_none());
+        self.ready.store(ready, Ordering::Release);
     }
 
     fn publish_band(&self, pixels: &[u8], width: u32, height: u32) {
@@ -449,7 +460,6 @@ impl State {
         layer.surface.commit();
         layer.buffers.push(buffer);
         layer.shown = true;
-        self.ready.store(true, Ordering::Release);
     }
 }
 

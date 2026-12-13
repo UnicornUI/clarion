@@ -664,6 +664,7 @@ pub struct Host {
     toasts: Vec<(u32, std::time::Instant)>,
     options: Options,
     ready: bool,
+    reduced_motion_initialized: bool,
     startup_phase: StartupPhase,
     /// Every preference mutation schedules one debounced disk write; only the
     /// newest generation is allowed to reach the backend.
@@ -814,6 +815,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 toasts: Vec::new(),
                 options,
                 ready: false,
+                reduced_motion_initialized: false,
                 startup_phase: StartupPhase::Background,
                 prefs_save_generation: 0,
                 desktop_ready_outputs: HashMap::new(),
@@ -4051,6 +4053,17 @@ impl Host {
                 height,
             },
         );
+        if !self.reduced_motion_initialized && !cfg!(test) {
+            // The compositor choice must be initialized before any chrome is
+            // shown; doing it after the Dock entrance forces one full-screen
+            // redraw in the first visible chrome frame.
+            self.core(CoreAction::SetReducedMotion {
+                enabled: self.prefs.reduce_motion,
+                platform: false,
+                initialize_only: true,
+            });
+            self.reduced_motion_initialized = true;
+        }
     }
 
     fn ensure_bus(&mut self) {
@@ -4347,14 +4360,9 @@ impl Host {
             if let Some(window) = self.outputs.values().find_map(|view| view.bar) {
                 let _ = window.update(cx, move |_, w, _| {
                     w.on_next_frame(move |_, cx| {
-                        let _ = host.update(cx, |host, _| {
+                        let _ = host.update(cx, |_, _| {
                             if !preview {
                                 notify_ready();
-                                host.core(CoreAction::SetReducedMotion {
-                                    enabled: host.prefs.reduce_motion,
-                                    platform: false,
-                                    initialize_only: true,
-                                });
                             }
                         });
                     });

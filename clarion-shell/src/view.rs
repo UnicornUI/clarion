@@ -3431,6 +3431,7 @@ impl ShellView {
                 | Panel::System
                 | Panel::DockFolder { .. }
                 | Panel::DockFolderMenu { .. }
+                | Panel::DockOverflow { .. }
         );
         // A Dock menu and its overflow drawer are modal: the window covers the
         // whole output so a click outside the visible popup can dismiss it, and
@@ -5043,8 +5044,11 @@ fn popup_shape(
 
 /// Corner radius and inset of a Dock popup outline, shared by the painted path
 /// and the frosted region so the two shapes cannot drift apart.
-const POPUP_RADIUS: f32 = 12.;
+const POPUP_RADIUS: f32 = crate::app::panels::DOCK_MENU_RADIUS;
 const POPUP_INSET: f32 = 0.5;
+/// Half-width of the pointer tail where it meets the body. The tail curves
+/// out of the body edge instead of meeting it in a notch.
+const POPUP_TAIL_SHOULDER: f32 = 14.;
 
 /// Geometry shared by the painted outline and the frosted region: the body
 /// rectangle, excluding the strip the pointer wedge lives in, as
@@ -5122,7 +5126,10 @@ fn append_popup_path(
     let top = by;
     let bottom = by + bh;
     let r = POPUP_RADIUS.min(bw / 2.).min(bh / 2.);
-    let base = DOCK_ARROW;
+    let tail = DOCK_ARROW;
+    let shoulder = POPUP_TAIL_SHOULDER;
+    let c1 = shoulder * 0.5;
+    let c2 = tail * 0.55;
     let corner = |path: &mut PathBuilder, a: (f32, f32), c: (f32, f32), b: (f32, f32)| {
         let c1 = (a.0 + (c.0 - a.0) * k, a.1 + (c.1 - a.1) * k);
         let c2 = (b.0 + (c.0 - b.0) * k, b.1 + (c.1 - b.1) * k);
@@ -5130,7 +5137,7 @@ fn append_popup_path(
     };
     match arrow.edge {
         ArrowEdge::Bottom => {
-            let tip = clamp_pointer(arrow.offset, left + r + base, right - r - base);
+            let tip = clamp_pointer(arrow.offset, left + r + shoulder, right - r - shoulder);
             path.move_to(at(left + r, top));
             path.line_to(at(right - r, top));
             corner(path, (right - r, top), (right, top), (right, top + r));
@@ -5143,9 +5150,17 @@ fn append_popup_path(
                 (right, bottom),
                 (right - r, bottom),
             );
-            path.line_to(at(tip + base, bottom));
-            path.line_to(at(tip, height - POPUP_INSET));
-            path.line_to(at(tip - base, bottom));
+            path.line_to(at(tip + shoulder, bottom));
+            path.cubic_bezier_to(
+                at(tip, bottom + tail),
+                at(tip + c1, bottom),
+                at(tip + c2, bottom + tail),
+            );
+            path.cubic_bezier_to(
+                at(tip - shoulder, bottom),
+                at(tip - c2, bottom + tail),
+                at(tip - c1, bottom),
+            );
             path.line_to(at(left + r, bottom));
             corner(path, (left + r, bottom), (left, bottom), (left, bottom - r));
             path.line_to(at(left, top + r));
@@ -5153,7 +5168,7 @@ fn append_popup_path(
             path.close();
         }
         ArrowEdge::Left => {
-            let tip = clamp_pointer(arrow.offset, top + r + base, bottom - r - base);
+            let tip = clamp_pointer(arrow.offset, top + r + shoulder, bottom - r - shoulder);
             path.move_to(at(left + r, top));
             path.line_to(at(right - r, top));
             corner(path, (right - r, top), (right, top), (right, top + r));
@@ -5166,21 +5181,37 @@ fn append_popup_path(
             );
             path.line_to(at(left + r, bottom));
             corner(path, (left + r, bottom), (left, bottom), (left, bottom - r));
-            path.line_to(at(left, tip + base));
-            path.line_to(at(POPUP_INSET, tip));
-            path.line_to(at(left, tip - base));
+            path.line_to(at(left, tip + shoulder));
+            path.cubic_bezier_to(
+                at(POPUP_INSET, tip),
+                at(left, tip + c1),
+                at(POPUP_INSET, tip + c2),
+            );
+            path.cubic_bezier_to(
+                at(left, tip - shoulder),
+                at(POPUP_INSET, tip - c2),
+                at(left, tip - c1),
+            );
             path.line_to(at(left, top + r));
             corner(path, (left, top + r), (left, top), (left + r, top));
             path.close();
         }
         ArrowEdge::Right => {
-            let tip = clamp_pointer(arrow.offset, top + r + base, bottom - r - base);
+            let tip = clamp_pointer(arrow.offset, top + r + shoulder, bottom - r - shoulder);
             path.move_to(at(left + r, top));
             path.line_to(at(right - r, top));
             corner(path, (right - r, top), (right, top), (right, top + r));
-            path.line_to(at(right, tip - base));
-            path.line_to(at(width - POPUP_INSET, tip));
-            path.line_to(at(right, tip + base));
+            path.line_to(at(right, tip - shoulder));
+            path.cubic_bezier_to(
+                at(width - POPUP_INSET, tip),
+                at(right, tip - c1),
+                at(width - POPUP_INSET, tip - c2),
+            );
+            path.cubic_bezier_to(
+                at(right, tip + shoulder),
+                at(width - POPUP_INSET, tip + c2),
+                at(right, tip + c1),
+            );
             path.line_to(at(right, bottom - r));
             corner(
                 path,
@@ -5326,7 +5357,7 @@ pub fn popup_region(
     popup: Bounds<Pixels>,
     radius: f32,
 ) -> Vec<Bounds<Pixels>> {
-    use crate::app::panels::{ArrowEdge, DOCK_ARROW};
+    use crate::app::panels::ArrowEdge;
     let x = f32::from(popup.origin.x);
     let y = f32::from(popup.origin.y);
     let width = f32::from(popup.size.width);
@@ -5343,18 +5374,22 @@ pub fn popup_region(
     let radius = radius.min(bw / 2.).min(bh / 2.);
     let mut regions = rounded_region(bw.max(0.), bh.max(0.), radius);
     translate_regions(&mut regions, x + bx, y + by);
-    let base = DOCK_ARROW;
+    let shoulder = POPUP_TAIL_SHOULDER;
     match arrow.edge {
         ArrowEdge::Bottom => {
             let body_bottom = by + bh;
             let tip_y = height - POPUP_INSET;
-            let tip_x = clamp_pointer(arrow.offset, bx + radius + base, bx + bw - radius - base);
+            let tip_x = clamp_pointer(
+                arrow.offset,
+                bx + radius + shoulder,
+                bx + bw - radius - shoulder,
+            );
             // One-point rows narrowing from the base to the tip.
             let rows = (tip_y - body_bottom).ceil().max(0.) as u32;
             for row in 0..rows {
                 let top = body_bottom + row as f32;
                 let progress = ((top + 0.5 - body_bottom) / (tip_y - body_bottom)).clamp(0., 1.);
-                let half = base * (1. - progress);
+                let half = shoulder * (1. - progress);
                 let left = (tip_x - half).max(bx);
                 let right = (tip_x + half).min(bx + bw);
                 push_region(&mut regions, x + left, y + top, right - left, 1.);
@@ -5362,12 +5397,16 @@ pub fn popup_region(
         }
         ArrowEdge::Left => {
             let tip_x = POPUP_INSET;
-            let tip_y = clamp_pointer(arrow.offset, by + radius + base, by + bh - radius - base);
+            let tip_y = clamp_pointer(
+                arrow.offset,
+                by + radius + shoulder,
+                by + bh - radius - shoulder,
+            );
             let columns = (bx - tip_x).ceil().max(0.) as u32;
             for column in 0..columns {
                 let left = tip_x + column as f32;
                 let progress = ((left + 0.5 - tip_x) / (bx - tip_x)).clamp(0., 1.);
-                let half = base * progress;
+                let half = shoulder * progress;
                 let top = (tip_y - half).max(by);
                 let bottom = (tip_y + half).min(by + bh);
                 push_region(&mut regions, x + left, y + top, 1., bottom - top);
@@ -5376,12 +5415,16 @@ pub fn popup_region(
         ArrowEdge::Right => {
             let body_right = bx + bw;
             let tip_x = width - POPUP_INSET;
-            let tip_y = clamp_pointer(arrow.offset, by + radius + base, by + bh - radius - base);
+            let tip_y = clamp_pointer(
+                arrow.offset,
+                by + radius + shoulder,
+                by + bh - radius - shoulder,
+            );
             let columns = (tip_x - body_right).ceil().max(0.) as u32;
             for column in 0..columns {
                 let left = body_right + column as f32;
                 let progress = ((left + 0.5 - body_right) / (tip_x - body_right)).clamp(0., 1.);
-                let half = base * (1. - progress);
+                let half = shoulder * (1. - progress);
                 let top = (tip_y - half).max(by);
                 let bottom = (tip_y + half).min(by + bh);
                 push_region(&mut regions, x + left, y + top, 1., bottom - top);
