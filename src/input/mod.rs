@@ -2663,6 +2663,7 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.clarion.layer_shell_on_demand_focus = None;
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::FocusMonitorRight => {
@@ -2672,6 +2673,7 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.clarion.layer_shell_on_demand_focus = None;
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::FocusMonitorDown => {
@@ -2681,6 +2683,7 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.clarion.layer_shell_on_demand_focus = None;
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::FocusMonitorUp => {
@@ -2690,6 +2693,7 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.clarion.layer_shell_on_demand_focus = None;
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::FocusMonitorPrevious => {
@@ -2699,6 +2703,7 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.clarion.layer_shell_on_demand_focus = None;
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::FocusMonitorNext => {
@@ -2708,6 +2713,7 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.clarion.layer_shell_on_demand_focus = None;
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::FocusMonitor(output) => {
@@ -2717,6 +2723,7 @@ impl State {
                         self.move_cursor_to_output(&output);
                     }
                     self.clarion.layer_shell_on_demand_focus = None;
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorLeft => {
@@ -2724,6 +2731,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_left_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_left() {
                     self.clarion
@@ -2733,6 +2741,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorRight => {
@@ -2740,6 +2749,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_right_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_right() {
                     self.clarion
@@ -2749,6 +2759,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorDown => {
@@ -2756,6 +2767,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_down_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_down() {
                     self.clarion
@@ -2765,6 +2777,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorUp => {
@@ -2772,6 +2785,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_up_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_up() {
                     self.clarion
@@ -2781,6 +2795,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorPrevious => {
@@ -2788,6 +2803,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_previous_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_previous() {
                     self.clarion
@@ -2797,6 +2813,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitorNext => {
@@ -2804,6 +2821,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_next_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_next() {
                     self.clarion
@@ -2813,6 +2831,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveWindowToMonitor(output) => {
@@ -2831,6 +2850,7 @@ impl State {
                         if !self.maybe_warp_cursor_to_focus_centered() {
                             self.move_cursor_to_output(&output);
                         }
+                        self.clarion.queue_redraw_all();
                     }
                 }
             }
@@ -2874,6 +2894,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_left_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_left() {
                     self.clarion
@@ -2883,6 +2904,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorRight => {
@@ -2890,6 +2912,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_right_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_right() {
                     self.clarion
@@ -2899,6 +2922,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorDown => {
@@ -2906,6 +2930,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_down_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_down() {
                     self.clarion
@@ -2915,6 +2940,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorUp => {
@@ -2922,6 +2948,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_up_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_up() {
                     self.clarion
@@ -2931,6 +2958,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorPrevious => {
@@ -2938,6 +2966,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_previous_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_previous() {
                     self.clarion
@@ -2947,6 +2976,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitorNext => {
@@ -2954,6 +2984,7 @@ impl State {
                     if let Some(target_output) = self.clarion.output_next_of(current_output) {
                         self.move_cursor_to_output(&target_output);
                         self.clarion.screenshot_ui.move_to_output(target_output);
+                        self.clarion.queue_redraw_all();
                     }
                 } else if let Some(output) = self.clarion.output_next() {
                     self.clarion
@@ -2963,6 +2994,7 @@ impl State {
                     if !self.maybe_warp_cursor_to_focus_centered() {
                         self.move_cursor_to_output(&output);
                     }
+                    self.clarion.queue_redraw_all();
                 }
             }
             Action::MoveColumnToMonitor(output) => {
@@ -2978,6 +3010,7 @@ impl State {
                         if !self.maybe_warp_cursor_to_focus_centered() {
                             self.move_cursor_to_output(&output);
                         }
+                        self.clarion.queue_redraw_all();
                     }
                 }
             }
