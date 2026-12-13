@@ -246,17 +246,15 @@ impl CommonSettings {
                 .border
                 .active_gradient
                 .map_or(180., |gradient| f64::from(gradient.angle)),
-            border_gradient_relative: relative_text(
-                l.border
-                    .active_gradient
-                    .map_or(clarion_config::appearance::GradientRelativeTo::Window, |gradient| {
-                        gradient.relative_to
-                    }),
-            )
+            border_gradient_relative: relative_text(l.border.active_gradient.map_or(
+                clarion_config::appearance::GradientRelativeTo::Window,
+                |gradient| gradient.relative_to,
+            ))
             .into(),
-            border_gradient_in: l.border.active_gradient.map_or_else(String::new, |gradient| {
-                interpolation_text(gradient.in_)
-            }),
+            border_gradient_in: l
+                .border
+                .active_gradient
+                .map_or_else(String::new, |gradient| interpolation_text(gradient.in_)),
             focus_ring_width: l.focus_ring.width,
             rounding: l.rounding,
             blur_enabled: !config.blur.off,
@@ -292,9 +290,7 @@ impl CommonSettings {
             trackpoint_enabled: !config.input.trackpoint.off,
             trackpoint_natural_scroll: config.input.trackpoint.natural_scroll,
             trackpoint_speed: config.input.trackpoint.accel_speed.0,
-            trackpoint_accel_profile: accel_profile_text(
-                config.input.trackpoint.accel_profile,
-            ),
+            trackpoint_accel_profile: accel_profile_text(config.input.trackpoint.accel_profile),
             trackpoint_left_handed: config.input.trackpoint.left_handed,
             trackpoint_middle_emulation: config.input.trackpoint.middle_emulation,
             screenshot_path: config.screenshot_path.0.clone().unwrap_or_default(),
@@ -362,11 +358,7 @@ impl CommonSettings {
             focus_ring_inactive_color: color_text(l.focus_ring.inactive_color),
             focus_ring_urgent_color: color_text(l.focus_ring.urgent_color),
             shadow_color: color_text(l.shadow.color),
-            shadow_inactive_color: l
-                .shadow
-                .inactive_color
-                .map(color_text)
-                .unwrap_or_default(),
+            shadow_inactive_color: l.shadow.inactive_color.map(color_text).unwrap_or_default(),
             shadow_offset_x: l.shadow.offset.x.0,
             shadow_offset_y: l.shadow.offset.y.0,
             shadow_softness: l.shadow.softness,
@@ -726,8 +718,7 @@ pub fn apply(
                     break;
                 }
             }
-            let properties =
-                properties.unwrap_or(gradient_properties(gradient)?);
+            let properties = properties.unwrap_or(gradient_properties(gradient)?);
             content = set_gradient_memory(&content, &properties)?;
             content = remove(&content, GRADIENT_PATH)?;
             desired.layout.border.active_gradient = None;
@@ -764,11 +755,8 @@ pub fn apply(
         }
         if changed!(border_gradient_to) {
             let color = color_from_text(&after.border_gradient_to)?;
-            content = set_gradient_property(
-                &content,
-                "to",
-                &serde_json::to_string(&color_text(color))?,
-            )?;
+            content =
+                set_gradient_property(&content, "to", &serde_json::to_string(&color_text(color))?)?;
             desired
                 .layout
                 .border
@@ -791,9 +779,7 @@ pub fn apply(
         if changed!(border_gradient_relative) {
             let relative = match after.border_gradient_relative.as_str() {
                 "window" => clarion_config::appearance::GradientRelativeTo::Window,
-                "workspace-view" => {
-                    clarion_config::appearance::GradientRelativeTo::WorkspaceView
-                }
+                "workspace-view" => clarion_config::appearance::GradientRelativeTo::WorkspaceView,
                 _ => anyhow::bail!("渐变范围无效"),
             };
             content = set_gradient_property(
@@ -914,8 +900,16 @@ pub fn apply(
         desired.input.mouse.natural_scroll = after.mouse_natural_scroll;
     }
     for (modified, name, value) in [
-        (changed!(touchpad_drag_lock), "drag-lock", after.touchpad_drag_lock),
-        (changed!(touchpad_left_handed), "left-handed", after.touchpad_left_handed),
+        (
+            changed!(touchpad_drag_lock),
+            "drag-lock",
+            after.touchpad_drag_lock,
+        ),
+        (
+            changed!(touchpad_left_handed),
+            "left-handed",
+            after.touchpad_left_handed,
+        ),
         (
             changed!(touchpad_middle_emulation),
             "middle-emulation",
@@ -933,7 +927,11 @@ pub fn apply(
         }
     }
     for (modified, name, value) in [
-        (changed!(mouse_left_handed), "left-handed", after.mouse_left_handed),
+        (
+            changed!(mouse_left_handed),
+            "left-handed",
+            after.mouse_left_handed,
+        ),
         (
             changed!(mouse_middle_emulation),
             "middle-emulation",
@@ -954,7 +952,8 @@ pub fn apply(
         desired.input.touchpad.middle_emulation = after.touchpad_middle_emulation;
     }
     if changed!(touchpad_disable_on_external_mouse) {
-        desired.input.touchpad.disabled_on_external_mouse = after.touchpad_disable_on_external_mouse;
+        desired.input.touchpad.disabled_on_external_mouse =
+            after.touchpad_disable_on_external_mouse;
     }
     if changed!(touchpad_dwtp) {
         desired.input.touchpad.dwtp = after.touchpad_dwtp;
@@ -987,8 +986,7 @@ pub fn apply(
             &["input", "touchpad", "accel-profile"],
             &after.touchpad_accel_profile,
         )?;
-        desired.input.touchpad.accel_profile =
-            accel_profile_value(&after.touchpad_accel_profile);
+        desired.input.touchpad.accel_profile = accel_profile_value(&after.touchpad_accel_profile);
     }
     if changed!(touchpad_scroll_method) {
         content = set_optional_input_scalar(
@@ -996,8 +994,7 @@ pub fn apply(
             &["input", "touchpad", "scroll-method"],
             &after.touchpad_scroll_method,
         )?;
-        desired.input.touchpad.scroll_method =
-            scroll_method_value(&after.touchpad_scroll_method);
+        desired.input.touchpad.scroll_method = scroll_method_value(&after.touchpad_scroll_method);
     }
     if changed!(touchpad_tap_button_map) {
         content = set_optional_input_scalar(
@@ -1180,7 +1177,12 @@ pub fn apply(
         content = set_bare_flag(&content, &["idle", "off"], !after.idle_enabled)?;
         desired.idle.off = !after.idle_enabled;
     }
-    scalar!(idle_timeout, &["idle", "timeout"], after.idle_timeout, desired.idle.timeout);
+    scalar!(
+        idle_timeout,
+        &["idle", "timeout"],
+        after.idle_timeout,
+        desired.idle.timeout
+    );
     scalar!(
         idle_blank_timeout,
         &["idle", "blank-timeout"],
@@ -1338,8 +1340,7 @@ pub fn apply(
         ),
     ] {
         if modified {
-            content =
-                set_bare_flag(&content, &["gestures", "hot-corners", name], value)?;
+            content = set_bare_flag(&content, &["gestures", "hot-corners", name], value)?;
         }
     }
     if changed!(hot_corner_top_left) {
@@ -1473,11 +1474,7 @@ pub fn apply(
     ] {
         if modified {
             let color = color_from_text(value)?;
-            content = set_scalar(
-                &content,
-                path,
-                &serde_json::to_string(&color_text(color))?,
-            )?;
+            content = set_scalar(&content, path, &serde_json::to_string(&color_text(color))?)?;
             *target = color;
         }
     }
@@ -1496,11 +1493,7 @@ pub fn apply(
         }
     }
     if changed!(shadow_offset_x) || changed!(shadow_offset_y) {
-        content = set_shadow_offset(
-            &content,
-            after.shadow_offset_x,
-            after.shadow_offset_y,
-        )?;
+        content = set_shadow_offset(&content, after.shadow_offset_x, after.shadow_offset_y)?;
         desired.layout.shadow.offset.x = clarion_config::FloatOrInt(after.shadow_offset_x);
         desired.layout.shadow.offset.y = clarion_config::FloatOrInt(after.shadow_offset_y);
     }
@@ -1520,7 +1513,11 @@ pub fn apply(
         content = set_scalar(
             &content,
             &["layout", "shadow", "draw-behind-window"],
-            if after.shadow_draw_behind { "true" } else { "false" },
+            if after.shadow_draw_behind {
+                "true"
+            } else {
+                "false"
+            },
         )?;
         desired.layout.shadow.draw_behind_window = after.shadow_draw_behind;
     }
@@ -1542,11 +1539,7 @@ pub fn apply(
         desired.layout.struts.bottom = clarion_config::FloatOrInt(after.struts_bottom);
     }
     if changed!(dim_inactive) {
-        content = set_bare_flag(
-            &content,
-            &["layout", "dim-inactive"],
-            after.dim_inactive,
-        )?;
+        content = set_bare_flag(&content, &["layout", "dim-inactive"], after.dim_inactive)?;
         desired.layout.dim_inactive = after.dim_inactive;
     }
     if changed!(dim_factor) {
@@ -1858,7 +1851,11 @@ pub fn preset_sizes_text(sizes: &[PresetSize]) -> String {
 
 pub fn parse_preset_sizes(text: &str) -> Result<Vec<PresetSize>> {
     let mut sizes = Vec::new();
-    for token in text.split(',').map(str::trim).filter(|token| !token.is_empty()) {
+    for token in text
+        .split(',')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+    {
         if let Some(value) = token.strip_suffix('%') {
             let value = value.trim().parse::<f64>()?;
             anyhow::ensure!(value.is_finite() && value > 0., "预设比例必须大于零");
@@ -1949,9 +1946,7 @@ fn hot_corner_action_key(action: clarion_config::gestures::HotCornerAction) -> S
     .into()
 }
 
-fn parse_hot_corner_action(
-    value: &str,
-) -> Result<clarion_config::gestures::HotCornerAction> {
+fn parse_hot_corner_action(value: &str) -> Result<clarion_config::gestures::HotCornerAction> {
     use clarion_config::gestures::HotCornerAction;
     Ok(match value {
         "none" => HotCornerAction::None,
@@ -2175,10 +2170,7 @@ fn gradient_properties(gradient: clarion_config::Gradient) -> Result<String> {
     );
     let interpolation = interpolation_text(gradient.in_);
     if !interpolation.is_empty() {
-        properties.push_str(&format!(
-            " in={}",
-            serde_json::to_string(&interpolation)?
-        ));
+        properties.push_str(&format!(" in={}", serde_json::to_string(&interpolation)?));
     }
     Ok(properties)
 }
@@ -2203,8 +2195,10 @@ fn matching_gradient(source: &str, effective: clarion_config::Gradient) -> Resul
             {
                 let span = node.span();
                 let block = &source[span.0..span.1];
-                let isolated = Config::parse_mem(&format!("layout {{ border {{ {block}
- }}; }}"))?;
+                let isolated = Config::parse_mem(&format!(
+                    "layout {{ border {{ {block}
+ }}; }}"
+                ))?;
                 if isolated.layout.border.active_gradient == Some(effective) {
                     return Ok(Some(block.to_owned()));
                 }
@@ -2254,12 +2248,15 @@ fn create_gradient(
     after: &CommonSettings,
 ) -> Result<String> {
     ensure_unique(source, GRADIENT_PATH)?;
-    if let Some(properties) = std::iter::once(source.to_owned()).chain(
-        sources
-            .iter()
-            .filter_map(|(_, bytes)| bytes.as_ref())
-            .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
-    ).find_map(|candidate| gradient_memory(&candidate)) {
+    if let Some(properties) = std::iter::once(source.to_owned())
+        .chain(
+            sources
+                .iter()
+                .filter_map(|(_, bytes)| bytes.as_ref())
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+        )
+        .find_map(|candidate| gradient_memory(&candidate))
+    {
         let block = format!("active-gradient {properties}");
         let isolated = Config::parse_mem(&format!("layout {{ border {{ {block}; }}; }}"))?;
         let gradient = isolated
@@ -2289,10 +2286,7 @@ fn create_gradient(
     );
     let interpolation = after.border_gradient_in.trim();
     if !interpolation.is_empty() {
-        block.push_str(&format!(
-            " in={}",
-            serde_json::to_string(interpolation)?
-        ));
+        block.push_str(&format!(" in={}", serde_json::to_string(interpolation)?));
     }
     let isolated = Config::parse_mem(&format!("layout {{ border {{ {block}; }}; }}"))?;
     let gradient = isolated
@@ -2992,7 +2986,10 @@ mod tests {
         let gradient = actual.active_gradient.unwrap();
         assert_eq!(gradient.from, original.active_color);
         assert_eq!(gradient.to, original.inactive_color);
-        assert_eq!(gradient.rotate_deg_per_sec, Some(clarion_config::FloatOrInt(0.)));
+        assert_eq!(
+            gradient.rotate_deg_per_sec,
+            Some(clarion_config::FloatOrInt(0.))
+        );
         assert_eq!(actual.urgent_gradient, original.urgent_gradient);
         assert_eq!(actual.active_color, original.active_color);
         assert_eq!(actual.inactive_color, original.inactive_color);
