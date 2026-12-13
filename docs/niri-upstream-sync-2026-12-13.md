@@ -7,8 +7,10 @@
 
 结论先说：
 
-> **进度（2026-12-13）：Phase 1 已落地。** Smithay vendor 已升到 `2bfaac35`，服务端按键重复、
-> xdg-deco v2、SolidColor scanout 已接入，`cargo test --workspace` 与 vendor 记录审计全绿；
+> **进度（2026-12-13）：Phase 1 与 Phase 2 已落地。** Smithay vendor 已升到 `2bfaac35`，
+> 服务端按键重复、xdg-deco v2、SolidColor scanout 已接入；Phase 2 移植了尺寸覆盖规则、layer
+> 清理、watcher、光标、隐式重绘、触控激活与全屏 layer 语义（`d298b16b` 经核查为 N/A：
+> Clarion 没有那组 `unreachable!()` 状态机）。`cargo test --workspace` 与 vendor 记录审计全绿；
 > 改动在分支 `upstream/smithay-2bfaac35`，pin 以 `docs/wiki/Development:-Upstream-Sync.md` 为准。
 > 下文 §1 的表格记录的是**分析时**（升级前）的状态。
 
