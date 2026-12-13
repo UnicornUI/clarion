@@ -33,7 +33,7 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 
 - 固定 upstream `zed-industries/gpui` 的 rev 记在 `third_party/gpui/BASE`
-  （当前 `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`，对应 crates.io v0.3.0）。
+  （当前 `26b190887dfb4601c3724658a1232e01766bd00c`，上游 main；crates.io 最新发布仍是 v0.3.0）。
 - 未合并到上游的改动以 `third_party/gpui/*.patch` 保存；`python3 scripts/prepare-gpui.py`
   把 upstream 快照（下载或 `--source`）解到 gitignored 的 `.gpui-src/` 并应用补丁。
   workspace 的 `gpui` / `gpui_platform` 是到 `.gpui-src` 的 path 依赖，所以**首次
@@ -41,8 +41,9 @@ Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 - fork <https://github.com/UnicornUI/gpui> 只用来提 PR：每个 `feat/*` 分支对应一个
   patch，`main` 跟随上游，不承载长期下游代码。PR 合入后删除对应 patch、提升 `BASE`
   的 rev，再 `--force` 重建。细节见 `docs/gpui-fork.md`。
-- 0.3.0 已直接使用 crates.io 发布的 `zed-font-kit` / `zed-scap`，旧的
-  published-deps 补丁已删除。
+- 最新 main 的字体依赖是 Git 版 `zed-font-kit 0.14.1-zed`
+  （`94b0f281…`）；GPUI 已移除 screen-capture，`zed-scap` 不再参与构建。
+  旧的 published-deps 补丁仍不需要恢复。
 - `0008-cap-dispatcher-workers.patch` 将 GPUI 后台 dispatcher 的 worker 上限设为 8
   （旧行为），避免 32 核机器启动时创建 32 个 `Worker-*` 线程。
 - 旧的 0.2.2 fork 补丁清单在 `docs/gpui-0.2.2-fork-patches.md`，仅作历史参考。
@@ -88,7 +89,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `clarion-*.patch`）、`Cargo.toml` 的 `[patch]` 与 `rev`、以及上面的 third_party 段由
   `python3 -m pytest -q scripts/test_vendor_records.py` 交叉核对（fork 的基线版本、上游 rev、
   patch 涉及的文件是否还在）。改其中任一处先跑它；它失败就说明记录已经落后于代码。
-- 全量测试基线：`clarion-shell` **502 passed / 2 ignored**（2026-12-12 实测；工作区 `cargo test --locked` 为 1197 passed / 198 ignored；台前调度窗口组测试已换成 workspace rail 测试）。已知顺序相关 flake：
+- 全量测试基线：`clarion-shell` **503 passed / 2 ignored**（2026-12-13 实测；工作区 `cargo test --locked --workspace` 全量通过；台前调度窗口组测试已换成 workspace rail 测试）。已知顺序相关 flake：
   `view::dock_folder_tests::dragging_a_file_over_an_open_folder_magnifies_the_app_under_it`
   在整套并行跑时失败、单独运行通过，未改动的基线同样复现，不要当成新回归。
 - clippy 有既有基线警告（bin 5 条），不要新增；不要为了消警告去改无关代码。
@@ -441,6 +442,9 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   时间窗口一边缩小一边慢速移向 rail，缩到卡片尺寸的 120%；最后 30% 时间移动加速，
   同时只剩 20% 尺寸变化（绝对缩放速度反而变慢）。恢复是反过程：前 30% 快速离开卡片、
   尺寸从 100% 增至 120%，后 70% 慢速到位并放大到完整窗口。飞行总时长默认 1000ms。
+  “工作区切换曲线”里有平滑（默认，`ease-out`）、标准（`ease-in-out`）和线性；
+  平滑曲线让恢复末段的窗口放大减速，避免字体在最后一帧发虚闪烁（写入
+  `animations.workspace-switch.curve`，台前调度飞行复用该曲线）。
   rail 卡片同时重排：被点击的 workspace 卡片离场成为 ghost，刚变成非活动的接收卡
   在飞行期间保持隐藏（不让卡片先于窗口出现），其他卡片在飞行前 50% 完成平移；后 50%
   只有窗口向静止接收卡收拢，落地后接收卡才显示。outgoing 飞行读取接收卡的最终

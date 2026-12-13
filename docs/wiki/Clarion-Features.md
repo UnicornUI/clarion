@@ -249,7 +249,9 @@ clicked card to their original layout positions. A window folds into the rail
 by drifting slowly toward the slot while shrinking to 120% of the card size;
 the last 30% of the flight moves faster and finishes the remaining 20% shrink.
 Restoring is the reverse: a quick departure and growth from 100% to 120%,
-then a slower approach that grows into the full window. The rail reflows on
+then a slower approach that grows into the full window. The **工作区切换曲线**
+setting controls this flight; the default **平滑** curve decelerates the final
+window expansion so text does not blur or flicker as it reaches full size. The rail reflows on
 the same clock: the clicked workspace card leaves, the receiving workspace
 card stays hidden until the flight lands, and the remaining cards slide from
 their old slots to their new ones. The receiving card cannot appear ahead of

@@ -5,7 +5,9 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use clarion_config::animations::{Animation, Animations, Curve, Kind, WindowOpenEffect};
+use clarion_config::animations::{
+    Animation, Animations, Curve, EasingParams, Kind, WindowOpenEffect,
+};
 use std::str::FromStr;
 
 use clarion_config::{Config, IdleAction, PresetSize, WindowCloseEffect};
@@ -25,6 +27,10 @@ pub struct CommonSettings {
     pub window_movement_enabled: bool,
     pub window_resize_enabled: bool,
     pub workspace_switch_enabled: bool,
+    /// Preset curve used by the workspace switch and the Stage Manager
+    /// collect/restore flight. "smooth" decelerates into the final window
+    /// size so text stays sharp while the window is scaled up.
+    pub workspace_switch_curve: String,
     pub window_open_effect: String,
     pub window_close_effect: String,
     /// Read from the effective shader; true -> false is explicit replacement.
@@ -193,6 +199,7 @@ impl CommonSettings {
             window_movement_enabled: !a.window_movement.0.off,
             window_resize_enabled: !a.window_resize.anim.off,
             workspace_switch_enabled: !a.workspace_switch.0.off,
+            workspace_switch_curve: workspace_switch_curve_name(a.workspace_switch.0.kind),
             window_open_effect: match a.window_open.effect {
                 WindowOpenEffect::Fade => "fade",
                 WindowOpenEffect::Reveal => "reveal",
@@ -518,7 +525,9 @@ pub fn apply(
         changed!(window_close_enabled) || changed!(window_close_effect) || replace_close_shader;
     let movement = changed!(window_movement_enabled);
     let resize = changed!(window_resize_enabled);
-    let workspace = changed!(workspace_switch_enabled) || changed!(cube_enabled);
+    let workspace = changed!(workspace_switch_enabled)
+        || changed!(workspace_switch_curve)
+        || changed!(cube_enabled);
     let wobble = changed!(wobble_enabled);
     for (modified, name) in [
         (open, "window-open"),
@@ -595,6 +604,27 @@ pub fn apply(
     }
     if changed!(workspace_switch_enabled) {
         desired.animations.workspace_switch.0.off = !after.workspace_switch_enabled;
+    }
+    if changed!(workspace_switch_curve) {
+        let curve = match after.workspace_switch_curve.as_str() {
+            "smooth" => Curve::MACOS_EASE_OUT,
+            "standard" => Curve::MACOS_EASE_IN_EASE_OUT,
+            "linear" => Curve::Linear,
+            other => anyhow::bail!("工作区切换曲线无效: {other}"),
+        };
+        let duration_ms = match desired.animations.workspace_switch.0.kind {
+            Kind::Easing(params) => params.duration_ms,
+            _ => 250,
+        };
+        desired.animations.workspace_switch.0.kind =
+            Kind::Easing(EasingParams { duration_ms, curve });
+        content = set_scalar(
+            &content,
+            &["animations", "workspace-switch", "curve"],
+            &serde_json::to_string(&workspace_switch_curve_scalar(
+                &after.workspace_switch_curve,
+            ))?,
+        )?;
     }
     if changed!(window_open_effect) || replace_open_shader {
         desired.animations.window_open.effect = after
@@ -1960,6 +1990,23 @@ fn parse_hot_corner_action(value: &str) -> Result<clarion_config::gestures::HotC
     })
 }
 
+fn workspace_switch_curve_name(kind: Kind) -> String {
+    match kind {
+        Kind::Easing(params) if params.curve == Curve::MACOS_EASE_OUT => "smooth".into(),
+        Kind::Easing(params) if params.curve == Curve::Linear => "linear".into(),
+        Kind::Easing(_) => "standard".into(),
+        _ => "smooth".into(),
+    }
+}
+
+fn workspace_switch_curve_scalar(value: &str) -> &str {
+    match value {
+        "standard" => "ease-in-out",
+        "linear" => "linear",
+        _ => "ease-out",
+    }
+}
+
 fn same_group(path: &[&str], left: &Config, right: &Config) -> bool {
     match path {
         ["input", "touchpad"] => left.input.touchpad == right.input.touchpad,
@@ -2767,6 +2814,7 @@ mod tests {
         after.window_movement_enabled = false;
         after.window_resize_enabled = false;
         after.workspace_switch_enabled = false;
+        after.workspace_switch_curve = "linear".into();
         after.window_open_effect = "reveal".into();
         after.window_close_effect = "fade".into();
         after.wobble_enabled = false;
@@ -2800,6 +2848,7 @@ mod tests {
         apply(&mut manager, &before, &after).unwrap();
         assert_eq!(read(&manager).unwrap(), after);
         assert!(manager.raw_content().contains("spawn-at-startup \"foot\""));
+        assert!(manager.raw_content().contains("curve \"linear\""));
         assert!(manager.raw_content().contains("// keep startup command"));
         assert!(manager
             .raw_content()

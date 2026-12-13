@@ -1844,6 +1844,9 @@ impl State {
         for mapped in self.clarion.mapped_layer_surfaces.values_mut() {
             mapped.update_config(&config);
         }
+        self.clarion
+            .stage_manager_ui
+            .set_flight_curve(stage_manager_flight_curve(&config));
 
         // Create new named workspaces.
         for ws_config in &config.workspaces {
@@ -2899,6 +2902,15 @@ impl State {
     }
 }
 
+fn stage_manager_flight_curve(config: &Config) -> crate::animation::Curve {
+    match config.animations.workspace_switch.0.kind {
+        clarion_config::animations::Kind::Easing(params) => {
+            crate::animation::Curve::from(params.curve)
+        }
+        _ => crate::animation::Curve::MACOS_EASE_OUT,
+    }
+}
+
 impl Clarion {
     /// Replace the client-owned live preview rectangles for one output.
     ///
@@ -3213,6 +3225,7 @@ impl Clarion {
         let mut stage_manager_ui =
             crate::ui::stage_manager::StageManagerUi::new(animation_clock.clone());
         stage_manager_ui.update_config(config_.animations.off);
+        stage_manager_ui.set_flight_curve(stage_manager_flight_curve(&config_));
         let config_error_notification =
             ConfigErrorNotification::new(animation_clock.clone(), config.clone());
 

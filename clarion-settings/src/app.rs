@@ -71,6 +71,7 @@ enum DropdownId {
     CursorTheme,
     OverviewStyle,
     WorkspaceSwitchMode,
+    WorkspaceSwitchCurve,
     DisplayMaxBpc,
     DisplayResolution,
     DisplayRefresh,
@@ -326,6 +327,9 @@ impl DropdownChoice {
                     };
                     mode == *value
                 }
+                DropdownId::WorkspaceSwitchCurve => {
+                    app.commons_draft.workspace_switch_curve == *value
+                }
                 DropdownId::TouchpadClick => app.commons_draft.touchpad_click_method == *value,
                 DropdownId::TouchpadTapMap => app.commons_draft.touchpad_tap_button_map == *value,
                 DropdownId::TouchpadAccel => app.commons_draft.touchpad_accel_profile == *value,
@@ -438,6 +442,9 @@ impl DropdownChoice {
                             app.commons_draft.cube_enabled = false;
                         }
                     },
+                    DropdownId::WorkspaceSwitchCurve => {
+                        app.commons_draft.workspace_switch_curve = (*value).to_owned()
+                    }
                     DropdownId::TouchpadClick => {
                         app.commons_draft.touchpad_click_method = (*value).to_owned()
                     }
@@ -793,6 +800,20 @@ impl SettingsApp {
                 (
                     DropdownChoice::CommonText(DropdownId::WorkspaceSwitchMode, "cube"),
                     "Cube 翻转".into(),
+                ),
+            ],
+            DropdownId::WorkspaceSwitchCurve => vec![
+                (
+                    DropdownChoice::CommonText(DropdownId::WorkspaceSwitchCurve, "smooth"),
+                    "平滑（推荐）".into(),
+                ),
+                (
+                    DropdownChoice::CommonText(DropdownId::WorkspaceSwitchCurve, "standard"),
+                    "标准".into(),
+                ),
+                (
+                    DropdownChoice::CommonText(DropdownId::WorkspaceSwitchCurve, "linear"),
+                    "线性".into(),
                 ),
             ],
             DropdownId::HotCornerTopLeft => hot_corner_action_choices("top-left"),
@@ -3063,6 +3084,13 @@ impl SettingsApp {
                     "Cube 翻转".into()
                 } else {
                     "工作区滑动".into()
+                }
+            }
+            DropdownId::WorkspaceSwitchCurve => {
+                match self.commons_draft.workspace_switch_curve.as_str() {
+                    "linear" => "线性".into(),
+                    "standard" => "标准".into(),
+                    _ => "平滑（推荐）".into(),
                 }
             }
             DropdownId::HotCornerTopLeft => {
@@ -5492,6 +5520,19 @@ impl SettingsApp {
                         &entity,
                         "fx-workspace-mode",
                         DropdownId::WorkspaceSwitchMode,
+                        p,
+                        cx,
+                    ),
+                    p,
+                    cx,
+                )
+                .into_any_element(),
+                widgets::row(
+                    "工作区切换曲线",
+                    self.dropdown_control(
+                        &entity,
+                        "fx-workspace-curve",
+                        DropdownId::WorkspaceSwitchCurve,
                         p,
                         cx,
                     ),

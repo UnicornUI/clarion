@@ -3,6 +3,8 @@
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
+use crate::animation::Curve;
+
 /// Every tunable of the rail in one place: geometry, perspective and timing.
 ///
 /// `StageManagerUi` owns one of these, so a future preferences page (or a
@@ -41,6 +43,10 @@ pub struct StageRailTuning {
     pub reveal_ms: u64,
     pub flip_ms: u64,
     pub fly_ms: u64,
+    /// Curve used by the Stage Manager workspace collect/restore flight.
+    /// The default decelerates into the final window size so text does not
+    /// blur while the window is scaled up at the end of the restore.
+    pub flight_curve: Curve,
     /// Duration of the shrink-into-the-rail animation.
     pub collect_ms: u64,
     /// Duration of the expand-out-of-the-rail animation.
@@ -85,6 +91,7 @@ impl Default for StageRailTuning {
             reveal_ms: 520,
             flip_ms: 260,
             fly_ms: 1000,
+            flight_curve: Curve::MACOS_EASE_OUT,
             collect_ms: 560,
             restore_ms: 560,
             reflow_ms: 280,

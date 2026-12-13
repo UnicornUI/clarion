@@ -18,6 +18,7 @@ animations {
 
     workspace-switch {
         // Omit spring/duration-ms/curve to retain the default feedback trajectory.
+        // curve "ease-out"
 
         cube {
             on
@@ -214,8 +215,13 @@ The reference recurrence comes from Big Sur's Dock; normalization, interpolation
 between reference steps, and bounded computation are Clarion adaptations.
 
 Existing explicit `spring`, `duration-ms`, and `curve` settings continue to select
-their configured timing. No new model or profile setting is needed. For example,
-the previous default spring remains available through the existing syntax:
+their configured timing. No new model or profile setting is needed. The Settings
+app's **工作区切换曲线** control writes three presets here: **平滑（推荐）**
+(`ease-out`), **标准** (`ease-in-out`), and **线性** (`linear`). The smooth curve is
+also used by the Stage Manager workspace collect/restore flight; its window
+expansion decelerates at the end so text stays sharp instead of blurring during
+the final scale-up. For example, the previous default spring remains available
+through the existing syntax:
 
 ```kdl
 animations {

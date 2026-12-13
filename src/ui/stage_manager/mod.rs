@@ -285,6 +285,11 @@ impl StageManagerUi {
         }
     }
 
+    /// Change the curve used by the Stage Manager collect/restore flight.
+    pub fn set_flight_curve(&mut self, curve: Curve) {
+        self.tuning.flight_curve = curve;
+    }
+
     pub fn tuning(&self) -> StageRailTuning {
         self.tuning
     }
@@ -657,7 +662,7 @@ impl StageManagerUi {
             1.,
             0.,
             self.tuning.fly_ms,
-            Curve::MACOS_EASE_IN_EASE_OUT,
+            self.tuning.flight_curve,
         ));
         true
     }
