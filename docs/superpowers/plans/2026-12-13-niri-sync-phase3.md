@@ -42,23 +42,27 @@
 
 ---
 
-### Task 2: 布局 harness 的上游修正（`6d9275d9` + `4cbe17ad`）— 延后
+### Task 2: 布局 harness 的上游修正（`6d9275d9` + `4cbe17ad`）
 
 **Files:**
 - `src/layout/tests.rs`
 
-**Why deferred:** 上游让 `Op::AddWindow` 传 `resolve_default_width(None, false)`。Clarion 的
-`resolve_scrolling_width` 把 `None` 解释为「用客户端请求宽度」，传默认比例会把既有测试
-`preset_column_width_reset_after_set_width` 的语义从「固定 100」改成「50% 工作区」。这不是
-harness 小修，而是「新窗口默认宽度」的生产语义差异，需要单独确认后再动。
+结论：**对齐 niri**。`6d9275d9` 不是生产语义变更——niri 与 Clarion 的生产路径都先算
+`resolve_default_width(rules.default_width, ...)`（Clarion: `src/handlers/xdg_shell.rs:1288`），
+只有测试 harness 漏了这一步、把 `None` 直接传给 `add_window`（= 客户端请求宽度）。
+`new_window_size(None) → 0` 只是底层兜底，不是新窗口规则。
 
-- [ ] **Step 1** 决定是否把 `resolve_scrolling_width` / `scrolling.new_window_size` 的 `None`
-  语义对齐 niri（`None` = 使用 layout 默认宽度）
-- [ ] **Step 2** 对齐后再移植 `6d9275d9`、`4cbe17ad` 与 `cc35f21f` 的 12 个尺寸测试
+- [x] harness 的 `Op::AddWindow` / `AddWindowNextTo` 传入解析后的默认宽度
+- [x] 给 `preset_column_width_reset_after_set_width` 补上 `default_column_width: None`（与 niri 一致）
+- [x] 移植 `preset_column_width_matches_for_new_window`
+- [x] `cargo test -p clarion --lib layout::` → 383 passed
 
-### Task 3: `cc35f21f` 的 12 个移动列尺寸测试 — 随 Task 2 延后
+### Task 3: `cc35f21f` 的 12 个移动列尺寸测试
 
-它们依赖与 Task 2 相同的 harness 语义。
+- [x] 移植 `Op::SetOutputScale` 与 11 个测试；快照数值与 niri **完全一致**，说明 Clarion 的尺寸数学未偏离
+- [ ] `move_workspace_to_output_with_different_size` 未移植：它用「先加窗口、再按 id 设宽」构造两列，
+  Clarion 的 harness 会把两次宽度设置落到同一列（两窗口都变 200）。同类的列/输出/缩放变体已覆盖该路径，
+  留待 harness 的按窗口宽度语义单独修正。
 
 ---
 
