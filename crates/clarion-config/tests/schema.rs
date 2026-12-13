@@ -327,17 +327,38 @@ fn public_catalog_preserves_previous_editor_contract() {
                     optional: true,
                 }]
             );
+            let open_on_output: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "open-on-output")
+                .copied()
+                .collect();
+            assert_eq!(
+                open_on_output,
+                [FieldSpec {
+                    name: "open-on-output",
+                    ty: "String",
+                    kind: "child",
+                    scalar: true,
+                    repeated: true,
+                    optional: false,
+                }]
+            );
             let existing: Vec<_> = actual
                 .fields
                 .iter()
                 .filter(|field| {
-                    field.name != "variable-refresh-rate" && field.name != "pinch-sensitivity"
+                    field.name != "variable-refresh-rate"
+                        && field.name != "pinch-sensitivity"
+                        && field.name != "open-on-output"
                 })
                 .collect();
             let previous_fields: Vec<_> = previous
                 .fields
                 .iter()
-                .filter(|field| field.name != "variable-refresh-rate")
+                .filter(|field| {
+                    field.name != "variable-refresh-rate" && field.name != "open-on-output"
+                })
                 .collect();
             assert_eq!(existing, previous_fields);
             assert_eq!(actual.variants, previous.variants);

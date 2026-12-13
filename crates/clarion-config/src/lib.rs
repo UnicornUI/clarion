@@ -988,6 +988,12 @@ mod tests {
         assert_eq!(overridden.overview.style, OverviewStyle::Strip);
     }
 
+    #[test]
+    fn window_rule_accepts_multiple_open_on_outputs() {
+        let config = do_parse(r#"window-rule { open-on-output "DP-1"; open-on-output "DP-2"; }"#);
+        assert_eq!(config.window_rules[0].open_on_output, ["DP-1", "DP-2"]);
+    }
+
     #[track_caller]
     fn do_parse(text: &str) -> Config {
         Config::parse_mem(text)
@@ -2408,9 +2414,9 @@ mod tests {
                             ),
                         ),
                     ),
-                    open_on_output: Some(
+                    open_on_output: [
                         "eDP-1",
-                    ),
+                    ],
                     open_on_workspace: None,
                     open_maximized: Some(
                         true,
