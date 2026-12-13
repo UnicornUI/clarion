@@ -46,7 +46,9 @@ Clarion 目前没有「只切输出、不动窗口焦点」的 core 原语，因
 
 ### Task 8: 忽略唤醒电源键（`04e36733`）
 
-### Task 9: FFM 手写板支持（`a3550fa0` + `cd7e90e3`）
+### Task 9: FFM 手写板支持（`a3550fa0` + `cd7e90e3`）— 已完成（`404831d`）
+
+`handle_focus_follows_mouse` 接收显式 previous location，平板 motion / proximity-in 调用它。
 
 ### Task 10: hotkey overlay 参数化绑定（`f4f80681` + `756af421`）
 
