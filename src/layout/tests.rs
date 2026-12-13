@@ -1482,11 +1482,17 @@ impl Op {
                 }
 
                 let is_floating = params.is_floating;
+                // Pass the width production uses, so the harness exercises the same sizing as a
+                // real new window instead of the client's requested size.
+                let width = layout
+                    .active_workspace()
+                    .and_then(|ws| ws.resolve_default_width(None, false));
+
                 let win = TestWindow::new(params);
                 layout.add_window(
                     win,
                     AddWindowTarget::Auto,
-                    None,
+                    width,
                     None,
                     false,
                     is_floating,
@@ -1498,6 +1504,8 @@ impl Op {
                 next_to_id,
             } => {
                 let mut found_next_to = false;
+                // Resolved eagerly: holding a workspace reference keeps `layout` mutably borrowed.
+                let mut width: Option<PresetSize> = None;
 
                 if let Some(InteractiveMoveState::Moving(move_)) = &layout.interactive_move {
                     let win_id = move_.tile.window().0.id;
@@ -1520,6 +1528,7 @@ impl Op {
 
                                     if win.0.id == next_to_id {
                                         found_next_to = true;
+                                        width = ws.resolve_default_width(None, false);
                                     }
                                 }
                             }
@@ -1534,6 +1543,7 @@ impl Op {
 
                                 if win.0.id == next_to_id {
                                     found_next_to = true;
+                                    width = ws.resolve_default_width(None, false);
                                 }
                             }
                         }
@@ -1551,11 +1561,12 @@ impl Op {
                 }
 
                 let is_floating = params.is_floating;
+
                 let win = TestWindow::new(params);
                 layout.add_window(
                     win,
                     AddWindowTarget::NextTo(&next_to_id),
-                    None,
+                    width,
                     None,
                     false,
                     is_floating,
@@ -4042,6 +4053,33 @@ fn preset_column_width_fixed_correct_with_border() {
 }
 
 #[test]
+fn preset_column_width_matches_for_new_window() {
+    let ops = [
+        Op::AddOutput(0),
+        Op::AddWindow {
+            params: TestWindowParams {
+                // The max size is smaller than our 0.5 default proportion.
+                min_max_size: (Size::default(), Size::new(100, 100)),
+                ..TestWindowParams::new(0)
+            },
+        },
+        Op::SwitchPresetColumnWidth,
+    ];
+
+    let options = Options {
+        layout: clarion_config::Layout {
+            default_column_width: Some(PresetSize::Proportion(0.5)),
+            preset_column_widths: vec![PresetSize::Proportion(0.5), PresetSize::Proportion(0.75)],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut layout = check_ops_with_options(options, ops);
+    let removed = layout.remove_window(&0, Transaction::new()).unwrap();
+    assert_eq!(removed.width, ColumnWidth::Proportion(0.75));
+}
+
+#[test]
 fn preset_column_width_reset_after_set_width() {
     let ops = [
         Op::AddOutput(0),
@@ -4058,6 +4096,7 @@ fn preset_column_width_reset_after_set_width() {
 
     let options = Options {
         layout: clarion_config::Layout {
+            default_column_width: None,
             preset_column_widths: vec![PresetSize::Fixed(500), PresetSize::Fixed(1000)],
             ..Default::default()
         },
