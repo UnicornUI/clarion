@@ -44,6 +44,7 @@ use smithay::desktop::{
     find_popup_root_surface, layer_map_for_output, LayerSurface, PopupGrab, PopupManager,
     PopupUngrabStrategy, Space, Window, WindowSurfaceType,
 };
+use smithay::input::keyboard::repeat::KeyRepeat;
 use smithay::input::keyboard::{KeyboardSource, Layout as KeyboardLayout, XkbConfig};
 use smithay::input::pointer::{
     CursorIcon, CursorImageStatus, CursorImageSurfaceData, Focus,
@@ -379,6 +380,7 @@ pub struct Clarion {
     pub pending_tablet_release_binds: HashMap<u32, ConfigBind>,
     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
     pub bind_repeat_timer: Option<crate::input::BindRepeat>,
+    pub key_repeat: KeyRepeat<State>,
     pub keyboard_focus: KeyboardFocus,
     /// Keyboard sources of virtual keyboards owned by an input method.
     ///
@@ -1903,6 +1905,15 @@ impl State {
                 config.input.keyboard.repeat_rate.into(),
                 config.input.keyboard.repeat_delay.into(),
             );
+
+            if config.input.keyboard.repeat_rate != old_config.input.keyboard.repeat_rate {
+                // Stop ongoing repeat in case the user disabled key repeat. The config RefMut
+                // borrow is still live, so this cannot call `Clarion::stop_repeat_timers`.
+                if let Some(repeat) = self.clarion.bind_repeat_timer.take() {
+                    self.clarion.event_loop.remove(repeat.token);
+                }
+                self.clarion.key_repeat.stop();
+            }
         }
 
         if config.input.touchpad != old_config.input.touchpad
@@ -2912,6 +2923,17 @@ fn stage_manager_flight_curve(config: &Config) -> crate::animation::Curve {
 }
 
 impl Clarion {
+    /// Stop both repeat timers: compositor-side key repeat and bind repeat.
+    ///
+    /// Device removal and session pause can drop the matching release, so the
+    /// timers must be cleared wherever held input is abandoned.
+    pub(crate) fn stop_repeat_timers(&mut self) {
+        if let Some(repeat) = self.bind_repeat_timer.take() {
+            self.event_loop.remove(repeat.token);
+        }
+        self.key_repeat.stop();
+    }
+
     /// Replace the client-owned live preview rectangles for one output.
     ///
     /// The compositor renders the source windows directly, so this is the
@@ -3193,6 +3215,10 @@ impl Clarion {
             modifier_state.num_lock = true;
             keyboard.set_modifier_state(modifier_state);
         }
+
+        keyboard.set_compositor_side_repeat(true);
+        let key_repeat = KeyRepeat::new(event_loop.clone());
+
         seat.add_pointer();
 
         let cursor_shape_manager_state = CursorShapeManagerState::new::<State>(&display_handle);
@@ -3418,6 +3444,7 @@ impl Clarion {
             pending_tablet_release_binds: HashMap::new(),
             bind_cooldown_timers: HashMap::new(),
             bind_repeat_timer: Option::default(),
+            key_repeat,
             presentation_state,
             security_context_state,
             gamma_control_manager_state,

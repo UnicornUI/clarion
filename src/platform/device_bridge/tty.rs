@@ -129,6 +129,8 @@ impl Tty {
             SessionEvent::PauseSession => {
                 debug!("pausing session");
 
+                // A held key will not get its release while the seat is paused.
+                clarion.stop_repeat_timers();
                 self.libinput.suspend();
 
                 for device in self.devices.values_mut() {

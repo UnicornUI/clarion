@@ -24,7 +24,7 @@ use smithay::backend::input::{
 use smithay::backend::libinput::LibinputInputBackend;
 use smithay::input::dnd::DnDGrab;
 use smithay::input::keyboard::{
-    keysyms, KeyboardSource, Keysym, KeysymHandle, Layout, ModifiersState,
+    keysyms, FilterResult, KeyboardSource, Keysym, KeysymHandle, Layout, ModifiersState,
 };
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, Focus, GestureHoldBeginEvent,
@@ -81,7 +81,7 @@ pub use crate::gestures::{scroll_swipe_gesture, scroll_tracker, swipe_tracker};
 
 /// A compositor shortcut repeat belongs to one physical key and modifier chord.
 pub struct BindRepeat {
-    token: calloop::RegistrationToken,
+    pub(crate) token: calloop::RegistrationToken,
     key_code: Keycode,
     modifiers: Modifiers,
 }
@@ -331,7 +331,7 @@ impl State {
 
     fn on_device_removed(&mut self, device: impl Device) {
         if device.has_capability(DeviceCapability::Keyboard) {
-            self.stop_key_repeat();
+            self.clarion.stop_repeat_timers();
         }
         if device.has_capability(DeviceCapability::TabletTool) {
             let tablet_seat = self.clarion.seat.tablet_seat();
@@ -585,6 +585,36 @@ impl State {
             event.key_code(),
             event.state(),
             |this, mods, keysym| {
+                // Start/stop compositor-side key repeat.
+                //
+                // This must happen inside the input_intercept() filter because by now the
+                // keyboard has reconciled keys from different sources. Keys consumed by
+                // accessibility don't reach suppressed_keys, so skip their presses; their
+                // releases still have to cancel an ongoing repeat.
+                if should_feed_key_repeat(*consumed_by_a11y, pressed) {
+                    this.clarion.key_repeat.key_event(
+                        &keyboard,
+                        event.key_code(),
+                        event.state(),
+                        time,
+                        |state, key_code, time| {
+                            if state.clarion.suppressed_keys.contains(&key_code) {
+                                return;
+                            }
+
+                            let keyboard = state.clarion.seat.get_keyboard().unwrap();
+                            let serial = SERIAL_COUNTER.next_serial();
+                            keyboard.input_repeat(
+                                state,
+                                key_code,
+                                serial,
+                                time,
+                                |_state, _mods, _keysym| FilterResult::<()>::Forward,
+                            );
+                        },
+                    );
+                }
+
                 let key_code = event.key_code();
                 let modified = keysym.modified_sym();
                 let (raw, raw_ascii) = raw_key_symbols(&keysym, key_code);
@@ -878,7 +908,7 @@ impl State {
             ShouldInterceptResult::ForwardAndHandle(bind)
             | ShouldInterceptResult::InterceptAndHandle(bind) => {
                 if pressed && bind.repeat {
-                    self.start_key_repeat(bind.clone(), event.key_code());
+                    self.start_bind_repeat(bind.clone(), event.key_code());
                 }
                 self.handle_bind(bind, pressed, time);
             }
@@ -910,7 +940,7 @@ impl State {
     /// This is used when the matching releases will never arrive, for example when a nested
     /// window loses focus, or before changing VT or suspending.
     pub(crate) fn release_held_inputs(&mut self, time: InputTime) {
-        self.stop_key_repeat();
+        self.clarion.stop_repeat_timers();
 
         let binds: Vec<Bind> = self
             .clarion
@@ -951,13 +981,13 @@ impl State {
         retain_press_binds(&mut self.clarion.pending_tablet_release_binds);
     }
 
-    fn stop_key_repeat(&mut self) {
+    pub(crate) fn stop_key_repeat(&mut self) {
         if let Some(repeat) = self.clarion.bind_repeat_timer.take() {
             self.clarion.event_loop.remove(repeat.token);
         }
     }
 
-    fn start_key_repeat(&mut self, bind: Bind, key_code: Keycode) {
+    fn start_bind_repeat(&mut self, bind: Bind, key_code: Keycode) {
         if !bind.repeat {
             return;
         }
@@ -7325,6 +7355,15 @@ fn settings_command() -> String {
     "clarion-settings".to_owned()
 }
 
+/// Whether a key event should be fed to compositor-side key repeat.
+///
+/// Accessibility-consumed presses never reach `suppressed_keys`, so they must be
+/// skipped; their releases must still reach the helper so an ongoing repeat can
+/// be cancelled.
+fn should_feed_key_repeat(consumed_by_a11y: bool, pressed: bool) -> bool {
+    !consumed_by_a11y || !pressed
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -7333,6 +7372,74 @@ mod tests {
 
     use super::*;
     use crate::animation::Clock;
+
+    fn start_compositor_repeat(f: &mut crate::tests::Fixture) {
+        let keyboard = f.clarion().seat.get_keyboard().unwrap();
+        f.clarion().key_repeat.key_event(
+            &keyboard,
+            Keycode::from(30_u32),
+            KeyState::Pressed,
+            InputTime::from_millis(0),
+            |_, _, _| {},
+        );
+    }
+
+    #[test]
+    fn stopping_repeat_timers_clears_the_compositor_repeat() {
+        let mut f = crate::tests::Fixture::new();
+        start_compositor_repeat(&mut f);
+        assert!(f.clarion().key_repeat.is_repeating());
+
+        f.clarion().stop_repeat_timers();
+
+        assert!(!f.clarion().key_repeat.is_repeating());
+    }
+
+    #[test]
+    fn removing_a_keyboard_stops_the_compositor_repeat() {
+        #[derive(PartialEq, Eq, Hash)]
+        struct FakeKeyboard;
+        impl Device for FakeKeyboard {
+            fn id(&self) -> String {
+                "test-keyboard".to_owned()
+            }
+            fn name(&self) -> String {
+                "test keyboard".to_owned()
+            }
+            fn has_capability(&self, capability: DeviceCapability) -> bool {
+                capability == DeviceCapability::Keyboard
+            }
+            fn usb_id(&self) -> Option<(u32, u32)> {
+                None
+            }
+            fn syspath(&self) -> Option<std::path::PathBuf> {
+                None
+            }
+        }
+
+        let mut f = crate::tests::Fixture::new();
+        start_compositor_repeat(&mut f);
+        assert!(f.clarion().key_repeat.is_repeating());
+
+        f.clarion_state().on_device_removed(FakeKeyboard);
+
+        assert!(!f.clarion().key_repeat.is_repeating());
+    }
+
+    #[test]
+    fn fixture_keyboard_uses_compositor_side_repeat() {
+        let mut f = crate::tests::Fixture::new();
+        let keyboard = f.clarion().seat.get_keyboard().unwrap();
+        assert!(keyboard.is_compositor_side_repeat_on());
+    }
+
+    #[test]
+    fn should_feed_key_repeat_for_forwarded_press_and_a11y_release() {
+        assert!(should_feed_key_repeat(false, true));
+        assert!(should_feed_key_repeat(false, false));
+        assert!(should_feed_key_repeat(true, false));
+        assert!(!should_feed_key_repeat(true, true));
+    }
 
     fn repeat_fixture() -> crate::tests::Fixture {
         let mut config = Config::default();
@@ -7379,9 +7486,9 @@ mod tests {
         let current = Keycode::from(56_u32);
         let state = f.clarion_state();
         seat_key(state, older, true);
-        state.start_key_repeat(repeat_bind(), older);
+        state.start_bind_repeat(repeat_bind(), older);
         seat_key(state, current, true);
-        state.start_key_repeat(repeat_bind(), current);
+        state.start_bind_repeat(repeat_bind(), current);
         seat_key(state, older, false);
         // The pre-XKB release path and post-XKB modifier path both preserve
         // the new owner, and its actual timer still executes the action.
@@ -7406,7 +7513,7 @@ mod tests {
         let key = Keycode::from(38_u32);
         let other = Keycode::from(56_u32);
         seat_key(state, key, true);
-        state.start_key_repeat(repeat_bind(), key);
+        state.start_bind_repeat(repeat_bind(), key);
         // An unrelated press with the same chord is harmless.
         state.update_key_repeat(other, true, Some(Modifiers::empty()));
         assert!(state.clarion.bind_repeat_timer.is_some());
@@ -7422,7 +7529,7 @@ mod tests {
         let state = f.clarion_state();
         let key = Keycode::from(38_u32);
         seat_key(state, key, true);
-        state.start_key_repeat(repeat_bind(), key);
+        state.start_bind_repeat(repeat_bind(), key);
         // Input backend focus loss may update XKB without the shortcut filter.
         seat_key(state, key, false);
         f.state.server.dispatch();
@@ -7436,7 +7543,7 @@ mod tests {
         let state = f.clarion_state();
         let key = Keycode::from(38_u32);
         seat_key(state, key, true);
-        state.start_key_repeat(repeat_bind(), key);
+        state.start_bind_repeat(repeat_bind(), key);
         state.clarion.capture_scene_epoch.invalidate();
         f.state.server.dispatch();
         assert!(f.clarion().bind_repeat_timer.is_none());
