@@ -38,6 +38,7 @@ mod stage_input;
 mod stage_manager_render;
 mod stage_render;
 mod swapchain_retry;
+mod touch_activation;
 mod touch_grabs;
 mod touchpad_toggle;
 mod transactions;

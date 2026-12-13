@@ -842,6 +842,16 @@ impl GammaControlHandler for State {
     }
 }
 
+/// Whether `serial` is not older than the seat's last touch down.
+///
+/// Touch input has no enter event, so an activation token created from a tap is
+/// validated against the touch down serial instead.
+pub(crate) fn touch_activation_is_recent(seat: &Seat<State>, serial: Serial) -> bool {
+    seat.get_touch()
+        .and_then(|touch| touch.last_down())
+        .is_some_and(|last_down| serial.is_no_older_than(&last_down))
+}
+
 struct UrgentOnlyMarker;
 
 impl XdgActivationHandler for State {
@@ -883,6 +893,11 @@ impl XdgActivationHandler for State {
 
         let pointer_last_enter = seat.get_pointer().unwrap().last_enter();
         if pointer_last_enter.is_some_and(|last_enter| serial.is_no_older_than(&last_enter)) {
+            return true;
+        }
+
+        // Touch has no enter event, so check against the last touch down instead.
+        if touch_activation_is_recent(&seat, serial) {
             return true;
         }
 
