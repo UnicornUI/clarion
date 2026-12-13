@@ -3,7 +3,6 @@
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
-
 /// Every tunable of the rail in one place: geometry, perspective and timing.
 ///
 /// `StageManagerUi` owns one of these, so a future preferences page (or a
@@ -58,8 +57,6 @@ pub struct StageRailTuning {
     /// open. The mesh still moves every frame; only the window content is
     /// refreshed at this cadence.
     pub texture_interval_ms: u64,
-    /// Diameter of the hovered card's close button, in logical pixels.
-    pub close_button_size: f64,
 }
 
 impl Default for StageRailTuning {
@@ -87,7 +84,7 @@ impl Default for StageRailTuning {
             stagger_max: 0.65,
             reveal_ms: 520,
             flip_ms: 260,
-            fly_ms: 340,
+            fly_ms: 1000,
             collect_ms: 560,
             restore_ms: 560,
             reflow_ms: 280,
@@ -95,7 +92,6 @@ impl Default for StageRailTuning {
             hover_ms: 170,
             scroll_ms: 160,
             texture_interval_ms: 100,
-            close_button_size: 28.,
         }
     }
 }
@@ -169,8 +165,7 @@ pub(super) fn rail_geometry(
         .map(|(_, size)| band_height(*size, tuning))
         .collect();
 
-    let content: f64 =
-        bands.iter().sum::<f64>() + tuning.gap * count.saturating_sub(1) as f64;
+    let content: f64 = bands.iter().sum::<f64>() + tuning.gap * count.saturating_sub(1) as f64;
     // A ring period has one more gap: the seam keeps the same spacing instead
     // of butting the head straight into the tail.
     let total = content + tuning.gap;
@@ -268,10 +263,7 @@ pub(super) fn rail_geometry(
             }
             cards.push((
                 id,
-                Rectangle::new(
-                    Point::from((x, y)),
-                    Size::from((size.w, card_height)),
-                ),
+                Rectangle::new(Point::from((x, y)), Size::from((size.w, card_height))),
                 alpha,
             ));
         }
@@ -287,4 +279,3 @@ pub(super) fn rail_geometry(
         rail_right,
     }
 }
-

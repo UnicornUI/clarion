@@ -20,6 +20,7 @@ use smithay::utils::{IsAlive, Logical, Point, SERIAL_COUNTER};
 
 use crate::compositor::State;
 use crate::input::AnyStartData;
+use crate::layout::workspace::WorkspaceId;
 use crate::layout::OverviewMode;
 use crate::overview::OverviewCommand;
 
@@ -119,10 +120,45 @@ impl MoveGrab {
                 }
             }
             GestureState::Move => {
-                if self.released && same_mode {
-                    data.clarion.layout.interactive_move_end(&self.window);
+                let workspace_target = if self.released && same_mode {
+                    data.clarion
+                        .output_under(self.last_location)
+                        .and_then(|(output, pos)| {
+                            data.clarion
+                                .stage_manager_ui
+                                .workspace_at(output, pos)
+                                .map(|id| (id, output.clone()))
+                        })
                 } else {
-                    data.clarion.layout.interactive_move_cancel(&self.window);
+                    None
+                };
+                let dropped_on_workspace = match workspace_target {
+                    Some((id, output)) => {
+                        let moved = data.clarion.layout.move_interactive_window_to_workspace(
+                            &self.window,
+                            WorkspaceId::specific(id),
+                        );
+                        if moved {
+                            data.clarion.layout.focus_output(&output);
+                        }
+                        moved
+                    }
+                    None => false,
+                };
+                if !dropped_on_workspace {
+                    let finish = self.released && same_mode;
+                    let animated = self.released
+                        && data
+                            .clarion
+                            .layout
+                            .interactive_move_finish_animated(&self.window, !finish);
+                    if !animated {
+                        if finish {
+                            data.clarion.layout.interactive_move_end(&self.window);
+                        } else {
+                            data.clarion.layout.interactive_move_cancel(&self.window);
+                        }
+                    }
                 }
             }
             GestureState::ViewOffset => {
@@ -134,6 +170,7 @@ impl MoveGrab {
             }
         }
 
+        data.clarion.stage_manager_ui.clear_drop_targets();
         if !self.start_data.is_touch() {
             data.clarion
                 .cursor_manager

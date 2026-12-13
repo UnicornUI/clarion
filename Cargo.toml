@@ -87,6 +87,9 @@ libdisplay-info = "0.3.0"
 log = { version = "0.4.33", features = ["max_level_trace", "release_max_level_debug"] }
 clarion-config = { version = "0.1.0", path = "crates/clarion-config" }
 clarion-theme = { path = "crates/clarion-theme" }
+clarion-preferences = { path = "crates/clarion-preferences" }
+clarion-app-catalog = { path = "crates/clarion-app-catalog" }
+clarion-xdg = { path = "crates/clarion-xdg" }
 clarion-core = { version = "0.1.0", path = "crates/clarion-core" }
 clarion-motion = { version = "0.1.0", path = "crates/clarion-motion" }
 clarion-timing = { version = "0.1.0", path = "crates/clarion-timing" }
@@ -97,6 +100,7 @@ pango = { version = "0.21.5", features = ["v1_44"] }
 pangocairo = "0.21.5"
 pipewire = { version = "0.10.0", optional = true, features = ["v0_3_33"] }
 png = "0.18.1"
+resvg = { version = "0.45.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 portable-atomic = "1"
 profiling = "1.0.18"
 sd-notify = "0.5.0"

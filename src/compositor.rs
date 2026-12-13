@@ -193,9 +193,6 @@ const CLEAR_COLOR_LOCKED: [f32; 4] = [0.3, 0.1, 0.1, 1.];
 // should be ~1.995 seconds.
 const FRAME_CALLBACK_THROTTLE: Option<Duration> = Some(Duration::from_millis(995));
 
-/// Flights grouped by output for the rail collect/restore handoff.
-type OutputFlights = HashMap<Output, Vec<(u64, Rectangle<f64, Logical>)>>;
-
 pub struct Clarion {
     pub config: Rc<RefCell<Config>>,
 
@@ -476,9 +473,9 @@ pub struct Clarion {
     /// Wakes the compositor when the rail's hide delay expires.
     pub stage_manager_hide_timer: Option<RegistrationToken>,
     pub stage_manager_hide_deadline: Option<Duration>,
-    /// Output whose stage swap is still animating; its windows are unhidden
-    /// when the animation finishes.
-    pub stage_swap_output: Option<Output>,
+    /// Output whose workspace flight is still animating; its windows are
+    /// unhidden when the animation finishes.
+    pub workspace_swap_output: Option<Output>,
     pub pending_mru_commit: Option<PendingMruCommit>,
 
     pub pick_window: Option<async_channel::Sender<Option<MappedId>>>,
@@ -3471,7 +3468,7 @@ impl Clarion {
             stage_manager_ui,
             stage_manager_hide_timer: None,
             stage_manager_hide_deadline: None,
-            stage_swap_output: None,
+            workspace_swap_output: None,
             pending_mru_commit: None,
 
             pick_window: None,
@@ -5237,6 +5234,12 @@ impl Clarion {
     ) -> bool {
         let mut changed = self.stage_manager_ui.tick();
         changed |= self.stage_manager_ui.pointer_moved(output, pos);
+        let drop_target = self
+            .layout
+            .interactive_move_is_active()
+            .then(|| self.stage_manager_ui.workspace_at(output, pos))
+            .flatten();
+        changed |= self.stage_manager_ui.set_drop_target(output, drop_target);
         self.schedule_stage_manager_hide();
         changed
     }
@@ -5244,6 +5247,7 @@ impl Clarion {
     pub fn stage_manager_pointer_left(&mut self) -> bool {
         let mut changed = self.stage_manager_ui.tick();
         changed |= self.stage_manager_ui.pointer_left();
+        changed |= self.stage_manager_ui.clear_drop_targets();
         self.schedule_stage_manager_hide();
         changed
     }
@@ -5304,61 +5308,15 @@ impl Clarion {
     }
 
     pub fn update_render_elements(&mut self, output: Option<&Output>) {
-        // Released windows stay hidden until their expand animation lands;
-        // switching Stage Manager back on cancels any flight in progress.
-        if self.layout.stage_manager_is_on() {
-            self.stage_manager_ui.cancel_restores();
-        } else {
-            let outputs: Vec<Output> = self.output_state.keys().cloned().collect();
-            for restore_output in outputs {
-                if self.stage_manager_ui.restore_finished(&restore_output) {
-                    self.layout.stage_manager_restore_done(&restore_output);
-                }
-            }
-        }
-        // Stage swap cleanup runs every frame, not only on input events: the
-        // hidden outgoing window must come back as soon as the flight lands.
-        if let Some(swap_output) = self.stage_swap_output.clone() {
-            if self.stage_manager_ui.swap_finished(&swap_output) {
-                self.layout.stage_manager_unhide(&swap_output);
-                self.stage_swap_output = None;
+        if let Some(swap_output) = self.workspace_swap_output.clone() {
+            if self.stage_manager_ui.workspace_swap_finished(&swap_output) {
+                self.layout.clear_stage_hidden(&swap_output);
+                self.workspace_swap_output = None;
                 self.queue_redraw_all();
             }
         }
         self.update_xray_render_elements(output);
         self.layout.update_render_elements(output);
-        // Windows that just left the stage shrink into the rail instead of
-        // disappearing between frames.
-        let collect = self.layout.take_stage_collect();
-        if !collect.is_empty() {
-            let mut by_output: OutputFlights = HashMap::new();
-            for (collect_output, core_id, from) in collect {
-                by_output
-                    .entry(collect_output)
-                    .or_default()
-                    .push((core_id, from));
-            }
-            for (collect_output, windows) in by_output {
-                self.stage_manager_ui
-                    .begin_collect(&collect_output, &windows);
-                self.queue_redraw(&collect_output);
-            }
-        }
-        let restore = self.layout.take_stage_restore();
-        if !restore.is_empty() {
-            let mut by_output: OutputFlights = HashMap::new();
-            for (restore_output, core_id, to) in restore {
-                by_output
-                    .entry(restore_output)
-                    .or_default()
-                    .push((core_id, to));
-            }
-            for (restore_output, windows) in by_output {
-                self.stage_manager_ui
-                    .begin_restore(&restore_output, &windows);
-                self.queue_redraw(&restore_output);
-            }
-        }
         for (out, state) in &mut self.output_state {
             if output.is_none_or(|output| out == output) {
                 crate::scene::lifecycle::update_transition(out, state.screen_transition.as_mut());
@@ -5420,124 +5378,124 @@ impl Clarion {
     /// The clicked window takes the stage, the previous stage window is folded
     /// into the rail, and the rail stays open while the pointer remains inside
     /// it.
-    pub fn stage_manager_click(&mut self, output: &Output, pos: Point<f64, Logical>) -> bool {
-        // The close badge wins over the card swap: clicking it must not bring
-        // the window on stage on the way out.
-        if let Some(core_id) = self.stage_manager_ui.close_at(output, pos) {
-            let window = self
-                .layout
-                .windows()
-                .find_map(|(_, window)| (window.core_id() == core_id).then_some(window));
-            if let Some(window) = window {
-                window.toplevel().send_close();
+    /// Consume a press on a rail card. A plain click is delayed until release
+    /// so a drag can cross the threshold; a close badge still acts at once.
+    pub fn stage_manager_press(
+        &mut self,
+        output: &Output,
+        pos: Point<f64, Logical>,
+        _global: Point<f64, Logical>,
+        modifiers: Modifiers,
+    ) -> bool {
+        // The rail is a workspace switcher now. A press is the whole action;
+        // the release must not leak to the window underneath.
+        self.stage_manager_workspace_click(output, pos, modifiers)
+    }
+
+    fn stage_manager_workspace_click(
+        &mut self,
+        output: &Output,
+        pos: Point<f64, Logical>,
+        _modifiers: Modifiers,
+    ) -> bool {
+        let Some(id) = self.stage_manager_ui.workspace_at(output, pos) else {
+            return false;
+        };
+        let target = WorkspaceId::specific(id);
+        let target_card = self.stage_manager_ui.card_pose(output, id);
+        if self.layout.stage_manager_uses_workspace_flight() {
+            if let Some((incoming_card, incoming_angle)) = target_card {
+                if self.begin_stage_workspace_flight(output, target, incoming_card, incoming_angle)
+                {
+                    return true;
+                }
             }
+        }
+        if !self.layout.switch_workspace_on_output(output, target) {
             return true;
         }
-        let Some(core_id) = self.stage_manager_ui.card_at(output, pos) else {
-            return false;
-        };
-        let Some((window, area, stage)) = ({
-            let Some(monitor) = self.layout.monitor_for_output(output) else {
-                return false;
-            };
-            let workspace = monitor.active_workspace_ref();
-            let active_core = workspace.active_window().map(|window| window.core_id());
-            let stage = active_core.and_then(|active| {
-                workspace
-                    .tiles_with_render_positions()
-                    .find(|(tile, _, visible)| *visible && tile.window().core_id() == active)
-                    .map(|(tile, pos, _)| {
-                        (
-                            active,
-                            tile.window_size(),
-                            Rectangle::new(pos + tile.window_loc(), tile.window_size()),
-                        )
-                    })
-            });
-            let window = self.layout.windows().find_map(|(_, window)| {
-                (window.core_id() == core_id).then(|| window.window.clone())
-            });
-            window.map(|window| (window, monitor.working_area(), stage))
-        }) else {
-            return false;
-        };
-
-        let Some(card_rect) = self.stage_manager_ui.card_rect(output, core_id) else {
-            return false;
-        };
-        let incoming_size = self
-            .layout
-            .windows()
-            .find_map(|(_, window)| (window.core_id() == core_id).then(|| window.size().to_f64()))
-            .unwrap_or(Size::from((1., 1.)));
-
-        self.layout.activate_window(&window);
-        self.layout.focus_output(output);
-
-        // Let the focus change settle (column scroll, width, ...) before
-        // capturing the destination, so the animation targets where the window
-        // actually ends up rather than its previous/initial position.
-        self.clock.set_complete_instantly(true);
-        self.layout.advance_animations();
         self.layout.update_render_elements(None);
-        self.clock.set_complete_instantly(false);
-
-        let target = self
-            .layout
-            .monitor_for_output(output)
-            .and_then(|monitor| {
-                let workspace = monitor.active_workspace_ref();
-                self.layout
-                    .windows()
-                    .find_map(|(_, mapped)| {
-                        (mapped.core_id() == core_id)
-                            .then(|| workspace.stage_target_rect(&mapped.window))
-                    })
-                    .flatten()
-            })
-            .unwrap_or_else(|| card_rect);
-        // Same sizing source as the rail plan: the window's on-screen rect.
-        let on_screen: Vec<(u64, Size<f64, Logical>)> = self
-            .layout
-            .monitor_for_output(output)
-            .map(|monitor| {
-                let workspace = monitor.active_workspace_ref();
-                self.layout
-                    .stage_manager_windows(output)
-                    .into_iter()
-                    .map(|window| {
-                        let size = workspace
-                            .window_render_rect(&window.window)
-                            .map(|rect| rect.size)
-                            .unwrap_or_else(|| window.size().to_f64());
-                        (window.core_id(), size)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let parked: Vec<(u64, Size<f64, Logical>)> = on_screen
-            .into_iter()
-            .filter(|(id, _)| *id != core_id)
-            .collect();
-
-        if let Some((outgoing, size, from)) = stage {
-            if outgoing != core_id {
-                // Both real windows are hidden while their copies animate.
-                self.layout
-                    .stage_manager_hide(output, [Some(outgoing), Some(core_id)]);
-                self.stage_manager_ui.begin_swap(
-                    output,
-                    area,
-                    (outgoing, size, from),
-                    (core_id, incoming_size, card_rect),
-                    target,
-                    &parked,
-                );
-                self.stage_swap_output = Some(output.clone());
-            }
-        }
         self.queue_redraw_all();
         true
+    }
+
+    fn begin_stage_workspace_flight(
+        &mut self,
+        output: &Output,
+        target: WorkspaceId,
+        incoming_card: Rectangle<f64, Logical>,
+        incoming_angle: f64,
+    ) -> bool {
+        let Some(source) = self
+            .layout
+            .monitor_for_output(output)
+            .map(|monitor| monitor.active_workspace_ref().id())
+        else {
+            return false;
+        };
+        let outgoing = self.layout.stage_manager_workspace_rects(output, source);
+        let previous_cards = self.stage_manager_ui.snapshot_cards(output);
+        if let Some(previous) = self.workspace_swap_output.take() {
+            self.stage_manager_ui.cancel_workspace_swap(&previous);
+            self.layout.clear_stage_hidden(&previous);
+        }
+        if !self
+            .layout
+            .switch_workspace_on_output_instant(output, target)
+        {
+            return false;
+        }
+        self.layout.update_render_elements(None);
+        let incoming = self.layout.stage_manager_workspace_rects(output, target);
+        let plan = self.stage_manager_ui.plan_for_switch(
+            output,
+            &self.layout,
+            self.config.borrow().animations.off,
+        );
+        let (outgoing_card, outgoing_angle) = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .map(|card| (card.geometry, card.angle))
+            .unwrap_or((incoming_card, incoming_angle));
+        let mut hidden: Vec<u64> = outgoing.iter().map(|(id, _)| *id).collect();
+        hidden.extend(incoming.iter().map(|(id, _)| *id));
+        hidden.sort_unstable();
+        hidden.dedup();
+        self.layout.set_stage_hidden(output, &hidden);
+        self.layout.update_render_elements(None);
+        if !self.stage_manager_ui.begin_workspace_swap(
+            output,
+            &outgoing,
+            &incoming,
+            outgoing_card,
+            outgoing_angle,
+            incoming_card,
+            incoming_angle,
+            source.get(),
+            &previous_cards,
+        ) {
+            self.layout.clear_stage_hidden(output);
+            self.layout.update_render_elements(None);
+            self.queue_redraw_all();
+            return true;
+        }
+        self.workspace_swap_output = Some(output.clone());
+        self.queue_redraw_all();
+        true
+    }
+
+    pub fn stage_manager_click(&mut self, output: &Output, pos: Point<f64, Logical>) -> bool {
+        self.stage_manager_click_with_modifiers(output, pos, Modifiers::empty())
+    }
+
+    pub fn stage_manager_click_with_modifiers(
+        &mut self,
+        output: &Output,
+        pos: Point<f64, Logical>,
+        modifiers: Modifiers,
+    ) -> bool {
+        self.stage_manager_workspace_click(output, pos, modifiers)
     }
 
     /// Project only the state needed to compose this output. Scene code cannot

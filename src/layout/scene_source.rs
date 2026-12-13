@@ -434,7 +434,7 @@ impl<W: LayoutElement> Layout<W> {
         });
         let moving = match &self.interactive_move {
             Some(InteractiveMoveState::Moving(moving)) if moving.output == *output => {
-                let zoom = self.interactive_move_zoom();
+                let zoom = self.interactive_move_zoom() * moving.drag_scale();
                 Some(MovingTileScene {
                     tile: moving.tile.scene(),
                     position: moving.tile_render_location(zoom),

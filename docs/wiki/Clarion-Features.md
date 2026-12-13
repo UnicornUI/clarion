@@ -223,16 +223,45 @@ parameters. With animations disabled, overview transitions switch directly betwe
 
 ## Stage Manager
 
-Stage Manager keeps one workspace on screen but only one window on stage. The
-focused window fills the workspace at its real size, and the other windows of
-that workspace wait in a floating rail on the left edge. The rail is hidden
-until the pointer approaches the edge, then slides out with live thumbnails;
-click one to switch windows; the rail animates the switch. Every thumbnail is a
-uniformly scaled copy of the window's on-screen rect, so narrow windows stay
-narrow. When the strip is taller than 70% of the working area it becomes an
-infinite ring: the cards at the top and bottom edges fade out, and the wheel or
-Up/Down scrolls it, wrapping around at either end. Nothing is scaled, no wallpaper or pointer
-coordinates move, and the overview/Expo/spread still present every window.
+Stage Manager is a workspace rail. The floating strip on the left lists the
+output's other workspaces; each card previews all windows in that workspace,
+with their application icons along the lower edge. Click a card to switch to
+that workspace. Its scrolling, Dwindle or floating layout and window positions
+are preserved exactly; no window is minimized and no set is forced into one
+viewport. Drag a window onto a workspace card to move only that window there.
+The drop cancels the drag before re-inserting into the target workspace and
+then stops the tile's move animation: the rail card is the destination, so the
+window must not play a full-size between-workspace flight across the output.
+
+Every workspace thumbnail keeps the workspace's aspect ratio. When the strip is
+taller than 70% of the working area it becomes an infinite ring: the cards at
+the top and bottom edges fade out, and the wheel or Up/Down scrolls it, wrapping
+around at either end. A workspace that remains in the list after losing its last
+window keeps a clickable `+` placeholder; new rail cards fade and slide in from
+the top instead of appearing in place. The rail is hidden until the pointer
+approaches the edge.
+Nothing is scaled, no wallpaper or pointer coordinates move, and the overview,
+Expo and spread still present every window. With Stage Manager on and the
+workspace switch animation set to **工作区滑动**, switching workspaces uses the
+old window-flight semantics at workspace scale: the old workspace's windows
+fold into its rail card while the selected workspace's windows grow from the
+clicked card to their original layout positions. A window folds into the rail
+by drifting slowly toward the slot while shrinking to 120% of the card size;
+the last 30% of the flight moves faster and finishes the remaining 20% shrink.
+Restoring is the reverse: a quick departure and growth from 100% to 120%,
+then a slower approach that grows into the full window. The rail reflows on
+the same clock: the clicked workspace card leaves, the receiving workspace
+card stays hidden until the flight lands, and the remaining cards slide from
+their old slots to their new ones. The receiving card cannot appear ahead of
+the windows that form it. The rail
+settles in the first half of the flight, leaving only the window approaching a
+stationary card in the second half. Switching away from an empty workspace still uses the same flight for
+the target windows. The flight ends at the card's resting angle so the handoff
+to the rail has no final flip, and application icons stay at the rail slot,
+fading in or out instead of travelling with the flying thumbnails. An icon row
+is ordered by application id, not by the currently focused window, and the
+hidden receiving card pre-warms its icon row so the first visible frame already
+has the icons.
 
 Enable it in the settings center's **调度中心** page or with:
 

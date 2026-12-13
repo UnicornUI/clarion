@@ -88,7 +88,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `clarion-*.patch`）、`Cargo.toml` 的 `[patch]` 与 `rev`、以及上面的 third_party 段由
   `python3 -m pytest -q scripts/test_vendor_records.py` 交叉核对（fork 的基线版本、上游 rev、
   patch 涉及的文件是否还在）。改其中任一处先跑它；它失败就说明记录已经落后于代码。
-- 全量测试基线：`clarion-shell` **502 passed / 2 ignored**（2026-12-12 实测；工作区 `cargo test --locked` 为 1212 passed / 198 ignored）。已知顺序相关 flake：
+- 全量测试基线：`clarion-shell` **502 passed / 2 ignored**（2026-12-12 实测；工作区 `cargo test --locked` 为 1197 passed / 198 ignored；台前调度窗口组测试已换成 workspace rail 测试）。已知顺序相关 flake：
   `view::dock_folder_tests::dragging_a_file_over_an_open_folder_magnifies_the_app_under_it`
   在整套并行跑时失败、单独运行通过，未改动的基线同样复现，不要当成新回归。
 - clippy 有既有基线警告（bin 5 条），不要新增；不要为了消警告去改无关代码。
@@ -107,8 +107,15 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   tile、Dock 弹窗（溢出、右键菜单、启动台入口）。Dock 弹窗（应用右键、废纸篓、溢出、
   文件夹、文件夹配置）锚定在**实时图标矩形**上：Dock 每帧把目标槽位（含 magnifier 的
   `lift` 与 reveal `slide`）写进 `ViewState::dock_anchor`，Panel 据此重算 popup/arrow/
-  frost/zoom；弹窗打开的瞬间 Dock 把目标槽位 snap 到最大（Host 同时先写入同一份 max
+  frost/zoom；Dock 主轴端部间距 `end_gap` 只比侧轴 `cross_clearance` 大 3px（48px
+  图标为 19px），不要再恢复成 +6px 的大差值。弹窗打开的瞬间 Dock 把目标槽位 snap 到最大（Host 同时先写入同一份 max
   anchor），打开期间保持最大（真实拖拽目标优先），所以菜单不会在弹出后再被“拽”大。
+  Dock 右键菜单、文件夹列表/网格和溢出抽屉的外圆角统一走
+  `DOCK_MENU_RADIUS`（与 `DESKTOP_MENU_RADIUS` 同源，24px），外层内边距统一
+  `DOCK_MENU_PAD`；溢出抽屉的 placement 也按 `2 * DOCK_MENU_PAD` 计算，不能再硬编码旧内边距。
+  底部箭头不放在卡片中心：点击菜单用 `DOCK_POPUP_ARROW_INSET`（50px）从前缘定位，
+  卡片贴到输出边缘时箭头随卡片滑动；`popup_shape` 的 tail 基座用三次贝塞尔切向接入
+  卡片底边，避免原来的直角台阶。hover 预览仍居中。
   文件夹收回与文件夹动画同帧开始：`⌄` 控件先缩小淡出（同时释放 magnifier pin，slot
   回到正常尺寸），关闭进度约 60% 后文件夹图标再从 0.72 缩放/淡入回 1；网格/列表的弹窗
   同时收缩到 tile 中心消失，而不是停在固定小方块。Dock 与弹层共用 `folder_close` 的起始
@@ -193,7 +200,9 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   为每个输出建 Background layer 的 `wl_shm` surface，输入 region 为空；图片解码后
   写入输出尺寸 buffer，提交后不保留像素。DesktopView 在 Bottom layer 且背景透明，
   所以图标仍在壁纸上；壁纸过渡由这里的 CPU 像素帧完成，首次启动从黑色帧过渡，
-  静态时只保留一张输出尺寸 buffer。
+  静态时只保留一张输出尺寸 buffer。`WallpaperSurface::ready()` 只在所有输出都提交了
+  非过渡帧后才为真；Bar/Dock 必须等这个状态。合成器的 reduced-motion 初始化在输出
+  建立时发送，不能放到 Host Ready 的首个 Dock 帧之后，否则会多一次全屏重绘。
 - `clarion-shell/src/desktop_icons.rs`：随包 PNG 图标（含 PNG 旋转）；`assets/icons/` 是
   随包图标，新增图标要在 `assets/icons/README.md` 补授权说明。
 - `clarion-shell/src/icons.rs`：全 Shell 的图标主题入口。主题选择（GTK/KDE 设置、
@@ -301,20 +310,33 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 ## 窗口排布策略
 
 窗口的几何、焦点和 MRU 由 workspace 持有；排布方式由 `src/layout/presentation.rs`
-的 `Arrangement` 策略表达（内置 `Tiling`、`StageManager`），`WindowPolicy` 同时携带
-当前的 `TilingMode`。`Layout::active_arrangement()` 决定当前策略（overview/Expo/spread 期间临时回到
-`Tiling`；交互移动和拖拽保持当前策略，避免被收集窗口在被拖项目后面重新出现），
-`Layout::window_policy(output)` 组合出完整策略。
+的 `Arrangement` 策略表达，`WindowPolicy` 同时携带当前的 `TilingMode`。台前调度是叠加在
+普通 tiling 上的 workspace rail，不收集、不隐藏任何窗口，所以 `Layout::active_arrangement()`
+始终返回 `Tiling`，`window_policy(output)` 也按当前 workspace 的 tiling 模式工作。
 
-策略回答三个问题：哪些窗口被收集隐藏、被隐藏窗口的旧矩形是否继续吃指针输入、桌面层是否
-接受输入。台前调度和 tiling 下被隐藏的窗口不在屏幕上，所以它们原来的矩形**不能**拦截
-桌面输入；输入命中（`contents_under`）只问策略，不再加台前调度专用分支。新增排布方式时
-扩展 `Arrangement` 和这些策略方法，不要散落 `options.overview.stage_manager.on` 判断。
+Stage Manager 的左侧浮动 rail 是 workspace 列表，不是窗口组列表。
+`Layout::stage_manager_workspaces(output)` 返回每个 workspace 的 id、名称、完整 live window
+列表和该 workspace 的 view size；rail 用 workspace view size 决定卡片宽高比，
+`StageRailCard::members` 是 workspace 内所有窗口，离屏卡片按现有 member fan 规则把它们
+错位层叠成一张 workspace 预览。点击卡片调用 `Layout::switch_workspace_on_output`，
+只切换 workspace，保留该 workspace 原有的 scrolling/Dwindle/floating、窗口位置和焦点。
+把正在拖动的窗口放到 workspace 卡片上调用
+`Layout::move_interactive_window_to_workspace`：先取消原拖动，再把该窗口移到目标
+workspace，其他窗口不动。取消会在原位置提交一次插入，随后 `move_to_workspace` 又做
+between-workspace 位移；必须在移动后 `stop_move_animations()`，否则两段位移叠加成
+窗口越过活动输出、向右上角飞出的单帧。
+
+每张卡左下角的屏幕空间图标行由 `render_app_icons` 绘制，主题缓存 `AppIconCache` 每秒检查
+GTK/KDE 当前图标主题，系统主题切换后无需重启合成器或 Shell 就会重建图标。图标按 app_id
+稳定排序，不能按当前焦点窗口顺序绘制，否则切换 workspace 后图标会重排；接收卡在飞行期间
+隐藏时仍以 0 alpha 保留在 `icon_cards` 里，用于预热图标缓存，落地首帧就能显示。
+workspace 卡片为空时绘制一个可点击的纯色占位，不把空 workspace 从 rail 中隐藏；
+移出唯一窗口后只要该 workspace 仍被保留（例如命名 workspace），rail 显示空 + 卡是预期行为。
+新出现或重新出现的卡片由 `card_entries` 做约 280ms 的顶部淡入/下滑入场，拖拽把窗口移入或移出 workspace 时也适用。
 台前调度 rail 的槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
-宽窗口的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
+宽 workspace 的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
 离屏卡片纹理按静止槽位尺寸（`StageRailCard::texture_size`）渲染；hover 的 `grow` 只放大
-mesh quad，不能让它每帧改变 `rendered_size`。collect/restore/flight 卡片在较大的端点尺寸
-（通常是普通窗口尺寸）渲染一次，再由 mesh 拉伸走完整段动画，不再逐帧重建纹理。
+mesh quad，不能让它每帧改变 `rendered_size`。
 
 ## 依赖注意事项
 
@@ -408,8 +430,22 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   一行色块 + 渐变条，角度/旋转合并为两个圆环拨盘；关闭渐变会写回纯色，渐变记忆保存
   在边框旁的注释中）；布局页含 struts、非活动窗口淡化、工作区/全屏背景色、
   圆角柔和度、可视化预设列宽/窗高（比例/固定像素，可点选编辑、增删）；调度中心含
-  概览风格/缩放/背景色、工作区阴影与窗口增强（弹性窗口/立方体切换/窗口立体展开），
-  不再列出实时工作区/窗口清单。
+  概览风格/缩放/背景色、工作区阴影与窗口增强（弹性窗口/窗口立体展开），
+  不再列出实时工作区/窗口清单；窗口与动效页含“工作区切换动画”下拉
+  （关闭 / 工作区滑动 / Cube 翻转），映射到已有的 workspace-switch 与 cube 配置。
+  “工作区滑动”在台前调度开启时走 workspace 飞行动画：旧 workspace 的窗口收进
+  其 rail 卡片，目标 workspace 的窗口从被点击卡片展开到原布局位置；飞行卡片的角度
+  从舞台姿态过渡到静止 rail 卡片的角度（返程反向），落点与随后绘制的卡片一致；
+  rail 图标只在卡片槽位淡入/淡出，不挂在飞行卡片上移动。收纳不是原地缩放：前 70%
+  时间窗口一边缩小一边慢速移向 rail，缩到卡片尺寸的 120%；最后 30% 时间移动加速，
+  同时只剩 20% 尺寸变化（绝对缩放速度反而变慢）。恢复是反过程：前 30% 快速离开卡片、
+  尺寸从 100% 增至 120%，后 70% 慢速到位并放大到完整窗口。飞行总时长默认 1000ms。
+  rail 卡片同时重排：被点击的 workspace 卡片离场成为 ghost，刚变成非活动的接收卡
+  在飞行期间保持隐藏（不让卡片先于窗口出现），其他卡片在飞行前 50% 完成平移；后 50%
+  只有窗口向静止接收卡收拢，落地后接收卡才显示。outgoing 飞行读取接收卡的最终
+  geometry/angle 作为落点，不会停在一个已经移走的旧位置。
+  空 active workspace 切到有窗口的 workspace 也走飞行（没有 outgoing 时只播放 incoming）。
+  Cube/关闭不变。
 - 窗口布局页含触发角：`gestures.hot-corners` 的四个开关，以及每角可选的
   `top-left-action`/`top-right-action`/`bottom-left-action`/`bottom-right-action`
   （overview、expo、window-spread、launcher、control-center、settings、none；

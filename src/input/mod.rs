@@ -3908,17 +3908,13 @@ impl State {
         };
         let action = output
             .as_ref()
-            .map_or(
-                clarion_config::gestures::HotCornerAction::None,
-                |output| self.clarion.hot_corner_action(output, corner),
-            );
+            .map_or(clarion_config::gestures::HotCornerAction::None, |output| {
+                self.clarion.hot_corner_action(output, corner)
+            });
         self.perform_hot_corner_action(action);
     }
 
-    fn perform_hot_corner_action(
-        &mut self,
-        action: clarion_config::gestures::HotCornerAction,
-    ) {
+    fn perform_hot_corner_action(&mut self, action: clarion_config::gestures::HotCornerAction) {
         use clarion_config::gestures::HotCornerAction;
         match action {
             HotCornerAction::None => {}
@@ -4300,7 +4296,10 @@ impl State {
                 let location = pointer.current_location();
                 if let Some((output, position)) = self.clarion.output_under(location) {
                     let output = output.clone();
-                    if self.clarion.stage_manager_click(&output, position) {
+                    if self
+                        .clarion
+                        .stage_manager_press(&output, position, location, modifiers)
+                    {
                         self.clarion.suppressed_buttons.insert(button_code);
                         return;
                     }
@@ -4625,9 +4624,10 @@ impl State {
                 {
                     let delta = if source == AxisSource::Wheel {
                         match vertical_amount_v120 {
-                            Some(amount) => f64::from(
-                                self.clarion.vertical_wheel_tracker.accumulate(amount),
-                            ) * self.clarion.stage_manager_ui.scroll_step(&output),
+                            Some(amount) => {
+                                f64::from(self.clarion.vertical_wheel_tracker.accumulate(amount))
+                                    * self.clarion.stage_manager_ui.scroll_step(&output)
+                            }
                             // Some backends send only the pixel delta for a wheel.
                             None => event.amount(Axis::Vertical).unwrap_or(0.) * 2.,
                         }

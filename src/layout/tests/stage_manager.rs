@@ -1,254 +1,282 @@
 use super::*;
 
-fn stage_manager_layout(on: bool, windows: usize) -> Layout<TestWindow> {
+fn workspace_cards(layout: &Layout<TestWindow>) -> Vec<StageWorkspaceCard> {
+    let output = layout.outputs().next().unwrap().clone();
+    layout.stage_manager_workspaces(&output)
+}
+
+fn window_ids(layout: &Layout<TestWindow>) -> Vec<u64> {
+    layout
+        .windows()
+        .map(|(_, window)| window.core_id())
+        .collect()
+}
+
+#[test]
+fn workspace_rail_lists_each_workspace_with_its_own_windows() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddNamedWorkspace {
+            ws_name: 1,
+            output_name: Some(1),
+            layout_config: None,
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::CompleteAnimations,
+    ]);
+    let output = layout.outputs().next().unwrap().clone();
+    let window = *layout
+        .active_monitor_ref()
+        .unwrap()
+        .active_workspace_ref()
+        .active_window()
+        .unwrap()
+        .id();
+    let target = layout
+        .stage_manager_workspaces(&output)
+        .iter()
+        .find(|card| !card.active)
+        .unwrap()
+        .id;
+    let target_index = layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .idx_of_ws(target)
+        .unwrap();
+    layout.move_to_workspace(Some(&window), target_index, ActivateWindow::No);
+
+    let cards = workspace_cards(&layout);
+    assert!(cards.len() >= 2, "every workspace is a rail card");
+    let active = cards.iter().find(|card| card.active).unwrap();
+    assert_eq!(active.members.len(), 1);
+    let live = window_ids(&layout);
+    assert!(cards
+        .iter()
+        .flat_map(|card| card.members.iter())
+        .all(|id| live.contains(id)));
+    assert_eq!(
+        cards.iter().flat_map(|card| card.members.iter()).count(),
+        live.len(),
+        "the rail partitions the live windows by workspace"
+    );
+}
+
+#[test]
+fn switching_workspaces_preserves_each_workspaces_layout() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddNamedWorkspace {
+            ws_name: 1,
+            output_name: Some(1),
+            layout_config: None,
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::MoveWindowToWorkspace {
+            window_id: Some(0),
+            workspace_idx: 1,
+        },
+        Op::CompleteAnimations,
+    ]);
+    let output = layout.outputs().next().unwrap().clone();
+    let cards = layout.stage_manager_workspaces(&output);
+    let first_active = cards.iter().find(|card| card.active).unwrap().id;
+    let other = cards.iter().find(|card| !card.active).unwrap().id;
+    let other_mode = layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .active_workspace_ref()
+        .tiling_mode();
+
+    assert!(layout.switch_workspace_on_output(&output, other));
+    assert_eq!(
+        layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .active_workspace_ref()
+            .id(),
+        other
+    );
+    assert!(layout.switch_workspace_on_output(&output, first_active));
+    assert_eq!(
+        layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .active_workspace_ref()
+            .id(),
+        first_active
+    );
+    assert_eq!(
+        layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .active_workspace_ref()
+            .tiling_mode(),
+        other_mode,
+        "switching workspaces must not rewrite the tiling mode"
+    );
+}
+
+#[test]
+fn stage_manager_does_not_collect_or_hide_windows() {
     let mut options = Options::default();
-    options.overview.stage_manager.on = on;
-    let mut ops = vec![Op::AddScaledOutput {
-        id: 1,
-        scale: 1.,
-        layout_config: None,
-    }];
-    for id in 1..=windows {
-        ops.push(Op::AddWindow {
-            params: TestWindowParams::new(id),
-        });
-    }
-    ops.push(Op::CompleteAnimations);
-    check_ops_with_options(options, ops)
+    options.overview.stage_manager.on = true;
+    let layout = check_ops_with_options(
+        options,
+        [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(0),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::CompleteAnimations,
+        ],
+    );
+    let output = layout.outputs().next().unwrap().clone();
+    let policy = layout.window_policy(&output);
+    assert_eq!(policy.arrangement, Arrangement::Tiling);
+    assert!(!policy.collects_hidden_windows());
+    assert!(layout
+        .active_monitor_ref()
+        .unwrap()
+        .stage_hidden()
+        .is_empty());
+    assert_eq!(
+        layout
+            .active_monitor_ref()
+            .unwrap()
+            .active_workspace_ref()
+            .windows()
+            .count(),
+        3,
+        "all three windows stay in the active workspace"
+    );
+    let cards = workspace_cards(&layout);
+    let active = cards.iter().find(|card| card.active).unwrap();
+    assert_eq!(active.members.len(), 3);
 }
 
-fn settle(layout: &mut Layout<TestWindow>, ids: &[usize]) {
-    layout.update_render_elements(None);
-    let mut ops: Vec<Op> = ids.iter().map(|id| Op::Communicate(*id)).collect();
-    ops.push(Op::CompleteAnimations);
-    check_ops_on_layout(layout, ops);
-}
-
-fn active(layout: &Layout<TestWindow>) -> usize {
-    *layout
+#[test]
+fn dragging_a_window_onto_a_workspace_card_moves_only_that_window() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddNamedWorkspace {
+            ws_name: 1,
+            output_name: Some(1),
+            layout_config: None,
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::CompleteAnimations,
+    ]);
+    let output = layout.outputs().next().unwrap().clone();
+    let window = layout
         .active_monitor_ref()
         .unwrap()
         .active_workspace_ref()
         .active_window()
         .unwrap()
         .id()
-}
-
-fn hidden(layout: &Layout<TestWindow>) -> Vec<u64> {
-    let mut ids = layout
-        .active_monitor_ref()
-        .unwrap()
-        .stage_hidden()
-        .to_vec();
-    ids.sort_unstable();
-    ids
-}
-
-fn rail(layout: &Layout<TestWindow>) -> Vec<usize> {
-    let output = layout.outputs().next().unwrap().clone();
-    let mut ids: Vec<_> = layout
-        .stage_manager_windows(&output)
+        .clone();
+    let target = layout
+        .stage_manager_workspaces(&output)
         .iter()
-        .map(|window| *window.id())
-        .collect();
-    ids.sort_unstable();
-    ids
-}
-
-#[test]
-fn the_window_policy_is_the_single_arrangement_decision() {
-    let mut layout = stage_manager_layout(true, 3);
-    settle(&mut layout, &[1, 2, 3]);
-    let output = layout.outputs().next().unwrap().clone();
-    let policy = layout.window_policy(&output);
-    assert_eq!(policy.arrangement, Arrangement::StageManager);
-    assert!(policy.collects_hidden_windows());
-    assert!(!policy.hidden_rects_consume_input());
-    assert!(policy.desktop_accepts_input());
-    assert_eq!(
-        policy.tiling,
-        layout
-            .active_monitor_ref()
-            .unwrap()
-            .active_workspace_ref()
-            .tiling_mode()
-    );
-
-    // Overview temporarily presents the ordinary tiling arrangement.
-    layout.open_overview();
-    layout.update_render_elements(None);
-    assert_eq!(layout.active_arrangement(), Arrangement::Tiling);
-
-    // Switching the arrangement off returns to tiling for good.
-    layout.toggle_stage_manager();
-    layout.update_render_elements(None);
-    assert_eq!(
-        layout.window_policy(&output).arrangement,
-        Arrangement::Tiling
-    );
-    check_ops_on_layout(
-        &mut layout,
-        vec![Op::SwitchTilingMode(Some(
-            clarion_ipc::TilingMode::Dwindle,
-        ))],
-    );
-    assert_eq!(
-        layout.window_policy(&output).tiling,
-        clarion_ipc::TilingMode::Dwindle
-    );
-}
-
-#[test]
-fn stage_manager_collects_every_other_window() {
-    let mut layout = stage_manager_layout(true, 3);
-    settle(&mut layout, &[1, 2, 3]);
-
-    assert_eq!(active(&layout), 3);
-    assert_eq!(rail(&layout), vec![1, 2], "every other window is in the rail");
-    let mon = layout.active_monitor_ref().unwrap();
-    let active_core = mon.active_workspace_ref().active_window().unwrap().core_id();
-    let ids: Vec<u64> = hidden(&layout);
-    assert_eq!(ids.len(), 2);
-    assert!(!ids.contains(&active_core));
-    for id in [1, 2, 3] {
-        assert!(!layout.is_minimized(&id), "window {id} must not be minimized");
+        .find(|card| !card.active)
+        .unwrap()
+        .id;
+    assert!(layout.interactive_move_begin(window.clone(), &output, Point::from((100., 100.))));
+    for step in 1..=5 {
+        assert!(layout.interactive_move_update(
+            &window,
+            Point::from((100., 100.)),
+            output.clone(),
+            Point::from((100. + 100. * step as f64, 100. + 100. * step as f64)),
+        ));
     }
-    // Presentation only: the stage window keeps its layout geometry.
-    let rect = mon
-        .active_workspace_ref()
-        .window_render_rect(&3)
+    assert!(layout.move_interactive_window_to_workspace(&window, target));
+    let target_card = layout
+        .stage_manager_workspaces(&output)
+        .into_iter()
+        .find(|card| card.id == target)
         .unwrap();
-    assert!(rect.size.w > 0. && rect.size.h > 0.);
+    let core_id = layout
+        .windows()
+        .find_map(|(_, candidate)| (candidate.id() == &window).then(|| candidate.core_id()))
+        .unwrap();
+    assert!(target_card.members.contains(&core_id));
+    let moved = layout
+        .workspaces()
+        .flat_map(|(_, _, workspace)| workspace.tiles())
+        .find(|tile| tile.window().id() == &window)
+        .unwrap();
+    assert_eq!(
+        moved.render_offset(),
+        Point::from((0., 0.)),
+        "rail drop must not keep the drag/workspace transition offset"
+    );
+    assert!(
+        !moved.is_moving_between_workspaces(),
+        "rail drop must not draw a full-screen between-workspace flight"
+    );
 }
 
 #[test]
-fn stage_manager_follows_focus_and_keeps_every_window() {
-    let mut layout = stage_manager_layout(true, 4);
-    settle(&mut layout, &[1, 2, 3, 4]);
-    assert_eq!(rail(&layout), vec![1, 2, 3]);
-
-    layout.activate_window(&1);
-    settle(&mut layout, &[1, 2, 3, 4]);
-    assert_eq!(active(&layout), 1);
-    assert_eq!(rail(&layout), vec![2, 3, 4]);
-    for id in [1, 2, 3, 4] {
-        assert!(!layout.is_minimized(&id));
-    }
-
-    layout.activate_window(&4);
-    settle(&mut layout, &[1, 2, 3, 4]);
-    assert_eq!(active(&layout), 4);
-    assert_eq!(rail(&layout), vec![1, 2, 3]);
-}
-
-#[test]
-fn stage_manager_off_leaves_every_window_alone() {
-    let mut layout = stage_manager_layout(false, 3);
-    settle(&mut layout, &[1, 2, 3]);
-    assert!(rail(&layout).is_empty());
-    assert!(hidden(&layout).is_empty());
-    for id in [1, 2, 3] {
-        assert!(!layout.is_minimized(&id));
-    }
-}
-
-#[test]
-fn stage_manager_releases_the_stage_for_overview_and_spread() {
-    let mut layout = stage_manager_layout(true, 3);
-    settle(&mut layout, &[1, 2, 3]);
-    assert_eq!(hidden(&layout).len(), 2);
-
-    layout.toggle_overview();
-    layout.update_render_elements(None);
-    assert!(hidden(&layout).is_empty(), "the overview shows every window");
-    assert!(rail(&layout).is_empty(), "no rail while the overview is open");
-
-    layout.toggle_overview();
-    layout.clock.set_complete_instantly(true);
-    layout.advance_animations();
-    layout.clock.set_complete_instantly(false);
-    settle(&mut layout, &[1, 2, 3]);
-    assert_eq!(hidden(&layout).len(), 2);
-    assert_eq!(rail(&layout), vec![1, 2]);
-}
-
-#[test]
-fn stage_manager_clicked_window_takes_the_stage() {
-    let mut layout = stage_manager_layout(true, 3);
-    settle(&mut layout, &[1, 2, 3]);
-    assert_eq!(active(&layout), 3);
-
-    // Exactly what the rail click handler does.
-    layout.suspend_minimize_animations(true);
-    layout.activate_window(&1);
-    layout.suspend_minimize_animations(false);
-    settle(&mut layout, &[1, 2, 3]);
-
-    assert_eq!(active(&layout), 1, "the clicked window takes the stage");
-    assert_eq!(rail(&layout), vec![2, 3]);
-    let mon = layout.active_monitor_ref().unwrap();
-    let active_core = mon.active_workspace_ref().active_window().unwrap().core_id();
-    assert!(!hidden(&layout).contains(&active_core));
-}
-
-#[test]
-fn stage_manager_collects_dwindle_windows() {
-    let mut options = Options::default();
-    options.overview.stage_manager.on = true;
-    options.layout.auto_stack_new_windows = false;
-    let mut ops = vec![
-        Op::AddScaledOutput {
-            id: 1,
-            scale: 1.,
+fn moving_a_window_to_another_workspace_keeps_both_workspace_models_valid() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddNamedWorkspace {
+            ws_name: 1,
+            output_name: Some(1),
             layout_config: None,
         },
-        Op::SwitchTilingMode(Some(clarion_ipc::TilingMode::Dwindle)),
-    ];
-    for id in 1..=3 {
-        ops.push(Op::AddWindow {
-            params: TestWindowParams::new(id),
-        });
-    }
-    ops.push(Op::CompleteAnimations);
-    let mut layout = check_ops_with_options(options, ops);
-    settle(&mut layout, &[1, 2, 3]);
-
-    let mon = layout.active_monitor_ref().unwrap();
-    let active = mon.active_workspace_ref().active_window().unwrap().core_id();
-    let hidden = mon.stage_hidden();
-    assert_eq!(hidden.len(), 2, "every other dwindle pane is collected");
-    assert!(!hidden.contains(&active));
-    assert_eq!(rail(&layout), vec![1, 2]);
-}
-
-#[test]
-fn stage_manager_keeps_a_floating_window_at_its_own_size() {
-    let mut options = Options::default();
-    options.overview.stage_manager.on = true;
-    let mut ops = vec![Op::AddScaledOutput {
-        id: 1,
-        scale: 1.,
-        layout_config: None,
-    }];
-    for id in 1..=3 {
-        let mut params = TestWindowParams::new(id);
-        params.is_floating = true;
-        ops.push(Op::AddWindow { params });
-    }
-    ops.push(Op::CompleteAnimations);
-    let mut layout = check_ops_with_options(options, ops);
-    settle(&mut layout, &[1, 2, 3]);
-
-    let mon = layout.active_monitor_ref().unwrap();
-    let area = mon.working_area();
-    let active = *mon.active_workspace_ref().active_window().unwrap().id();
-    let rect = mon
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::CompleteAnimations,
+    ]);
+    let output = layout.outputs().next().unwrap().clone();
+    let moved_window = *layout
+        .active_monitor_ref()
+        .unwrap()
         .active_workspace_ref()
-        .window_render_rect(&active)
+        .active_window()
+        .unwrap()
+        .id();
+    let target = layout
+        .stage_manager_workspaces(&output)
+        .iter()
+        .find(|card| !card.active)
+        .unwrap()
+        .id;
+    let target_index = layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .idx_of_ws(target)
         .unwrap();
-    assert!(
-        rect.size.w < area.size.w * 0.9,
-        "the floating window keeps its own size: {rect:?}"
-    );
-    assert_eq!(mon.stage_hidden().len(), 2);
+    layout.move_to_workspace(Some(&moved_window), target_index, ActivateWindow::No);
+    let cards = layout.stage_manager_workspaces(&output);
+    let target_card = cards.iter().find(|card| card.id == target).unwrap();
+    let moved_core = layout
+        .windows()
+        .find_map(|(_, window)| (window.id() == &moved_window).then(|| window.core_id()))
+        .unwrap();
+    assert!(target_card.members.contains(&moved_core));
 }

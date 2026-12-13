@@ -2,7 +2,6 @@ use clarion_config::{Config, Workspace, WorkspaceName};
 
 use super::client::ClientId;
 use super::Fixture;
-use crate::layout::LayoutElement as _;
 use crate::render_helpers::{RenderCtx, RenderTarget};
 use crate::scene::OutputRenderElements;
 

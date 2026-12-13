@@ -2876,19 +2876,6 @@ impl<W: LayoutElement> Workspace<W> {
         })
     }
 
-    /// Stage Manager: keep only the focused window on screen.
-    ///
-    /// Presentation only: no window is resized, moved, maximized or
-    /// minimized. The caller hides the other windows of the workspace.
-    pub fn stage_manager_apply(&mut self) -> bool {
-        false
-    }
-
-    /// Leave the stage. Nothing to undo: geometry was never changed.
-    pub fn stage_manager_clear(&mut self) -> bool {
-        false
-    }
-
     /// Rendered rect of a window in workspace coordinates.
     pub fn window_render_rect(&self, window: &W::Id) -> Option<Rectangle<f64, Logical>> {
         self.tiles_with_render_positions()

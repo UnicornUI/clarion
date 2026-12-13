@@ -173,15 +173,6 @@ pub struct Monitor<W: LayoutElement> {
     /// Output-space rects of those windows, so the desktop underneath does not
     /// take their clicks.
     stage_hidden_rects: Vec<Rectangle<f64, Logical>>,
-    /// Stage Manager config state at the last reconciliation, so the next one
-    /// can tell a switch-on from a steady state.
-    pub(super) stage_manager_on: bool,
-    /// Window on stage and its rendered rect at the last reconciliation. Used
-    /// to start the collect animation from where it was actually visible.
-    pub(super) stage_previous_active: Option<(u64, Rectangle<f64, Logical>)>,
-    /// Windows kept hidden while their release animation grows them back to
-    /// the ordinary layout.
-    pub(super) stage_restoring: Vec<u64>,
 }
 
 #[derive(Debug)]
@@ -461,9 +452,6 @@ impl<W: LayoutElement> Monitor<W> {
             stage_geometry: RefCell::new(None),
             stage_hidden: Vec::new(),
             stage_hidden_rects: Vec::new(),
-            stage_manager_on: options.overview.stage_manager.on,
-            stage_previous_active: None,
-            stage_restoring: Vec::new(),
         }
     }
 
@@ -2076,7 +2064,6 @@ impl<W: LayoutElement> Monitor<W> {
         hit
     }
 
-
     pub fn resize_edges_under(&self, pos_within_output: Point<f64, Logical>) -> Option<ResizeEdge> {
         if self.overview_progress.is_some() {
             return None;
@@ -2701,8 +2688,6 @@ impl<W: LayoutElement> Monitor<W> {
         self.stage_hidden.contains(&core_id)
     }
 
-    /// Hide windows from the ordinary composition while Stage Manager owns
-    /// the workspace.
     pub(in crate::layout) fn set_stage_hidden(
         &mut self,
         hidden: Vec<u64>,
@@ -2714,7 +2699,9 @@ impl<W: LayoutElement> Monitor<W> {
 
     /// Whether a collected window used to occupy this point.
     pub(crate) fn stage_hidden_at(&self, pos: Point<f64, Logical>) -> bool {
-        self.stage_hidden_rects.iter().any(|rect| rect.contains(pos))
+        self.stage_hidden_rects
+            .iter()
+            .any(|rect| rect.contains(pos))
     }
 
     pub fn view_size(&self) -> Size<f64, Logical> {

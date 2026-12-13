@@ -1,6 +1,11 @@
 //! Offscreen card textures and the mesh render path for the Stage Manager
 //! rail.
 
+use clarion_app_catalog::AppCatalog;
+use clarion_config::CornerRadius;
+use clarion_preferences::Preferences;
+use clarion_theme::{configured_icon_theme, icon_theme_exists, variant, IconPolicy, IconResolver};
+use clarion_xdg::Environment;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
@@ -11,7 +16,6 @@ use smithay::backend::renderer::element::utils::{
 use smithay::backend::renderer::element::{Element as _, Id, Kind};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::CommitCounter;
-use clarion_config::CornerRadius;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
 
@@ -19,11 +23,11 @@ use crate::clarion_render_elements;
 use crate::layout::scene_source::WindowLookup;
 use crate::layout::{LayoutElement as _, LayoutElementRenderElement};
 use crate::render_helpers::clipped_surface::ClippedSurfaceRenderElement;
-use crate::render_helpers::mesh::{MeshRenderElement};
+use crate::render_helpers::mesh::MeshRenderElement;
 use crate::render_helpers::offscreen::{NativeOffscreenBuffer, OffscreenBuffer};
 use crate::render_helpers::renderer::ClarionRenderer;
-use crate::render_helpers::vulkan::VulkanTexture;
 use crate::render_helpers::vulkan::native::NativeRenderer;
+use crate::render_helpers::vulkan::VulkanTexture;
 use crate::render_helpers::RenderCtx;
 use crate::window::Mapped;
 
@@ -44,7 +48,162 @@ clarion_render_elements! {
     StageCardElement<R> => {
         Element = RelocateRenderElement<RescaleRenderElement<LayoutElementRenderElement<R>>>,
         Clipped = RelocateRenderElement<RescaleRenderElement<ClippedSurfaceRenderElement<R>>>,
+        Image = MemoryRenderBufferRenderElement<R>,
     }
+}
+
+/// Resolves and rasterises application icons for grouped rail cards. The
+/// compositor owns the rail, so it needs its own icon cache rather than
+/// asking the Shell for thumbnail-sized pixels over IPC.
+#[derive(Debug)]
+pub(super) struct AppIconCache {
+    resolver: Option<IconResolver>,
+    catalog: Option<AppCatalog>,
+    theme: Option<String>,
+    theme_checked: std::time::Instant,
+    badges: std::collections::HashMap<String, Option<(MemoryRenderBuffer, Size<f64, Logical>)>>,
+}
+
+fn effective_icon_theme(environment: &Environment) -> Option<String> {
+    let base = configured_icon_theme(environment)?;
+    // The Shell selects the dark/light variant from its own preference, which
+    // is not always written back to GTK settings when the appearance toggle is
+    // used. Mirror that choice here; a system theme change still changes
+    // `base` and therefore the cache key.
+    let dark = Preferences::load(environment, false)
+        .map(|preferences| preferences.theme != "light")
+        .unwrap_or(true);
+    Some(variant(&base, dark, |name| {
+        icon_theme_exists(environment, name)
+    }))
+}
+
+impl Default for AppIconCache {
+    fn default() -> Self {
+        Self {
+            resolver: None,
+            catalog: None,
+            theme: None,
+            theme_checked: std::time::Instant::now(),
+            badges: std::collections::HashMap::new(),
+        }
+    }
+}
+
+impl AppIconCache {
+    fn refresh_theme_if_needed(&mut self) {
+        // GTK icon themes are selected through files, not a wayland event.
+        // A short TTL avoids reading the settings file every frame while still
+        // picking up a live theme switch without restarting the compositor.
+        if self.theme_checked.elapsed() < std::time::Duration::from_secs(1) {
+            return;
+        }
+        self.theme_checked = std::time::Instant::now();
+        let environment: Environment = std::env::vars().collect();
+        let theme = effective_icon_theme(&environment);
+        if self.theme != theme {
+            self.theme = theme;
+            self.resolver = None;
+            self.badges.clear();
+        }
+    }
+
+    fn resolver(&mut self) -> &mut IconResolver {
+        let environment: Environment = std::env::vars().collect();
+        let theme = self
+            .theme
+            .clone()
+            .or_else(|| effective_icon_theme(&environment))
+            .unwrap_or_else(|| "hicolor".to_owned());
+        self.theme = Some(theme.clone());
+        self.resolver.get_or_insert_with(|| {
+            IconResolver::with_theme(&environment, &theme, IconPolicy::Desktop)
+        })
+    }
+
+    fn badge(&mut self, app_id: &str) -> Option<(&MemoryRenderBuffer, Size<f64, Logical>)> {
+        self.refresh_theme_if_needed();
+        if app_id.is_empty() {
+            return None;
+        }
+        if !self.badges.contains_key(app_id) {
+            let name = app_id.strip_suffix(".desktop").unwrap_or(app_id);
+            let mut path = self.resolver().resolve(name, 64);
+            if path.is_none() {
+                let environment: Environment = std::env::vars().collect();
+                let catalog = self
+                    .catalog
+                    .get_or_insert_with(|| AppCatalog::load(&environment).unwrap_or_default());
+                if let Some(icon_name) = catalog.icon_name_for_window(app_id) {
+                    let icon_name = icon_name.to_owned();
+                    path = self.resolver().resolve(&icon_name, 64);
+                }
+            }
+            let badge = path.as_deref().and_then(rasterize_icon);
+            self.badges.insert(app_id.to_owned(), badge);
+        }
+        self.badges
+            .get(app_id)
+            .and_then(|badge| badge.as_ref().map(|(buffer, size)| (buffer, *size)))
+    }
+}
+
+fn rasterize_icon(path: &std::path::Path) -> Option<(MemoryRenderBuffer, Size<f64, Logical>)> {
+    let bytes = std::fs::read(path).ok()?;
+    let (rgba, width, height, premultiplied) = if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+    {
+        let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default()).ok()?;
+        let width = tree.size().width().max(1.);
+        let height = tree.size().height().max(1.);
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(64, 64)?;
+        let scale = (64. / width).min(64. / height);
+        let offset_x = (64. - width * scale) / 2.;
+        let offset_y = (64. - height * scale) / 2.;
+        let transform = resvg::tiny_skia::Transform::from_scale(scale, scale)
+            .post_translate(offset_x, offset_y);
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
+        (pixmap.data().to_vec(), 64, 64, true)
+    } else {
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().ok()?;
+        let mut rgba = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut rgba).ok()?;
+        if info.color_type != png::ColorType::Rgba {
+            return None;
+        }
+        rgba.truncate(info.buffer_size());
+        (rgba, info.width, info.height, false)
+    };
+    let mut bgra = Vec::with_capacity(rgba.len());
+    for pixel in rgba.chunks_exact(4) {
+        let alpha = u32::from(pixel[3]);
+        let premultiply = |channel: u8| {
+            if premultiplied {
+                channel
+            } else {
+                ((u32::from(channel) * alpha) / 255) as u8
+            }
+        };
+        bgra.extend_from_slice(&[
+            premultiply(pixel[2]),
+            premultiply(pixel[1]),
+            premultiply(pixel[0]),
+            pixel[3],
+        ]);
+    }
+    Some((
+        MemoryRenderBuffer::from_slice(
+            &bgra,
+            Fourcc::Argb8888,
+            (width as i32, height as i32),
+            1,
+            Transform::Normal,
+            None,
+        ),
+        Size::from((f64::from(width), f64::from(height))),
+    ))
 }
 
 /// Persistent offscreen card texture: the window content + rounded clip is
@@ -64,6 +223,8 @@ pub(super) struct CardTexture {
     pub(super) rendered_at: Option<std::time::Instant>,
     pub(super) rendered_size: Option<Size<f64, Logical>>,
     pub(super) rendered_scale: Option<f64>,
+    pub(super) rendered_members: Option<Vec<u64>>,
+    pub(super) rendered_drop_target: Option<bool>,
 }
 
 impl StageManagerUi {
@@ -84,7 +245,7 @@ impl StageManagerUi {
         // The close badge is upright in screen space and must sit above the
         // affine card mesh. Scene passes are front-to-back, so it is pushed
         // before the cards.
-        self.render_close_buttons(plan, output_scale, &mut ctx, push);
+        self.render_app_icons(plan, output_scale, windows, &mut ctx, push);
         let mut meshed = false;
         if let Some(mut gles) = ctx.as_gles() {
             if MeshRenderElement::is_available(gles.renderer) {
@@ -104,47 +265,68 @@ impl StageManagerUi {
         }
     }
 
-    /// Draw the hovered card's close badge above the mesh. The glyph is
-    /// pre-rasterised once per physical edge length.
-    fn render_close_buttons<R: ClarionRenderer>(
+    fn render_app_icons<R: ClarionRenderer>(
         &self,
         plan: &StageRailPlan,
         output_scale: f64,
+        windows: &dyn WindowLookup<Mapped>,
         ctx: &mut RenderCtx<'_, R>,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
-        for card in &plan.cards {
-            let Some(close) = card.close else {
-                continue;
-            };
-            let alpha = plan.alpha * card.alpha * close.alpha;
-            if alpha <= 0.01 {
+        let mut icons = self.app_icons.borrow_mut();
+        for card in &plan.icon_cards {
+            let mut app_ids: Vec<String> = Vec::new();
+            for core_id in &card.members {
+                let Some(window) = windows.window(*core_id) else {
+                    continue;
+                };
+                let app_id = window.session_identity().0;
+                if !app_id.is_empty() && !app_ids.contains(&app_id) {
+                    app_ids.push(app_id);
+                }
+            }
+            if app_ids.is_empty() {
                 continue;
             }
-            let size = self.tuning.close_button_size;
-            let px = (size * output_scale).round().max(8.) as i32;
-            let buffer = {
-                let mut cache = self.close_buttons.borrow_mut();
-                cache
-                    .entry(px)
-                    .or_insert_with(|| close_button_buffer(px))
-                    .clone()
-            };
-            let location = close.rect.loc.to_physical_precise_round(output_scale);
-            let src = Rectangle::from_size(Size::from((f64::from(px), f64::from(px))));
-            let glyph_size = Size::from((size.round() as i32, size.round() as i32));
-            match MemoryRenderBufferRenderElement::from_buffer(
-                ctx.renderer,
-                location,
-                &buffer,
-                Some(alpha),
-                Some(src),
-                Some(glyph_size),
-                Kind::Unspecified,
-            ) {
-                Ok(element) => push(StageRailRenderElement::Button(element)),
-                Err(error) => {
-                    tracing::warn!("stage card close button import failed: {error:?}");
+            // Focus order changes when a workspace is activated; a stable
+            // identity order keeps the icon row from reshuffling on click.
+            app_ids.sort_unstable();
+            if card.alpha <= 0.01 {
+                // Resolve and rasterize now, while the card is still hidden, so
+                // the first visible frame after the flight has its icons ready.
+                for app_id in &app_ids {
+                    let _ = icons.badge(app_id);
+                }
+                continue;
+            }
+            let icon_size = (card.geometry.size.h * 0.24).clamp(24., 48.);
+            let step = icon_size * 0.86;
+            // Icons sit partly outside the lower-left corner. For a group they
+            // form one left-to-right overlapping row, matching the rail's
+            // stacked-window identity instead of repeating an icon on every
+            // member thumbnail.
+            let start_x = card.geometry.loc.x - icon_size * 0.30;
+            let y = card.geometry.loc.y + card.geometry.size.h - icon_size * 0.64;
+            for (index, app_id) in app_ids.iter().enumerate().rev() {
+                let Some((buffer, source)) = icons.badge(app_id) else {
+                    continue;
+                };
+                let location = Point::<f64, smithay::utils::Physical>::from((
+                    (start_x + step * index as f64) * output_scale,
+                    y * output_scale,
+                ));
+                let glyph = Size::from((icon_size.round() as i32, icon_size.round() as i32));
+                let alpha = plan.alpha * card.alpha;
+                if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
+                    ctx.renderer,
+                    location,
+                    buffer,
+                    Some(alpha),
+                    Some(Rectangle::from_size(source)),
+                    Some(glyph),
+                    Kind::Unspecified,
+                ) {
+                    push(StageRailRenderElement::Button(element));
                 }
             }
         }
@@ -159,9 +341,6 @@ impl StageManagerUi {
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
         for card in &plan.cards {
-            let Some(mapped) = windows.window(card.core_id) else {
-                continue;
-            };
             let Some((area, vertices)) = card_mesh_area(card, self.tuning.shear) else {
                 continue;
             };
@@ -177,6 +356,8 @@ impl StageManagerUi {
             let stale = texture.last_gles.is_none()
                 || texture.rendered_size != Some(slot)
                 || texture.rendered_scale != Some(output_scale)
+                || texture.rendered_members.as_deref() != Some(card.members.as_slice())
+                || texture.rendered_drop_target != Some(card.drop_target)
                 || (plan.refresh_textures
                     && texture.rendered_at.is_none_or(|at| {
                         at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
@@ -184,17 +365,20 @@ impl StageManagerUi {
             if stale {
                 let elements = collect_card_elements(
                     ctx,
-                    mapped,
+                    &card.members,
+                    windows,
                     slot,
                     output_scale,
                     self.tuning.radius,
+                    card.drop_target,
                 );
                 if elements.is_empty() {
                     continue;
                 }
-                let rendered = texture
-                    .gles
-                    .render(ctx.renderer, Scale::from(output_scale), &elements);
+                let rendered =
+                    texture
+                        .gles
+                        .render(ctx.renderer, Scale::from(output_scale), &elements);
                 let (rendered, _sync, _data) = match rendered {
                     Ok(rendered) => rendered,
                     Err(error) => {
@@ -206,6 +390,8 @@ impl StageManagerUi {
                 texture.rendered_at = Some(std::time::Instant::now());
                 texture.rendered_size = Some(slot);
                 texture.rendered_scale = Some(output_scale);
+                texture.rendered_members = Some(card.members.clone());
+                texture.rendered_drop_target = Some(card.drop_target);
                 texture.commit.increment();
             }
             let Some((texture_id, src)) = &texture.last_gles else {
@@ -233,9 +419,6 @@ impl StageManagerUi {
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
         for card in &plan.cards {
-            let Some(mapped) = windows.window(card.core_id) else {
-                continue;
-            };
             let Some((area, vertices)) = card_mesh_area(card, self.tuning.shear) else {
                 continue;
             };
@@ -251,6 +434,8 @@ impl StageManagerUi {
             let stale = texture.last_native.is_none()
                 || texture.rendered_size != Some(slot)
                 || texture.rendered_scale != Some(output_scale)
+                || texture.rendered_members.as_deref() != Some(card.members.as_slice())
+                || texture.rendered_drop_target != Some(card.drop_target)
                 || (plan.refresh_textures
                     && texture.rendered_at.is_none_or(|at| {
                         at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
@@ -258,17 +443,20 @@ impl StageManagerUi {
             if stale {
                 let elements = collect_card_elements(
                     ctx,
-                    mapped,
+                    &card.members,
+                    windows,
                     slot,
                     output_scale,
                     self.tuning.radius,
+                    card.drop_target,
                 );
                 if elements.is_empty() {
                     continue;
                 }
-                let rendered = texture
-                    .native
-                    .render(ctx.renderer, Scale::from(output_scale), &elements);
+                let rendered =
+                    texture
+                        .native
+                        .render(ctx.renderer, Scale::from(output_scale), &elements);
                 let (rendered, _sync, geometry, _states, _commit) = match rendered {
                     Ok(rendered) => rendered,
                     Err(error) => {
@@ -276,29 +464,28 @@ impl StageManagerUi {
                         continue;
                     }
                 };
-                let used =
-                    Size::from((f64::from(geometry.size.w), f64::from(geometry.size.h)));
+                let used = Size::from((f64::from(geometry.size.w), f64::from(geometry.size.h)));
                 texture.last_native = Some((rendered, used));
                 texture.rendered_at = Some(std::time::Instant::now());
                 texture.rendered_size = Some(slot);
                 texture.rendered_scale = Some(output_scale);
+                texture.rendered_members = Some(card.members.clone());
+                texture.rendered_drop_target = Some(card.drop_target);
                 texture.commit.increment();
             }
             let Some((texture_id, used)) = &texture.last_native else {
                 continue;
             };
-            push(StageRailRenderElement::Mesh(
-                MeshRenderElement::new_vulkan(
-                    texture.id.clone(),
-                    texture.commit,
-                    texture_id.clone(),
-                    *used,
-                    area,
-                    vertices,
-                    plan.alpha * card.alpha,
-                    Kind::Unspecified,
-                ),
-            ));
+            push(StageRailRenderElement::Mesh(MeshRenderElement::new_vulkan(
+                texture.id.clone(),
+                texture.commit,
+                texture_id.clone(),
+                *used,
+                area,
+                vertices,
+                plan.alpha * card.alpha,
+                Kind::Unspecified,
+            )));
         }
     }
 
@@ -312,7 +499,10 @@ impl StageManagerUi {
     ) {
         let clip_shader = ClippedSurfaceRenderElement::clip_program(ctx.renderer);
         for card in &plan.cards {
-            let Some(mapped) = windows.window(card.core_id) else {
+            let Some(core_id) = card.members.first().copied() else {
+                continue;
+            };
+            let Some(mapped) = windows.window(core_id) else {
                 continue;
             };
             let size = mapped.size().to_f64();
@@ -329,12 +519,11 @@ impl StageManagerUi {
             let fit = (geo.size.w / size.w).min(geo.size.h / size.h).max(0.01);
             let thumb = Scale::from(fit * flat);
             let content: Size<f64, Logical> = Size::from((size.w * thumb.x, size.h * thumb.y));
-            let offset = Point::from((
-                (geo.size.w - content.w) / 2.,
-                (geo.size.h - content.h) / 2.,
-            ));
+            let offset =
+                Point::from(((geo.size.w - content.w) / 2., (geo.size.h - content.h) / 2.));
             let window_geo = Rectangle::from_size(size);
-            let radius = CornerRadius::from((self.tuning.radius / thumb.y.max(f64::EPSILON)) as f32);
+            let radius =
+                CornerRadius::from((self.tuning.radius / thumb.y.max(f64::EPSILON)) as f32);
             let location = (geo.loc + offset).to_physical_precise_round(output_scale);
             mapped.render_normal(
                 ctx.r(),
@@ -396,11 +585,7 @@ impl StageManagerUi {
                             thumb,
                         );
                         push(StageRailRenderElement::Thumbnail(
-                            RelocateRenderElement::from_element(
-                                elem,
-                                location,
-                                Relocate::Relative,
-                            ),
+                            RelocateRenderElement::from_element(elem, location, Relocate::Relative),
                         ));
                     }
                 },
@@ -422,32 +607,251 @@ impl StageManagerUi {
                 rendered_at: None,
                 rendered_size: None,
                 rendered_scale: None,
+                rendered_members: None,
+                rendered_drop_target: None,
             });
         }
     }
-
 }
 
 /// Collect the card content scaled to the card size, clipped to rounded
 /// corners, for an offscreen render.
 fn collect_card_elements<R: ClarionRenderer>(
     ctx: &mut RenderCtx<'_, R>,
+    members: &[u64],
+    windows: &dyn WindowLookup<Mapped>,
+    slot: Size<f64, Logical>,
+    output_scale: f64,
+    corner_radius: f64,
+    drop_target: bool,
+) -> Vec<StageCardElement<R>> {
+    if slot.w < 1. || slot.h < 1. {
+        return Vec::new();
+    }
+    if members.is_empty() {
+        return card_overlay_element(ctx, slot, output_scale, corner_radius, true, drop_target)
+            .into_iter()
+            .collect();
+    }
+    if members.len() == 1 {
+        let Some(mapped) = windows.window(members[0]) else {
+            return Vec::new();
+        };
+        let mut elements = collect_one_card_element(
+            ctx,
+            mapped,
+            slot,
+            output_scale,
+            corner_radius,
+            Point::<i32, smithay::utils::Physical>::from((0, 0)),
+        );
+        if drop_target {
+            elements.extend(card_overlay_element(
+                ctx,
+                slot,
+                output_scale,
+                corner_radius,
+                false,
+                true,
+            ));
+        }
+        return elements;
+    }
+
+    // A grouped card fans its member thumbnails like a hand of cards: every
+    // member keeps a full thumbnail but each one is offset a little, so the
+    // set reads as one stack instead of a grid. Later members sit on top.
+    let count = members.len() as f64;
+    let card = Size::from((slot.w * 0.92, slot.h * 0.92));
+    if card.w < 1. || card.h < 1. {
+        return Vec::new();
+    }
+    let step_x = ((slot.w - card.w) / (count - 1.).max(1.)).min(card.w * 0.12);
+    let step_y = ((slot.h - card.h) / (count - 1.).max(1.)).min(card.h * 0.18);
+    let start_x = (slot.w - card.w - step_x * (count - 1.)) / 2.;
+    let start_y = (slot.h - card.h - step_y * (count - 1.)) / 2.;
+    let mut elements = Vec::new();
+    for (index, core_id) in members.iter().copied().enumerate() {
+        let Some(mapped) = windows.window(core_id) else {
+            continue;
+        };
+        let base = Point::<i32, smithay::utils::Physical>::from((
+            ((start_x + index as f64 * step_x) * output_scale).round() as i32,
+            ((start_y + index as f64 * step_y) * output_scale).round() as i32,
+        ));
+        elements.extend(collect_one_card_element(
+            ctx,
+            mapped,
+            card,
+            output_scale,
+            corner_radius,
+            base,
+        ));
+    }
+    if drop_target {
+        elements.extend(card_overlay_element(
+            ctx,
+            slot,
+            output_scale,
+            corner_radius,
+            false,
+            true,
+        ));
+    }
+    elements
+}
+
+fn card_overlay_element<R: ClarionRenderer>(
+    ctx: &mut RenderCtx<'_, R>,
+    slot: Size<f64, Logical>,
+    output_scale: f64,
+    corner_radius: f64,
+    empty: bool,
+    drop_target: bool,
+) -> Option<StageCardElement<R>> {
+    let px_w = (slot.w * output_scale).round().max(1.) as usize;
+    let px_h = (slot.h * output_scale).round().max(1.) as usize;
+    let radius = (corner_radius * output_scale).clamp(0., px_w.min(px_h) as f64 / 2.);
+    let bytes = card_overlay_pixels(px_w, px_h, radius, output_scale, empty, drop_target);
+    let buffer = MemoryRenderBuffer::from_slice(
+        &bytes,
+        Fourcc::Argb8888,
+        (px_w as i32, px_h as i32),
+        1,
+        Transform::Normal,
+        None,
+    );
+    let src = Rectangle::from_size(Size::from((px_w as f64, px_h as f64)));
+    MemoryRenderBufferRenderElement::from_buffer(
+        ctx.renderer,
+        Point::<f64, smithay::utils::Physical>::from((0., 0.)),
+        &buffer,
+        Some(1.),
+        Some(src),
+        Some(Size::from((slot.w.round() as i32, slot.h.round() as i32))),
+        Kind::Unspecified,
+    )
+    .ok()
+    .map(StageCardElement::Image)
+}
+
+pub(super) fn card_overlay_pixels(
+    width: usize,
+    height: usize,
+    radius: f64,
+    scale: f64,
+    empty: bool,
+    drop_target: bool,
+) -> Vec<u8> {
+    let width_f = width as f64;
+    let height_f = height as f64;
+    let border = (1.5 * scale).max(1.);
+    let fill_color = if drop_target {
+        [0.18, 0.38, 0.72]
+    } else {
+        [0.10, 0.11, 0.14]
+    };
+    let fill_alpha = if drop_target {
+        0.10
+    } else if empty {
+        0.34
+    } else {
+        0.
+    };
+    let border_color = if drop_target {
+        [0.38, 0.72, 1.0]
+    } else {
+        [0.90, 0.90, 0.95]
+    };
+    let border_alpha = if drop_target {
+        0.95
+    } else if empty {
+        0.28
+    } else {
+        0.
+    };
+    let plus_alpha = if empty { 0.80 } else { 0. };
+    let center_x = width_f / 2.;
+    let center_y = height_f / 2.;
+    let plus_arm = width_f.min(height_f) * 0.13;
+    let plus_stroke = (width_f.min(height_f) * 0.035).max(1.5);
+    let mut bytes = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let px = x as f64 + 0.5;
+            let py = y as f64 + 0.5;
+            let outer = rounded_rect_coverage(px, py, width_f, height_f, radius);
+            let inner = rounded_rect_coverage(
+                px,
+                py,
+                (width_f - border * 2.).max(1.),
+                (height_f - border * 2.).max(1.),
+                (radius - border).max(0.),
+            );
+            let mut out = [0_f32; 4];
+            if fill_alpha > 0. {
+                over(&mut out, fill_color, outer * fill_alpha);
+            }
+            if border_alpha > 0. {
+                over(
+                    &mut out,
+                    border_color,
+                    (outer - inner).max(0.) * border_alpha,
+                );
+            }
+            if plus_alpha > 0. {
+                let plus = ((px - center_x).abs() <= plus_arm
+                    && (py - center_y).abs() <= plus_stroke / 2.)
+                    || ((py - center_y).abs() <= plus_arm
+                        && (px - center_x).abs() <= plus_stroke / 2.);
+                if plus {
+                    over(&mut out, [1., 1., 1.], plus_alpha);
+                }
+            }
+            let alpha = (out[3] * 255.).round().clamp(0., 255.) as u8;
+            let channel = |value: f32| (value * 255.).round().clamp(0., 255.) as u8;
+            bytes.extend_from_slice(&[channel(out[2]), channel(out[1]), channel(out[0]), alpha]);
+        }
+    }
+    bytes
+}
+
+fn rounded_rect_coverage(x: f64, y: f64, width: f64, height: f64, radius: f64) -> f32 {
+    let radius = radius.min(width / 2.).min(height / 2.);
+    let qx = (x - width / 2.).abs() - (width / 2. - radius);
+    let qy = (y - height / 2.).abs() - (height / 2. - radius);
+    let outside = (qx.max(0.).powi(2) + qy.max(0.).powi(2)).sqrt();
+    let distance = outside + qx.max(qy).min(0.) - radius;
+    (-distance + 0.5).clamp(0., 1.) as f32
+}
+
+fn over(out: &mut [f32; 4], color: [f32; 3], alpha: f32) {
+    let alpha = alpha.clamp(0., 1.);
+    let inverse = 1. - alpha;
+    out[0] = color[0] * alpha + out[0] * inverse;
+    out[1] = color[1] * alpha + out[1] * inverse;
+    out[2] = color[2] * alpha + out[2] * inverse;
+    out[3] = alpha + out[3] * inverse;
+}
+
+fn collect_one_card_element<R: ClarionRenderer>(
+    ctx: &mut RenderCtx<'_, R>,
     mapped: &Mapped,
     slot: Size<f64, Logical>,
     output_scale: f64,
     corner_radius: f64,
+    base: Point<i32, smithay::utils::Physical>,
 ) -> Vec<StageCardElement<R>> {
     let size = mapped.size().to_f64();
     if size.w < 1. || size.h < 1. || slot.w < 1. || slot.h < 1. {
         return Vec::new();
     }
-    // The card is the window at a common scale, so the content fills it.
     let fit = (slot.w / size.w).min(slot.h / size.h).max(0.01);
     let thumb = Scale::from(fit);
     let content: Size<f64, Logical> = Size::from((size.w * fit, size.h * fit));
     let offset = Point::from((
-        ((slot.w - content.w) / 2.).round() as i32,
-        ((slot.h - content.h) / 2.).round() as i32,
+        (((slot.w - content.w) / 2.) * output_scale).round() as i32 + base.x,
+        (((slot.h - content.h) / 2.) * output_scale).round() as i32 + base.y,
     ));
     let window_geo = Rectangle::from_size(size);
     let radius = CornerRadius::from((corner_radius / fit.max(f64::EPSILON)) as f32);
@@ -483,11 +887,7 @@ fn collect_card_elements<R: ClarionRenderer>(
                             thumb,
                         );
                         elements.push(StageCardElement::Clipped(
-                            RelocateRenderElement::from_element(
-                                elem,
-                                offset,
-                                Relocate::Relative,
-                            ),
+                            RelocateRenderElement::from_element(elem, offset, Relocate::Relative),
                         ));
                     }
                     None => {
@@ -497,11 +897,7 @@ fn collect_card_elements<R: ClarionRenderer>(
                             thumb,
                         );
                         elements.push(StageCardElement::Element(
-                            RelocateRenderElement::from_element(
-                                elem,
-                                offset,
-                                Relocate::Relative,
-                            ),
+                            RelocateRenderElement::from_element(elem, offset, Relocate::Relative),
                         ));
                     }
                 }
@@ -519,76 +915,4 @@ fn collect_card_elements<R: ClarionRenderer>(
         },
     );
     elements
-}
-
-
-/// Rasterise the close badge: a translucent dark disc with a white cross.
-///
-/// The bytes are premultiplied BGRA, matching `Fourcc::Argb8888` in memory.
-pub(super) fn close_button_image(px: i32) -> Vec<u8> {
-    let px = px.max(8);
-    let size = px as f64;
-    let centre = size / 2.;
-    let radius = centre - 0.75;
-    let arm = radius * 0.44;
-    let half_stroke = (size * 0.05).max(0.9);
-    let diagonal = std::f64::consts::FRAC_1_SQRT_2;
-    let (x0, y0) = (centre - arm * diagonal, centre - arm * diagonal);
-    let (x1, y1) = (centre + arm * diagonal, centre + arm * diagonal);
-    let (x2, y2) = (centre + arm * diagonal, centre - arm * diagonal);
-    let (x3, y3) = (centre - arm * diagonal, centre + arm * diagonal);
-    let disc = (0.10_f64, 0.10, 0.12);
-    let disc_alpha = 0.5;
-    let cross = (1.0_f64, 1.0, 1.0);
-    let cross_alpha = 0.95;
-
-    let mut pixels = Vec::with_capacity((px * px * 4) as usize);
-    for y in 0..px {
-        for x in 0..px {
-            let sx = f64::from(x) + 0.5;
-            let sy = f64::from(y) + 0.5;
-            let dist = ((sx - centre).powi(2) + (sy - centre).powi(2)).sqrt();
-            let a_disc = (radius - dist + 0.5).clamp(0., 1.) * disc_alpha;
-            let a_cross = (half_stroke + 0.5
-                - segment_distance(sx, sy, x0, y0, x1, y1)
-                    .min(segment_distance(sx, sy, x2, y2, x3, y3)))
-            .clamp(0., 1.)
-                * cross_alpha;
-            // Source-over: the cross sits on top of the disc.
-            let a = a_cross + a_disc * (1. - a_cross);
-            let channel = |base: f64, over: f64| {
-                (((over * a_cross + base * a_disc * (1. - a_cross)) * 255.).round()
-                    .clamp(0., 255.)) as u8
-            };
-            let b = channel(disc.2, cross.2);
-            let g = channel(disc.1, cross.1);
-            let r = channel(disc.0, cross.0);
-            pixels.extend_from_slice(&[b, g, r, (a * 255.).round().clamp(0., 255.) as u8]);
-        }
-    }
-    pixels
-}
-
-fn close_button_buffer(px: i32) -> MemoryRenderBuffer {
-    MemoryRenderBuffer::from_slice(
-        &close_button_image(px),
-        Fourcc::Argb8888,
-        (px, px),
-        1,
-        Transform::Normal,
-        None,
-    )
-}
-
-/// Distance from `(px, py)` to the segment `(ax, ay)..(bx, by)`.
-fn segment_distance(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
-    let (dx, dy) = (bx - ax, by - ay);
-    let length_sq = dx * dx + dy * dy;
-    let t = if length_sq <= f64::EPSILON {
-        0.
-    } else {
-        (((px - ax) * dx + (py - ay) * dy) / length_sq).clamp(0., 1.)
-    };
-    let (cx, cy) = (ax + dx * t, ay + dy * t);
-    ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
 }

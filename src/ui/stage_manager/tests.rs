@@ -1,4 +1,4 @@
-use smithay::utils::{Logical, Rectangle, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use super::rail::{rail_geometry, RailGeometry};
 use super::*;
@@ -9,6 +9,82 @@ fn tuning() -> StageRailTuning {
 
 fn area(height: f64) -> Rectangle<f64, Logical> {
     Rectangle::from_size(Size::from((1280., height)))
+}
+
+#[test]
+fn an_outgoing_flight_slows_then_accelerates_into_the_rail() {
+    let flight = WorkspaceFlight {
+        core_id: 1,
+        from: Rectangle::new(Point::from((100., 100.)), size(100., 80.)),
+        to: Rectangle::new(Point::from((20., 240.)), size(20., 16.)),
+        from_angle: 0.,
+        to_angle: -0.6,
+        incoming: false,
+        workspace: Some(1),
+    };
+    let (start, _) = flight_pose(&flight, 0.);
+    assert_eq!(start, flight.from);
+
+    let (threshold, angle) = flight_pose(&flight, WORKSPACE_FLIGHT_PHASE);
+    assert!((threshold.size.w - flight.to.size.w * WORKSPACE_FLIGHT_OVERSHOOT).abs() < 0.01);
+    assert!((threshold.size.h - flight.to.size.h * WORKSPACE_FLIGHT_OVERSHOOT).abs() < 0.01);
+    let expected =
+        flight.from.loc + (flight.to.loc - flight.from.loc).upscale(WORKSPACE_FLIGHT_PHASE.powi(3));
+    assert!((threshold.loc.x - expected.x).abs() < 0.01);
+    assert!((threshold.loc.y - expected.y).abs() < 0.01);
+    assert!((angle + 0.6 * WORKSPACE_FLIGHT_PHASE.powi(3)).abs() < 0.01);
+
+    let slow_speed = WORKSPACE_FLIGHT_PHASE.powi(3) / WORKSPACE_FLIGHT_PHASE;
+    let fast_speed = (1. - WORKSPACE_FLIGHT_PHASE.powi(3)) / (1. - WORKSPACE_FLIGHT_PHASE);
+    assert!(
+        fast_speed > slow_speed * 2.,
+        "the final approach accelerates"
+    );
+    let slow_shrink = (flight.from.size.w - flight.to.size.w * WORKSPACE_FLIGHT_OVERSHOOT)
+        / WORKSPACE_FLIGHT_PHASE;
+    let fast_shrink = (flight.to.size.w * WORKSPACE_FLIGHT_OVERSHOOT - flight.to.size.w)
+        / (1. - WORKSPACE_FLIGHT_PHASE);
+    assert!(
+        fast_shrink < slow_shrink,
+        "the last 20% shrinks more slowly"
+    );
+
+    let (end, end_angle) = flight_pose(&flight, 1.);
+    assert_eq!(end.loc, flight.to.loc);
+    assert_eq!(end.size, flight.to.size);
+    assert!((end_angle - flight.to_angle).abs() < 0.01);
+}
+
+#[test]
+fn an_incoming_flight_moves_fast_before_growing_on_arrival() {
+    let flight = WorkspaceFlight {
+        core_id: 2,
+        from: Rectangle::new(Point::from((20., 240.)), size(20., 16.)),
+        to: Rectangle::new(Point::from((100., 100.)), size(100., 80.)),
+        from_angle: -0.6,
+        to_angle: 0.,
+        incoming: true,
+        workspace: None,
+    };
+    let (start, start_angle) = flight_pose(&flight, 0.);
+    assert_eq!(start, flight.from);
+    assert!((start_angle - flight.from_angle).abs() < 0.01);
+
+    let (threshold, angle) = flight_pose(&flight, 1. - WORKSPACE_FLIGHT_PHASE);
+    assert!((threshold.size.w - flight.from.size.w * WORKSPACE_FLIGHT_OVERSHOOT).abs() < 0.01);
+    assert!((threshold.size.h - flight.from.size.h * WORKSPACE_FLIGHT_OVERSHOOT).abs() < 0.01);
+    assert!(angle.abs() > 0.01, "the card is already moving upright");
+
+    let fast_speed = (1. - (1. - WORKSPACE_FLIGHT_PHASE).powi(3)) / (1. - WORKSPACE_FLIGHT_PHASE);
+    let slow_speed = (1. - WORKSPACE_FLIGHT_PHASE).powi(3) / WORKSPACE_FLIGHT_PHASE;
+    assert!(
+        fast_speed > slow_speed * 2.,
+        "the restore moves first, then settles"
+    );
+
+    let (end, end_angle) = flight_pose(&flight, 1.);
+    assert_eq!(end, flight.to);
+    assert!((end_angle - flight.to_angle).abs() < 0.01);
 }
 
 fn size(w: f64, h: f64) -> Size<f64, Logical> {
@@ -56,9 +132,7 @@ fn cards_keep_the_window_aspect_at_the_shared_scale() {
 
 #[test]
 fn a_tall_strip_scrolls_and_fades_at_the_viewport_edges() {
-    let windows: Vec<_> = (0..10)
-        .map(|id| (id as u64, size(1100., 700.)))
-        .collect();
+    let windows: Vec<_> = (0..10).map(|id| (id as u64, size(1100., 700.))).collect();
     // Park one card half over the top edge: it must fade.
     let geometry = rail_geometry(area(800.), 1., &windows, -260., &tuning());
     assert!(geometry.scrolling, "ten cards exceed 70% of the height");
@@ -80,9 +154,7 @@ fn a_tall_strip_scrolls_and_fades_at_the_viewport_edges() {
 
 #[test]
 fn scrolling_wraps_after_one_full_period() {
-    let windows: Vec<_> = (0..10)
-        .map(|id| (id as u64, size(1100., 700.)))
-        .collect();
+    let windows: Vec<_> = (0..10).map(|id| (id as u64, size(1100., 700.))).collect();
     let start = rail_geometry(area(800.), 1., &windows, 0., &tuning());
     // Heights are uniform, so the period is ten card bands. Each band
     // includes the vertical room the sheared mesh adds outside its slot.
@@ -117,9 +189,7 @@ fn scrolling_wraps_after_one_full_period() {
 
 #[test]
 fn an_overflowing_strip_starts_with_the_mru_card_at_the_top() {
-    let windows: Vec<_> = (0..10)
-        .map(|id| (id as u64, size(1000., 700.)))
-        .collect();
+    let windows: Vec<_> = (0..10).map(|id| (id as u64, size(1000., 700.))).collect();
     let geometry = rail_geometry(area(800.), 1., &windows, 0., &tuning());
     let top = 800. / 2. - 800. * tuning().viewport_fraction / 2.;
     let first = geometry
@@ -142,21 +212,45 @@ fn an_overflowing_strip_starts_with_the_mru_card_at_the_top() {
 }
 
 #[test]
+fn an_empty_workspace_placeholder_is_transparent_rounded_and_marked() {
+    let width = 160;
+    let height = 100;
+    let pixels = super::render::card_overlay_pixels(width, height, 12., 2., true, false);
+    let alpha_at = |x: usize, y: usize| pixels[(y * width + x) * 4 + 3];
+    assert_eq!(alpha_at(0, 0), 0, "the rounded corner stays transparent");
+    assert_eq!(
+        alpha_at(width - 1, 0),
+        0,
+        "the other corner stays transparent"
+    );
+    let center = (height / 2 * width + width / 2) * 4;
+    assert!(
+        pixels[center + 3] > 180,
+        "the plus is visible in the center"
+    );
+    assert!(pixels[center] > 180 && pixels[center + 1] > 180 && pixels[center + 2] > 180);
+    assert!(alpha_at(width / 2, height / 2 - 30) > 20);
+}
+
+#[test]
+fn a_drop_target_placeholder_has_an_accent_border() {
+    let width = 160;
+    let height = 100;
+    let plain = super::render::card_overlay_pixels(width, height, 12., 2., true, false);
+    let target = super::render::card_overlay_pixels(width, height, 12., 2., true, true);
+    assert_ne!(plain, target);
+    assert!(target
+        .chunks_exact(4)
+        .zip(plain.chunks_exact(4))
+        .any(|(target, plain)| target[3] > plain[3].saturating_add(20)));
+}
+
+#[test]
 fn the_reveal_cascades_the_cards_out() {
-    let windows: Vec<_> = (0..6)
-        .map(|id| (id as u64, size(1000., 700.)))
-        .collect();
+    let windows: Vec<_> = (0..6).map(|id| (id as u64, size(1000., 700.))).collect();
     let partial = rail_geometry(area(800.), 0.75, &windows, 0., &tuning());
-    let first = partial
-        .cards
-        .iter()
-        .find(|(id, _, _)| *id == 0)
-        .unwrap();
-    let last = partial
-        .cards
-        .iter()
-        .find(|(id, _, _)| *id == 5)
-        .unwrap();
+    let first = partial.cards.iter().find(|(id, _, _)| *id == 0).unwrap();
+    let last = partial.cards.iter().find(|(id, _, _)| *id == 5).unwrap();
     assert!(
         first.2 > last.2,
         "the top card leads the reveal: {} vs {}",
@@ -177,21 +271,11 @@ fn the_reveal_cascades_the_cards_out() {
 
 #[test]
 fn the_ring_keeps_the_same_gap_across_the_seam() {
-    let windows: Vec<_> = (0..10)
-        .map(|id| (id as u64, size(1000., 700.)))
-        .collect();
+    let windows: Vec<_> = (0..10).map(|id| (id as u64, size(1000., 700.))).collect();
     // Scroll up so the wrapped tail is entering just above the first card.
     let geometry = rail_geometry(area(800.), 1., &windows, -40., &tuning());
-    let first = geometry
-        .cards
-        .iter()
-        .find(|(id, _, _)| *id == 0)
-        .unwrap();
-    let last = geometry
-        .cards
-        .iter()
-        .find(|(id, _, _)| *id == 9)
-        .unwrap();
+    let first = geometry.cards.iter().find(|(id, _, _)| *id == 0).unwrap();
+    let last = geometry.cards.iter().find(|(id, _, _)| *id == 9).unwrap();
     let seam = visual_bounds(first.1, &tuning()).0 - visual_bounds(last.1, &tuning()).1;
     assert!(
         (seam - tuning().gap).abs() < 0.01,
@@ -201,9 +285,7 @@ fn the_ring_keeps_the_same_gap_across_the_seam() {
 
 #[test]
 fn sheared_cards_keep_a_visual_gap_instead_of_merging() {
-    let windows: Vec<_> = (0..12)
-        .map(|id| (id as u64, size(1600., 900.)))
-        .collect();
+    let windows: Vec<_> = (0..12).map(|id| (id as u64, size(1600., 900.))).collect();
     let geometry = rail_geometry(area(900.), 1., &windows, -120., &tuning());
     let mut bounds: Vec<(f64, f64)> = geometry
         .cards
@@ -259,51 +341,8 @@ fn a_custom_tuning_changes_the_rail_without_touching_the_state_machine() {
     assert!((tuned_card.size.h - 160.).abs() < 0.01);
 
     let gap = |geometry: &RailGeometry, tuning: &StageRailTuning| {
-        visual_bounds(geometry.cards[1].1, tuning).0
-            - visual_bounds(geometry.cards[0].1, tuning).1
+        visual_bounds(geometry.cards[1].1, tuning).0 - visual_bounds(geometry.cards[0].1, tuning).1
     };
     assert!((gap(&default, &tuning()) - tuning().gap).abs() < 0.01);
     assert!((gap(&tuned, &custom) - 40.).abs() < 0.01);
-}
-
-#[test]
-fn the_close_badge_is_a_premultiplied_disc_with_a_white_cross() {
-    let px = 44;
-    let image = super::render::close_button_image(px);
-    assert_eq!(image.len(), (px * px * 4) as usize);
-    let at = |x: i32, y: i32| {
-        let index = ((y * px + x) * 4) as usize;
-        [
-            image[index],
-            image[index + 1],
-            image[index + 2],
-            image[index + 3],
-        ]
-    };
-
-    assert_eq!(at(0, 0)[3], 0, "the badge corner stays transparent");
-    let centre = at(px / 2, px / 2);
-    assert!(centre[3] > 200, "the cross is opaque: {centre:?}");
-    assert!(
-        centre[0] > 200 && centre[1] > 200 && centre[2] > 200,
-        "the cross is white (BGRA): {centre:?}"
-    );
-
-    // Left of the centre, inside the disc but away from both cross arms.
-    let disc = at(px / 2 - px / 6, px / 2);
-    assert!(
-        (f32::from(disc[3]) / 255. - 0.5).abs() < 0.03,
-        "the disc background sits at half opacity: {disc:?}"
-    );
-    assert!(
-        disc[0] < 80 && disc[1] < 80 && disc[2] < 80,
-        "the disc stays dark: {disc:?}"
-    );
-    // Premultiplied: no colour channel exceeds the alpha.
-    for pixel in image.chunks_exact(4) {
-        assert!(
-            pixel[..3].iter().all(|channel| *channel <= pixel[3]),
-            "badge pixels are premultiplied: {pixel:?}"
-        );
-    }
 }

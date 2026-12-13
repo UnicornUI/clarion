@@ -51,11 +51,11 @@ use tile::Tile;
 use workspace::{WorkspaceAddWindowTarget, WorkspaceId};
 
 pub use self::monitor::MonitorRenderElement;
-pub use self::presentation::{Arrangement, WindowPolicy};
 use self::monitor::{Monitor, WorkspaceSwitch};
+pub use self::presentation::{Arrangement, WindowPolicy};
 use self::wobble::WobbleAnchor;
 use self::workspace::Workspace;
-use crate::animation::{Animation, Clock};
+use crate::animation::{Animation, Clock, Curve};
 use crate::clarion_render_elements;
 use crate::layout::scrolling::ScrollDirection;
 use crate::render_helpers::background_effect::BackgroundEffectElement;
@@ -99,6 +99,8 @@ pub const RESIZE_ANIMATION_THRESHOLD: f64 = 10.;
 
 /// Opacity of interactively moved tiles targeting the scrolling layout.
 const INTERACTIVE_MOVE_ALPHA: f64 = 0.75;
+/// Height of a workspace rail preview as a fraction of the working area.
+const STAGE_PREVIEW_HEIGHT_FRACTION: f64 = 0.10;
 
 /// Size-relative units.
 pub struct SizeFrac;
@@ -372,6 +374,19 @@ pub trait LayoutElement {
     fn on_commit(&mut self, serial: Serial);
 }
 
+/// One workspace as presented by the Stage Manager rail.
+#[derive(Debug, Clone)]
+pub struct StageWorkspaceCard {
+    pub id: WorkspaceId,
+    pub index: usize,
+    pub active: bool,
+    pub name: String,
+    /// All live windows in the workspace, active window first.
+    pub members: Vec<u64>,
+    /// The workspace's full desktop size; the rail keeps its aspect ratio.
+    pub size: Size<f64, Logical>,
+}
+
 #[derive(Debug)]
 pub struct Layout<W: LayoutElement> {
     scene_resources: SceneResourceAllocator,
@@ -397,13 +412,10 @@ pub struct Layout<W: LayoutElement> {
     /// existing ones; client configure requests can still update mapped state.
     minimize_animations_suspended: bool,
     /// Two windows hidden for the duration of a stage swap.
-    stage_swap_hidden: Option<(Output, [u64; 2])>,
     /// Windows that just left the stage; the compositor animates them into
     /// the rail on the next frame.
-    stage_collect: Vec<(Output, u64, Rectangle<f64, Logical>)>,
     /// Windows Stage Manager just released; the compositor grows them back
     /// out of the rail on the next frame.
-    stage_restore: Vec<(Output, u64, Rectangle<f64, Logical>)>,
     /// The overview zoom progress.
     overview_progress: Option<OverviewProgress>,
     /// Configurable properties of the layout.
@@ -491,6 +503,12 @@ struct InteractiveMoveData<W: LayoutElement> {
     /// config overrides for the workspace where the move originated from. As soon as the window
     /// moves over some different workspace though, this override will reset.
     pub(self) workspace_config: Option<(WorkspaceId, clarion_config::LayoutPart)>,
+    /// Visual shrink while the window follows the pointer.
+    drag_scale: Animation,
+    /// A release is waiting for `drag_scale` to grow back to 1 before the
+    /// tile is re-inserted.
+    restore_pending: bool,
+    restore_cancel: bool,
 }
 
 #[derive(Debug)]
@@ -639,6 +657,10 @@ impl<W: LayoutElement> InteractiveMoveData<W> {
 
     fn is_floating(&self) -> bool {
         self.placement().floating
+    }
+
+    fn drag_scale(&self) -> f64 {
+        self.drag_scale.clamped_value().clamp(0., 1.)
     }
 
     fn tile_render_location(&self, zoom: f64) -> Point<f64, Logical> {
@@ -925,9 +947,6 @@ impl<W: LayoutElement> Layout<W> {
             clock,
             update_render_elements_time: Duration::ZERO,
             minimize_animations_suspended: false,
-            stage_swap_hidden: None,
-            stage_collect: Vec::new(),
-            stage_restore: Vec::new(),
             overview_progress: None,
             options: Rc::new(options),
         }
@@ -970,9 +989,6 @@ impl<W: LayoutElement> Layout<W> {
             clock,
             update_render_elements_time: Duration::ZERO,
             minimize_animations_suspended: false,
-            stage_swap_hidden: None,
-            stage_collect: Vec::new(),
-            stage_restore: Vec::new(),
             overview_progress: None,
             options: opts,
         }
@@ -3282,11 +3298,16 @@ impl<W: LayoutElement> Layout<W> {
         }
 
         let effect_zoom = self.interactive_move_zoom();
+        let mut finish_move = None;
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             move_.tile.advance_animations();
             move_
                 .tile
                 .advance_effect_pose(move_.tile_render_location(effect_zoom));
+
+            if move_.restore_pending && move_.drag_scale.is_done() {
+                finish_move = Some((move_.tile.window().id().clone(), move_.restore_cancel));
+            }
 
             if dnd_scroll.is_none() {
                 dnd_scroll = Some((
@@ -3294,6 +3315,13 @@ impl<W: LayoutElement> Layout<W> {
                     move_.pointer_pos_within_output,
                     !move_.is_floating(),
                 ));
+            }
+        }
+        if let Some((window, cancel)) = finish_move {
+            if cancel {
+                self.interactive_move_cancel(&window);
+            } else {
+                self.interactive_move_end(&window);
             }
         }
 
@@ -3417,7 +3445,9 @@ impl<W: LayoutElement> Layout<W> {
 
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if output.is_none_or(|output| *output == move_.output) {
-                if move_.tile.are_animations_ongoing() {
+                if move_.tile.are_animations_ongoing()
+                    || (move_.restore_pending && !move_.drag_scale.is_done())
+                {
                     return true;
                 }
 
@@ -3491,7 +3521,6 @@ impl<W: LayoutElement> Layout<W> {
     pub fn update_render_elements(&mut self, output: Option<&Output>) {
         let _span = clarion_tracy_span!("Layout::update_render_elements");
 
-        self.stage_manager_reconcile();
         self.update_render_elements_time = self.clock.now();
 
         let zoom = self.interactive_move_zoom();
@@ -3534,219 +3563,178 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// Keep the stage presentation in sync with focus.
-    ///
-    /// Only the focused window of each monitor's active workspace stays laid
-    /// out; everything else is parked so the stage window owns the workspace.
-    /// Overview, spread, DnD and interactive moves release all parks, because
-    /// they present every window at once.
-    fn stage_manager_reconcile(&mut self) {
-        // A moving or dragged window keeps the current presentation: clearing
-        // it here would reveal the collected windows behind the one being
-        // dragged.
-        if self.interactive_move.is_some() || self.dnd.is_some() {
-            return;
-        }
-        let enabled = self.active_arrangement() == Arrangement::StageManager;
-        let swap_hidden = self.stage_swap_hidden.clone();
-        let manager_on = self.options.overview.stage_manager.on;
-        let mut collect: Vec<(Output, u64, Rectangle<f64, Logical>)> = Vec::new();
-        let mut restore: Vec<(Output, u64, Rectangle<f64, Logical>)> = Vec::new();
-
-        match &mut self.monitor_set {
-            MonitorSet::Normal { monitors, .. } => {
-                for monitor in monitors {
-                    let active_idx = monitor.active_workspace_idx();
-                    let output = monitor.output().clone();
-                    let was_on = monitor.stage_manager_on;
-                    monitor.stage_manager_on = manager_on;
-                    let previously_hidden = monitor.stage_hidden.clone();
-                    let previous_active = monitor.stage_previous_active.take();
-                    let mut hidden: Vec<u64> = Vec::new();
-                    let mut hidden_rects = Vec::new();
-                    let mut newly_hidden = Vec::new();
-                    let mut next_active = None;
-                    for (idx, workspace) in monitor.workspaces.iter_mut().enumerate() {
-                        if !enabled || idx != active_idx {
-                            workspace.stage_manager_clear();
-                            continue;
-                        }
-                        workspace.stage_manager_apply();
-                        // Every other window stays collected, including while
-                        // a swap animates, so nothing leaks back on screen.
-                        let active = workspace.active_window().map(|window| window.core_id());
-                        for window in workspace.windows() {
-                            let id = window.core_id();
-                            let rect = workspace.window_render_rect(window.id());
-                            if Some(id) == active {
-                                next_active = rect.map(|rect| (id, rect));
-                                continue;
-                            }
-                            if workspace.is_minimized(window.id()) {
-                                continue;
-                            }
-                            hidden.push(id);
-                            let Some(rect) = rect else {
-                                continue;
-                            };
-                            hidden_rects.push(rect);
-                            if !enabled {
-                                continue;
-                            }
-                            // A window animates into the rail when Stage
-                            // Manager is switched on, or when it was the
-                            // window on stage until this frame. Other windows
-                            // were already parked and need no animation.
-                            let from = if !was_on {
-                                Some(rect)
-                            } else if previous_active
-                                .is_some_and(|(previous, _)| previous == id)
-                            {
-                                previous_active.map(|(_, rect)| rect)
-                            } else {
-                                None
-                            };
-                            if let Some(from) = from {
-                                newly_hidden.push((id, from, window.focus_timestamp()));
-                            }
-                        }
-                        // The other side of a swap is the active window now; it
-                        // must be hidden too until the animation lands.
-                        if let Some((swap_output, ids)) = &swap_hidden {
-                            if swap_output == &output {
-                                for id in ids.iter().copied().filter(|id| *id != 0) {
-                                    if !hidden.contains(&id) {
-                                        hidden.push(id);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // A swap already animates the window leaving the stage.
-                    let swapping = swap_hidden
-                        .as_ref()
-                        .is_some_and(|(swap_output, _)| swap_output == &output);
-                    if !swapping && !newly_hidden.is_empty() {
-                        newly_hidden.sort_by_key(|(_, _, timestamp)| {
-                            std::cmp::Reverse(*timestamp)
-                        });
-                        collect.extend(
-                            newly_hidden
-                                .into_iter()
-                                .map(|(id, rect, _)| (output.clone(), id, rect)),
-                        );
-                    }
-                    if was_on && !manager_on {
-                        // Stage Manager is switching off: the windows it
-                        // collected grow back from their thumbnails.
-                        let mut released = Vec::new();
-                        for id in &previously_hidden {
-                            if let Some(rect) = monitor_window_render_rect(monitor, *id) {
-                                released.push((*id, rect));
-                            }
-                        }
-                        if released.is_empty() {
-                            monitor.stage_restoring.clear();
-                        } else {
-                            monitor.stage_restoring = previously_hidden.clone();
-                            restore.extend(
-                                released
-                                    .into_iter()
-                                    .map(|(id, rect)| (output.clone(), id, rect)),
-                            );
-                        }
-                    } else if manager_on {
-                        monitor.stage_restoring.clear();
-                    }
-                    // Released windows stay hidden until their expand
-                    // animation has landed, so the flight is the only copy.
-                    if !monitor.stage_restoring.is_empty() {
-                        for id in &monitor.stage_restoring {
-                            if !hidden.contains(id) {
-                                hidden.push(*id);
-                                if let Some(rect) = monitor_window_render_rect(monitor, *id) {
-                                    hidden_rects.push(rect);
-                                }
-                            }
-                        }
-                    }
-                    monitor.set_stage_hidden(hidden, hidden_rects);
-                    monitor.stage_previous_active = if enabled { next_active } else { None };
-                }
-            }
-            MonitorSet::NoOutputs { workspaces, .. } => {
-                for workspace in workspaces {
-                    workspace.stage_manager_clear();
-                }
-            }
-        }
-        self.stage_collect = collect;
-        self.stage_restore = restore;
-    }
-
-    /// Drain the windows that just left the stage for the rail animation.
-    pub fn take_stage_collect(&mut self) -> Vec<(Output, u64, Rectangle<f64, Logical>)> {
-        std::mem::take(&mut self.stage_collect)
-    }
-
-    /// Drain the windows that Stage Manager released for the expand animation.
-    pub fn take_stage_restore(&mut self) -> Vec<(Output, u64, Rectangle<f64, Logical>)> {
-        std::mem::take(&mut self.stage_restore)
-    }
-
-    /// Let released windows reappear once their expand animation has landed.
-    pub fn stage_manager_restore_done(&mut self, output: &Output) {
-        if let Some(monitor) = self.monitor_for_output_mut(output) {
-            monitor.stage_restoring.clear();
-        }
-    }
-
     /// Whether Stage Manager is enabled in the current configuration.
     pub fn stage_manager_is_on(&self) -> bool {
         self.options.overview.stage_manager.on
     }
 
-    /// Hide the two windows taking part in a stage swap.
-    pub fn stage_manager_hide(&mut self, output: &Output, hidden: [Option<u64>; 2]) {
-        self.stage_swap_hidden = Some((
-            output.clone(),
-            [hidden[0].unwrap_or(0), hidden[1].unwrap_or(0)],
-        ));
+    /// Switch a specific output to another workspace by id.
+    ///
+    /// The rail is owned by the compositor and attached to one output, so it
+    /// must not route the click through `active_monitor()`.
+    pub fn switch_workspace_on_output(&mut self, output: &Output, id: WorkspaceId) -> bool {
+        let Some(index) = self
+            .monitor_for_output(output)
+            .and_then(|monitor| monitor.idx_of_ws(id))
+        else {
+            return false;
+        };
+        let already_active = self
+            .monitor_for_output(output)
+            .is_some_and(|monitor| monitor.active_workspace_idx() == index);
+        if already_active {
+            return false;
+        }
+        let animations_off = self.options.animations.off;
+        let mut animation = self.options.animations.workspace_switch.0;
+        if !self.options.animations.workspace_switch.1.off {
+            animation.kind = clarion_config::animations::Kind::Easing(
+                clarion_config::animations::EasingParams {
+                    duration_ms: 360,
+                    curve: clarion_config::animations::Curve::MACOS_EASE_IN_EASE_OUT,
+                },
+            );
+        }
+        self.with_desktop_transition(|this| {
+            let Some(monitor) = this.monitor_for_output_mut(output) else {
+                return;
+            };
+            if animation.off || animations_off {
+                monitor.activate_workspace_with_anim_config(index, None);
+                monitor.clear_workspace_switch();
+            } else {
+                monitor.activate_workspace_with_anim_config(index, Some(animation));
+            }
+        });
+        self.focus_output(output);
+        true
     }
 
-    /// Show the swapped windows again once the animation is over.
-    pub fn stage_manager_unhide(&mut self, output: &Output) {
+    pub fn switch_workspace_on_output_instant(&mut self, output: &Output, id: WorkspaceId) -> bool {
+        let Some(index) = self
+            .monitor_for_output(output)
+            .and_then(|monitor| monitor.idx_of_ws(id))
+        else {
+            return false;
+        };
         if self
-            .stage_swap_hidden
-            .as_ref()
-            .is_some_and(|(swap_output, _)| swap_output == output)
+            .monitor_for_output(output)
+            .is_some_and(|monitor| monitor.active_workspace_idx() == index)
         {
-            self.stage_swap_hidden = None;
+            return false;
+        }
+        self.with_desktop_transition(|this| {
+            let Some(monitor) = this.monitor_for_output_mut(output) else {
+                return;
+            };
+            monitor.activate_workspace_with_anim_config(index, None);
+            monitor.clear_workspace_switch();
+        });
+        self.focus_output(output);
+        true
+    }
+
+    pub fn stage_manager_uses_workspace_flight(&self) -> bool {
+        self.stage_manager_is_on()
+            && !self.options.animations.off
+            && !self.options.animations.workspace_switch.0.off
+            && self.options.animations.workspace_switch.1.off
+    }
+
+    pub fn stage_manager_workspace_rects(
+        &self,
+        output: &Output,
+        id: WorkspaceId,
+    ) -> Vec<(u64, Rectangle<f64, Logical>)> {
+        let Some(monitor) = self.monitor_for_output(output) else {
+            return Vec::new();
+        };
+        let Some(index) = monitor.idx_of_ws(id) else {
+            return Vec::new();
+        };
+        monitor.workspaces[index]
+            .windows()
+            .filter(|window| !monitor.workspaces[index].is_minimized(window.id()))
+            .filter_map(|window| {
+                monitor.workspaces[index]
+                    .window_render_rect(window.id())
+                    .map(|rect| (window.core_id(), rect))
+            })
+            .collect()
+    }
+
+    pub fn set_stage_hidden(&mut self, output: &Output, hidden: &[u64]) {
+        if let Some(monitor) = self.monitor_for_output_mut(output) {
+            monitor.set_stage_hidden(hidden.to_vec(), Vec::new());
         }
     }
 
-    /// Window by its layout id, including parked Stage Manager windows.
+    pub fn clear_stage_hidden(&mut self, output: &Output) {
+        if let Some(monitor) = self.monitor_for_output_mut(output) {
+            monitor.set_stage_hidden(Vec::new(), Vec::new());
+        }
+    }
+
+    /// The workspaces a Stage Manager rail can show for one output.
+    ///
+    /// A workspace card owns the workspace's complete window list, not a
+    /// window set. The active workspace is included and can be filtered by the
+    /// UI; this keeps the layout independent from presentation choices.
+    pub fn stage_manager_workspaces(&self, output: &Output) -> Vec<StageWorkspaceCard> {
+        let Some(monitor) = self.monitor_for_output(output) else {
+            return Vec::new();
+        };
+        let active_idx = monitor.active_workspace_idx();
+        monitor
+            .workspaces
+            .iter()
+            .enumerate()
+            .map(|(index, workspace)| {
+                let mut members = Vec::new();
+                if let Some(active) = workspace.active_window() {
+                    if !workspace.is_minimized(active.id()) {
+                        members.push(active.core_id());
+                    }
+                }
+                for window in workspace.windows() {
+                    let id = window.core_id();
+                    if !members.contains(&id) && !workspace.is_minimized(window.id()) {
+                        members.push(id);
+                    }
+                }
+                let name = workspace
+                    .name()
+                    .map_or_else(|| format!("工作区 {}", index + 1), |name| name.clone());
+                let view_size = workspace.view_size();
+                let size = if view_size.w > 1. && view_size.h > 1. {
+                    view_size
+                } else {
+                    monitor.working_area().size
+                };
+                StageWorkspaceCard {
+                    id: workspace.id(),
+                    index,
+                    active: index == active_idx,
+                    name,
+                    members,
+                    size,
+                }
+            })
+            .collect()
+    }
+
+    /// Window by its layout id.
     pub fn window_by_id(&self, id: &W::Id) -> Option<&W> {
         self.windows()
             .find_map(|(_, window)| (window.id() == id).then_some(window))
     }
 
     /// The arrangement the active desktop is using right now.
-    ///
-    /// Overview, Expo and window spread temporarily present the ordinary
-    /// tiling arrangement. Interactive moves and drags keep the current
-    /// arrangement so collected windows do not pop back behind the item being
-    /// dragged.
     pub fn active_arrangement(&self) -> Arrangement {
-        if self.options.overview.stage_manager.on
-            && self.overview_progress.is_none()
-            && !self.is_overview_open()
-            && !self.is_window_spread_visible()
-        {
-            Arrangement::StageManager
-        } else {
-            Arrangement::Tiling
-        }
+        // Stage Manager is a workspace rail overlay. It does not collect or
+        // park windows, so the active workspace always uses its ordinary
+        // tiling arrangement and every window stays where its mode placed it.
+        Arrangement::Tiling
     }
 
     /// The complete arrangement policy for one output, including the
@@ -3763,42 +3751,12 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     /// Whether a window hidden by the current arrangement should keep eating
-    /// pointer input at this point. Collected windows are not on screen, so
-    /// the desktop underneath remains interactive.
-    pub fn hidden_window_blocks_input(
-        &self,
-        output: &Output,
-        pos: Point<f64, Logical>,
-    ) -> bool {
+    /// pointer input at this point.
+    pub fn hidden_window_blocks_input(&self, output: &Output, pos: Point<f64, Logical>) -> bool {
         self.window_policy(output).hidden_rects_consume_input()
             && self
                 .monitor_for_output(output)
                 .is_some_and(|monitor| monitor.stage_hidden_at(pos))
-    }
-
-    /// Windows the Stage Manager rail offers on a monitor's active workspace,
-    /// most recently focused first.
-    ///
-    /// These are ordinary windows that the full-width stage column pushed
-    /// off-screen; nothing is minimized or parked.
-    pub fn stage_manager_windows(&self, output: &Output) -> Vec<&W> {
-        let Some(monitor) = self.monitor_for_output(output) else {
-            return Vec::new();
-        };
-        if self.active_arrangement() != Arrangement::StageManager {
-            return Vec::new();
-        }
-        let workspace = monitor.active_workspace_ref();
-        let active = workspace
-            .active_window()
-            .map(|window| LayoutElement::id(window).clone());
-        workspace
-            .windows()
-            .filter(|window| {
-                let id = LayoutElement::id(*window);
-                Some(id) != active.as_ref() && !workspace.is_minimized(id)
-            })
-            .collect()
     }
 
     /// Invalidate native pixel snapshots after device replacement or GLES fallback.
@@ -4943,6 +4901,10 @@ impl<W: LayoutElement> Layout<W> {
         })
     }
 
+    pub fn interactive_move_is_active(&self) -> bool {
+        matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)))
+    }
+
     pub fn interactive_move_begin(
         &mut self,
         window_id: W::Id,
@@ -5288,6 +5250,13 @@ impl<W: LayoutElement> Layout<W> {
                     tile.hold_alpha_animation_after_done();
                 }
 
+                let output_height = self
+                    .monitors()
+                    .find(|monitor| monitor.output() == &output)
+                    .map_or(1080., |monitor| monitor.working_area().size.h);
+                let window_height = tile.window_size().h.max(1.);
+                let preview_scale = (output_height * STAGE_PREVIEW_HEIGHT_FRACTION / window_height)
+                    .clamp(0.08, 0.40);
                 let mut data = InteractiveMoveData {
                     tile,
                     output,
@@ -5295,6 +5264,16 @@ impl<W: LayoutElement> Layout<W> {
                     core: self.core.clone(),
                     output_config,
                     workspace_config,
+                    drag_scale: Animation::ease(
+                        self.clock.clone(),
+                        1.,
+                        preview_scale,
+                        0.,
+                        220,
+                        Curve::MACOS_EASE_OUT,
+                    ),
+                    restore_pending: false,
+                    restore_cancel: false,
                 };
 
                 if let Some((tile_pos, zoom)) = tile_pos {
@@ -5370,6 +5349,77 @@ impl<W: LayoutElement> Layout<W> {
 
         self.commit_core_move_pose();
         true
+    }
+
+    /// Move the window currently being dragged onto a workspace rail card.
+    ///
+    /// The interactive drag has already detached the tile from its workspace,
+    /// so it is cancelled first and then re-inserted at the target workspace
+    /// with its original placement. The target must be on the same output as
+    /// the moving window; the rail is per-output.
+    pub fn move_interactive_window_to_workspace(
+        &mut self,
+        window: &W::Id,
+        target: WorkspaceId,
+    ) -> bool {
+        let Some((source_output, target_idx)) = self.monitors().find_map(|monitor| {
+            monitor
+                .idx_of_ws(target)
+                .map(|index| (monitor.output().clone(), index))
+        }) else {
+            return false;
+        };
+        let Some(move_data) = self.interactive_move.as_ref() else {
+            return false;
+        };
+        let InteractiveMoveState::Moving(move_data) = move_data else {
+            return false;
+        };
+        if move_data.tile.window().id() != window || move_data.output != source_output {
+            return false;
+        }
+        if self
+            .monitor_for_output(&source_output)
+            .is_some_and(|monitor| monitor.active_workspace_idx() == target_idx)
+        {
+            return false;
+        }
+        self.interactive_move_cancel(window);
+        self.move_to_workspace(Some(window), target_idx, ActivateWindow::No);
+        // The rail card is the destination preview, not a full-size workspace
+        // transition. The normal between-workspace animation would draw the
+        // window across the active output before it disappears into the card.
+        for ws in self.workspaces_mut() {
+            if let Some(tile) = ws.tiles_mut().find(|tile| tile.window().id() == window) {
+                tile.stop_move_animations();
+            }
+        }
+        true
+    }
+
+    /// Animate the drag's visual shrink back to full size before committing
+    /// the release. Returns false when the caller must finish immediately.
+    pub fn interactive_move_finish_animated(&mut self, window: &W::Id, cancel: bool) -> bool {
+        self.with_desktop_transition(|this| {
+            if this.options.animations.off {
+                return false;
+            }
+            let Some(InteractiveMoveState::Moving(move_)) = &mut this.interactive_move else {
+                return false;
+            };
+            if move_.tile.window().id() != window || move_.restore_pending {
+                return false;
+            }
+            let from = move_.drag_scale.clamped_value().clamp(0., 1.);
+            if from >= 0.999 {
+                return false;
+            }
+            move_.drag_scale =
+                Animation::ease(this.clock.clone(), from, 1., 0., 220, Curve::MACOS_EASE_OUT);
+            move_.restore_pending = true;
+            move_.restore_cancel = cancel;
+            true
+        })
     }
 
     /// Cancel a still-attached drag's visual offset. A detached normal drag
@@ -7131,19 +7181,6 @@ impl<W: LayoutElement> Layout<W> {
     pub fn is_overview_open(&self) -> bool {
         self.core.borrow().overview().desired_open()
     }
-}
-
-/// Rendered rect of a window on a monitor, in workspace coordinates.
-fn monitor_window_render_rect<W: LayoutElement>(
-    monitor: &Monitor<W>,
-    core_id: u64,
-) -> Option<Rectangle<f64, Logical>> {
-    monitor.workspaces.iter().find_map(|workspace| {
-        workspace
-            .windows()
-            .find(|window| window.core_id() == core_id)
-            .and_then(|window| workspace.window_render_rect(window.id()))
-    })
 }
 
 fn detached_workspace_idx<W: LayoutElement>(
