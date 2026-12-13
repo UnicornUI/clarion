@@ -16,6 +16,7 @@ mod fifo;
 mod floating;
 mod frame_scheduling;
 mod fullscreen;
+mod grab_mouse;
 mod gtk_shell;
 mod hot_corners;
 mod image_copy_capture;

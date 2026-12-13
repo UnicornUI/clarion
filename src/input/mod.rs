@@ -50,6 +50,7 @@ use self::move_grab::MoveGrab;
 use self::pick_color_grab::PickColorGrab;
 use self::pick_window_grab::PickWindowGrab;
 use self::resize_grab::ResizeGrab;
+use self::click_grab::ClickGrab;
 use self::spatial_movement_grab::SpatialMovementGrab;
 use crate::compositor::{
     CastTarget, HotCornerKind, KeyboardFocus, LockState, PointerVisibility, State,
@@ -3576,6 +3577,54 @@ impl State {
         }
     }
 
+    pub fn maybe_clamp_to_window_grabbing_mouse(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Point<f64, Logical> {
+        if !self.clarion.keyboard_focus.is_layout() {
+            return pos;
+        }
+
+        // Interactive move/resize and popups keep the pointer free; ClickGrab does not.
+        let pointer = self.clarion.seat.get_pointer().unwrap();
+        let is_grabbed = pointer.with_grab(|_, grab| !grab.is::<ClickGrab<_>>());
+        if is_grabbed.unwrap_or(false) {
+            return pos;
+        }
+
+        let Some((win, output)) = self.clarion.layout.focus_with_output() else {
+            return pos;
+        };
+        if win.rules().grab_mouse_when_focused != Some(true) {
+            return pos;
+        }
+        if self.clarion.layout.interactive_move_is_moving() {
+            return pos;
+        }
+        let Some(monitor) = self.clarion.layout.monitor_for_output(output) else {
+            return pos;
+        };
+
+        // Final position during animations, matching warp-mouse-to-focus.
+        let Some(rect) = monitor.active_window_visual_rectangle() else {
+            return pos;
+        };
+
+        // Rectangle containment is half-open, and the window size rounds up to physical
+        // pixels, so shrink by one physical pixel to keep the pointer inside.
+        let pixel = 1. / output.current_scale().fractional_scale();
+        let output_geo = self.clarion.global_space.output_geometry(output).unwrap();
+        let mut rect = rect;
+        rect.loc += output_geo.loc.to_f64();
+        rect.size.w = f64::max(0., rect.size.w - pixel);
+        rect.size.h = f64::max(0., rect.size.h - pixel);
+
+        Point::from((
+            pos.x.clamp(rect.loc.x, rect.loc.x + rect.size.w),
+            pos.y.clamp(rect.loc.y, rect.loc.y + rect.size.h),
+        ))
+    }
+
     fn on_pointer_motion<I: InputBackend>(&mut self, event: I::PointerMotionEvent) {
         // We need an output to be able to move the pointer.
         if self.clarion.global_space.outputs().next().is_none() {
@@ -3595,6 +3644,8 @@ impl State {
         // We received an event for the regular pointer, so show it now.
         self.clarion.pointer_visibility = PointerVisibility::Visible;
         self.clarion.tablet_cursor_location = None;
+
+        new_pos = self.maybe_clamp_to_window_grabbing_mouse(new_pos);
 
         // Check if we have an active pointer constraint.
         //
