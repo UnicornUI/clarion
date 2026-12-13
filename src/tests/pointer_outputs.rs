@@ -44,3 +44,32 @@ fn pointer_outputs_follow_the_cursor_between_outputs() {
         [second.name()]
     );
 }
+
+#[test]
+fn moving_the_cursor_to_its_own_output_keeps_its_position() {
+    let mut f = Fixture::new();
+    f.add_output(1, (640, 400));
+    f.add_output(2, (640, 400));
+    let first = f.clarion_output(1);
+    let second = f.clarion_output(2);
+
+    place_pointer(&mut f, &second, (30., 40.));
+    let before = f
+        .clarion()
+        .seat
+        .get_pointer()
+        .unwrap()
+        .current_location();
+
+    // Focusing the output the pointer already sits on must not recentre it; this is what
+    // makes scrolling a bar on a non-focused output stop jumping the cursor.
+    f.clarion_state().move_cursor_to_output(&second);
+
+    let after = f.clarion().seat.get_pointer().unwrap().current_location();
+    assert_eq!(after, before, "cursor should not warp within its own output");
+
+    // Moving it to the other output still recentres there.
+    f.clarion_state().move_cursor_to_output(&first);
+    let moved = f.clarion().seat.get_pointer().unwrap().current_location();
+    assert_ne!(moved, before, "cursor should still move to another output");
+}
