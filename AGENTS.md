@@ -325,7 +325,8 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 
 Stage Manager 的左侧浮动 rail 是 workspace 列表，不是窗口组列表。
 `Layout::stage_manager_workspaces(output)` 返回每个 workspace 的 id、名称、完整 live window
-列表和该 workspace 的 view size；rail 用 workspace view size 决定卡片宽高比，
+列表和该 workspace 的 view size；成员按 workspace 的稳定布局顺序（从左到右）排列，
+不能把 active window 提前，也不能按 app id 重排图标；rail 用 workspace view size 决定卡片宽高比，
 `StageRailCard::members` 是 workspace 内所有窗口，离屏卡片按现有 member fan 规则把它们
 错位层叠成一张 workspace 预览；每次 plan 只保留当前 cards 对应的 `CardTexture`，离开 rail 的
 workspace/飞行卡纹理必须 prune，不能累积。点击卡片调用 `Layout::switch_workspace_on_output`，
@@ -452,7 +453,11 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   尺寸从 100% 增至 120%，后 70% 慢速到位并放大到完整窗口。飞行总时长默认 1000ms。
   “工作区切换曲线”里有平滑（默认，`ease-out`）、标准（`ease-in-out`）和线性；
   平滑曲线让恢复末段的窗口放大减速，避免字体在最后一帧发虚闪烁（写入
-  `animations.workspace-switch.curve`，台前调度飞行复用该曲线）。
+  `animations.workspace-switch.curve`，台前调度飞行复用该曲线）。飞行卡始终使用
+  `StageRailTuning.radius` 的固定圆角，不做圆角大小动画；飞行卡纹理必须使用固定的
+  最大槽位，不能按每帧几何尺寸逐档重建；大窗口从 rail 恢复时每 8px 重绘会触发
+  `Vulkan OffscreenAllocation is pending`，表现为侧面飞回桌面末尾卡顿。纹理分配失败时
+  必须复用该卡片上一帧的纹理，不能直接丢弃卡片；否则恢复末尾会缺帧/跳变。
   rail 卡片同时重排：被点击的 workspace 卡片离场成为 ghost，刚变成非活动的接收卡
   在飞行期间保持隐藏（不让卡片先于窗口出现），其他卡片在飞行前 50% 完成平移；后 50%
   只有窗口向静止接收卡收拢，落地后接收卡才显示。outgoing 飞行读取接收卡的最终

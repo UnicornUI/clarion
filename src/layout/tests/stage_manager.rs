@@ -67,6 +67,50 @@ fn workspace_rail_lists_each_workspace_with_its_own_windows() {
 }
 
 #[test]
+fn workspace_member_order_stays_in_layout_order_when_focus_changes() {
+    let layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::CompleteAnimations,
+    ]);
+    let before = workspace_cards(&layout)
+        .into_iter()
+        .find(|card| card.active)
+        .unwrap()
+        .members;
+
+    let layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::FocusWindow(1),
+        Op::CompleteAnimations,
+    ]);
+    let after = workspace_cards(&layout)
+        .into_iter()
+        .find(|card| card.active)
+        .unwrap()
+        .members;
+
+    assert_eq!(before, after, "focus must not reorder rail members");
+}
+
+#[test]
 fn switching_workspaces_preserves_each_workspaces_layout() {
     let mut layout = check_ops([
         Op::AddOutput(1),

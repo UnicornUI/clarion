@@ -381,7 +381,7 @@ pub struct StageWorkspaceCard {
     pub index: usize,
     pub active: bool,
     pub name: String,
-    /// All live windows in the workspace, active window first.
+    /// All live windows in the workspace, in their stable layout order.
     pub members: Vec<u64>,
     /// The workspace's full desktop size; the rail keeps its aspect ratio.
     pub size: Size<f64, Logical>,
@@ -3691,11 +3691,6 @@ impl<W: LayoutElement> Layout<W> {
             .enumerate()
             .map(|(index, workspace)| {
                 let mut members = Vec::new();
-                if let Some(active) = workspace.active_window() {
-                    if !workspace.is_minimized(active.id()) {
-                        members.push(active.core_id());
-                    }
-                }
                 for window in workspace.windows() {
                     let id = window.core_id();
                     if !members.contains(&id) && !workspace.is_minimized(window.id()) {

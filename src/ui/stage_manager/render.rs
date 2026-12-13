@@ -288,9 +288,6 @@ impl StageManagerUi {
             if app_ids.is_empty() {
                 continue;
             }
-            // Focus order changes when a workspace is activated; a stable
-            // identity order keeps the icon row from reshuffling on click.
-            app_ids.sort_unstable();
             if card.alpha <= 0.01 {
                 // Resolve and rasterize now, while the card is still hidden, so
                 // the first visible frame after the flight has its icons ready.
@@ -379,20 +376,23 @@ impl StageManagerUi {
                     texture
                         .gles
                         .render(ctx.renderer, Scale::from(output_scale), &elements);
-                let (rendered, _sync, _data) = match rendered {
-                    Ok(rendered) => rendered,
+                match rendered {
+                    Ok((rendered, _sync, _data)) => {
+                        texture.last_gles = Some((rendered.texture().clone(), rendered.src().size));
+                        texture.rendered_at = Some(std::time::Instant::now());
+                        texture.rendered_size = Some(slot);
+                        texture.rendered_scale = Some(output_scale);
+                        texture.rendered_members = Some(card.members.clone());
+                        texture.rendered_drop_target = Some(card.drop_target);
+                        texture.commit.increment();
+                    }
                     Err(error) => {
                         tracing::warn!("stage card offscreen render failed: {error:?}");
-                        continue;
+                        if texture.last_gles.is_none() {
+                            continue;
+                        }
                     }
-                };
-                texture.last_gles = Some((rendered.texture().clone(), rendered.src().size));
-                texture.rendered_at = Some(std::time::Instant::now());
-                texture.rendered_size = Some(slot);
-                texture.rendered_scale = Some(output_scale);
-                texture.rendered_members = Some(card.members.clone());
-                texture.rendered_drop_target = Some(card.drop_target);
-                texture.commit.increment();
+                }
             }
             let Some((texture_id, src)) = &texture.last_gles else {
                 continue;
@@ -457,21 +457,25 @@ impl StageManagerUi {
                     texture
                         .native
                         .render(ctx.renderer, Scale::from(output_scale), &elements);
-                let (rendered, _sync, geometry, _states, _commit) = match rendered {
-                    Ok(rendered) => rendered,
+                match rendered {
+                    Ok((rendered, _sync, geometry, _states, _commit)) => {
+                        let used =
+                            Size::from((f64::from(geometry.size.w), f64::from(geometry.size.h)));
+                        texture.last_native = Some((rendered, used));
+                        texture.rendered_at = Some(std::time::Instant::now());
+                        texture.rendered_size = Some(slot);
+                        texture.rendered_scale = Some(output_scale);
+                        texture.rendered_members = Some(card.members.clone());
+                        texture.rendered_drop_target = Some(card.drop_target);
+                        texture.commit.increment();
+                    }
                     Err(error) => {
                         tracing::warn!("stage card native offscreen render failed: {error:?}");
-                        continue;
+                        if texture.last_native.is_none() {
+                            continue;
+                        }
                     }
-                };
-                let used = Size::from((f64::from(geometry.size.w), f64::from(geometry.size.h)));
-                texture.last_native = Some((rendered, used));
-                texture.rendered_at = Some(std::time::Instant::now());
-                texture.rendered_size = Some(slot);
-                texture.rendered_scale = Some(output_scale);
-                texture.rendered_members = Some(card.members.clone());
-                texture.rendered_drop_target = Some(card.drop_target);
-                texture.commit.increment();
+                }
             }
             let Some((texture_id, used)) = &texture.last_native else {
                 continue;
