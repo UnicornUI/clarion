@@ -40,7 +40,10 @@ Clarion 目前没有「只切输出、不动窗口焦点」的 core 原语，因
 
 ### Task 5: 工作区内移动 `--focus`（`a855fd51`）
 
-### Task 6: `focus-window-previous` scope/filter（`fd6b7ed1`）
+### Task 6: `focus-window-previous` scope/filter（`fd6b7ed1`）— 已完成（`df41af1`）
+
+IPC 新增可 serde/clap 的 `RecentWindowsScope`/`RecentWindowsFilter`；config 复用 `MruScope`/`MruFilter`；
+input 按 scope/filter 过滤候选窗口。
 
 ### Task 7: 移窗/列到新工作区（`c89265c7` + `4d768b78` + `2fbc6f3b`）
 
