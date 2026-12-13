@@ -1681,7 +1681,14 @@ fn list_rows_do_not_wrap_or_grow_long_names(cx: &mut TestAppContext) {
         .debug_bounds("folder-entry-0")
         .expect("the long entry is painted");
     assert!(long.size.height <= px(34.01));
-    assert!(long.size.width <= px(280.01), "long entry bounds: {long:?}");
+    assert!(
+        long.size.width
+            <= px(
+                crate::app::panels::FOLDER_LIST_WIDTH - 2. * crate::app::panels::DOCK_MENU_PAD
+                    + 0.01
+            ),
+        "long entry must stay inside the list content box: {long:?}"
+    );
 }
 
 #[gpui::test]

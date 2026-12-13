@@ -20,7 +20,7 @@ use crate::preferences::SurfaceAppearance;
 pub(crate) const DESKTOP_MENU_WIDTH: f32 = 218.;
 pub(crate) const DESKTOP_MENU_ROW_H: f32 = 30.;
 pub(crate) const DESKTOP_MENU_SEPARATOR_H: f32 = 9.;
-pub(crate) const DESKTOP_MENU_PADDING: f32 = 14.;
+pub(crate) const DESKTOP_MENU_PADDING: f32 = 7.;
 pub(crate) const DESKTOP_MENU_RADIUS: f32 = 24.;
 /// A hovered row starts one padding step inside the card, so its radius is
 /// the outer radius minus that inset: the two arcs stay concentric.

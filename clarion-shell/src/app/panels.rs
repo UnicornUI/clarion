@@ -50,7 +50,7 @@ const DOCK_POPUP_GAP: f32 = 2.;
 pub(crate) const DOCK_MENU_ROW: f32 = 30.;
 /// Row gap and body padding of the Dock context menu, matching the view.
 pub(crate) const DOCK_MENU_GAP: f32 = 4.;
-pub(crate) const DOCK_MENU_PAD: f32 = 14.;
+pub(crate) const DOCK_MENU_PAD: f32 = 7.;
 /// Outer menu/card radius and the inner row radius that stays concentric with
 /// the inset body padding.
 pub(crate) const DOCK_MENU_RADIUS: f32 = crate::desktop_menu::DESKTOP_MENU_RADIUS;

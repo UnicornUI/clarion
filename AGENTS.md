@@ -113,7 +113,8 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   anchor），打开期间保持最大（真实拖拽目标优先），所以菜单不会在弹出后再被“拽”大。
   Dock 右键菜单、文件夹列表/网格和溢出抽屉的外圆角统一走
   `DOCK_MENU_RADIUS`（与 `DESKTOP_MENU_RADIUS` 同源，24px），外层内边距统一
-  `DOCK_MENU_PAD`；溢出抽屉的 placement 也按 `2 * DOCK_MENU_PAD` 计算，不能再硬编码旧内边距。
+  `DOCK_MENU_PAD`（当前 7px，桌面右键菜单的 `DESKTOP_MENU_PADDING` 也同步为 7px，
+  是原 14px 的一半）；溢出抽屉的 placement 也按 `2 * DOCK_MENU_PAD` 计算，不能再硬编码旧内边距。
   底部箭头不放在卡片中心：点击菜单用 `DOCK_POPUP_ARROW_INSET`（50px）从前缘定位，
   卡片贴到输出边缘时箭头随卡片滑动；`popup_shape` 的 tail 基座用三次贝塞尔切向接入
   卡片底边，避免原来的直角台阶。hover 预览仍居中。
@@ -178,7 +179,8 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   不再调用系统 portal 选择器，而是通过 `OpenSettingsPane("appearance")` 打开设置应用的外观页
   （壁纸库、历史与过渡都在那里）。
   右键菜单支持复制/剪切/粘贴（Shell 内部文件剪贴板，`super-c/x/v`）；动作行带前缀图标，
-  图标列始终预留以保证文字对齐，快捷键提示右对齐；菜单内容四周使用相同内边距。同一套菜单
+  图标列始终预留以保证文字对齐，快捷键提示右对齐；菜单内容四周使用相同内边距
+  （桌面临近菜单与 Dock 弹窗共用当前 7px 的外层内边距）。同一套菜单
   也用于 Dock 固定目录弹窗里的条目（`entry_contents`），复制/剪切可作用于桌面目录外的
   路径；粘贴目标是文件夹或文件所在目录，完成后延迟刷新 Dock 文件夹扫描。
   「打开方式」在文件有匹配应用时是二级菜单（同一个全屏 overlay 内向右/向左展开，磨砂区域
