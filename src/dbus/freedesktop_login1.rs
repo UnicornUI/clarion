@@ -5,6 +5,7 @@ use zbus::zvariant::OwnedObjectPath;
 
 pub enum Login1ToClarion {
     LidClosedChanged(bool),
+    PrepareForSleep(bool),
     /// logind asked this session to lock (`loginctl lock-session`, or any other
     /// caller of `Manager.LockSession`).
     LockRequested,
@@ -109,6 +110,7 @@ pub fn start(
     // `idle { lock-command }` like the idle policy does.
     let lock_future = {
         let lock_conn = async_conn.clone();
+        let to_clarion = to_clarion.clone();
         async move {
             let session_path = match login1_session_path(&lock_conn).await {
                 Ok(path) => path,
@@ -151,12 +153,62 @@ pub fn start(
         }
     };
 
+    // Suspend/resume, so the key press that woke the system up does not put it back to sleep.
+    let sleep_future = {
+        let sleep_conn = async_conn.clone();
+        let to_clarion_sleep = to_clarion.clone();
+        async move {
+            let proxy = match zbus::Proxy::new(
+                &sleep_conn,
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+            )
+            .await
+            {
+                Ok(proxy) => proxy,
+                Err(err) => {
+                    warn!("error creating login1 Manager proxy: {err:?}");
+                    return;
+                }
+            };
+
+            let mut signals = match proxy.receive_signal("PrepareForSleep").await {
+                Ok(signals) => signals,
+                Err(err) => {
+                    warn!("error subscribing to PrepareForSleep: {err:?}");
+                    return;
+                }
+            };
+
+            while let Some(message) = signals.next().await {
+                let start: bool = match message.body().deserialize() {
+                    Ok(x) => x,
+                    Err(err) => {
+                        warn!("error parsing PrepareForSleep: {err:?}");
+                        continue;
+                    }
+                };
+
+                if to_clarion_sleep
+                    .send(Login1ToClarion::PrepareForSleep(start))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+    };
+
     let executor = conn.inner().executor();
     executor
         .spawn(future, "monitor login1 property changes")
         .detach();
     executor
         .spawn(lock_future, "monitor login1 lock requests")
+        .detach();
+    executor
+        .spawn(sleep_future, "monitor login1 sleep")
         .detach();
 
     Ok(conn)

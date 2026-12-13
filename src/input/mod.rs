@@ -1329,6 +1329,14 @@ impl State {
                 self.release_held_inputs(time);
                 self.backend.suspend();
             }
+            Action::PowerKeySuspend => {
+                // Don't let the key press that woke the system up put it right back to sleep.
+                if self.clarion.should_ignore_power_key() {
+                    return;
+                }
+
+                self.do_action_with_time(Action::Suspend, allow_when_locked, time);
+            }
             Action::PowerOffMonitors => {
                 // Prefer DPMS over clearing the CRTCs: the next input wakes the
                 // panels without a full KMS re-enable on the first frame, which
@@ -6659,7 +6667,7 @@ fn find_bind<'a>(
             let vt = (modified - KEY_XF86Switch_VT_1 + 1) as u8;
             Some(Action::ChangeVt(vt))
         }
-        KEY_XF86PowerOff if !disable_power_key_handling => Some(Action::Suspend),
+        KEY_XF86PowerOff if !disable_power_key_handling => Some(Action::PowerKeySuspend),
         _ => None,
     };
 
@@ -6922,6 +6930,7 @@ fn allowed_when_locked(action: &Action) -> bool {
         Action::Quit(_)
             | Action::ChangeVt(_)
             | Action::Suspend
+            | Action::PowerKeySuspend
             | Action::PowerOffMonitors
             | Action::PowerOnMonitors
             | Action::SwitchLayout(_)
@@ -6935,6 +6944,7 @@ fn allowed_during_screenshot(action: &Action) -> bool {
         Action::Quit(_)
             | Action::ChangeVt(_)
             | Action::Suspend
+            | Action::PowerKeySuspend
             | Action::PowerOffMonitors
             | Action::PowerOnMonitors
             // Intended for binds such as volume up/down, lock the screen, etc.

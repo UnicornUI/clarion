@@ -297,6 +297,8 @@ pub struct Clarion {
     /// Libinput guarantees that the lid switch starts in open state, and if it was closed during
     /// startup, libinput will immediately send a closed event.
     pub is_lid_closed: bool,
+    /// Power key presses before this time are ignored (set on sleep and briefly after wake).
+    pub ignore_power_key_until: Option<std::time::Duration>,
 
     /// Runtime touchpad toggle, combined with `config.input.touchpad.off`.
     pub touchpad_disabled_by_toggle: bool,
@@ -2896,6 +2898,18 @@ impl State {
                 trace!("login1 requested a session lock");
                 self.clarion.request_lock();
             }
+            Login1ToClarion::PrepareForSleep(start) => {
+                trace!(
+                    "login1 {}",
+                    if start { "going to sleep" } else { "woke up" }
+                );
+                let until = if start {
+                    std::time::Duration::MAX
+                } else {
+                    crate::utils::get_monotonic_time() + POWER_KEY_IGNORE_AFTER_WAKE
+                };
+                self.clarion.ignore_power_key_until = Some(until);
+            }
         }
     }
 
@@ -2929,7 +2943,16 @@ fn stage_manager_flight_curve(config: &Config) -> crate::animation::Curve {
     }
 }
 
+/// How long to keep ignoring the power key after waking up.
+#[cfg(feature = "dbus")]
+const POWER_KEY_IGNORE_AFTER_WAKE: std::time::Duration = std::time::Duration::from_secs(3);
+
 impl Clarion {
+    pub fn should_ignore_power_key(&self) -> bool {
+        self.ignore_power_key_until
+            .is_some_and(|until| crate::utils::get_monotonic_time() < until)
+    }
+
     /// Stop both repeat timers: compositor-side key repeat and bind repeat.
     ///
     /// Device removal and session pause can drop the matching release, so the
@@ -3390,6 +3413,7 @@ impl Clarion {
             monitors_active: true,
             monitors_blanked: false,
             is_lid_closed: false,
+            ignore_power_key_until: None,
             touchpad_disabled_by_toggle: false,
 
             devices: HashSet::new(),
