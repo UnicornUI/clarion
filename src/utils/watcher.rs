@@ -187,6 +187,9 @@ impl WatcherInner {
                 CheckResult::Unchanged
             }
         } else {
+            // Drop the cached props so a file that reappears with identical mtime/size still
+            // reloads on platforms or filesystems where the other fields do not change.
+            self.last_props = None;
             CheckResult::Missing
         }
     }
@@ -577,6 +580,22 @@ mod tests {
                 sh.remove_path("clarion/config.kdl")?;
                 sh.write_file("clarion/config.kdl", "b")?;
                 test.assert_changed_to("b");
+
+                Ok(())
+            })
+    }
+
+    #[test]
+    fn recreate_file_with_same_props() -> Result {
+        TestPath::Explicit("clarion/config.kdl")
+            .setup(|sh| sh.write_file("clarion/config.kdl", "a"))
+            .assert_initial("a")
+            .run(|sh, test| {
+                cmd!(sh, "mv clarion/config.kdl clarion/config2.kdl").run()?;
+                test.assert_unchanged();
+
+                cmd!(sh, "mv clarion/config2.kdl clarion/config.kdl").run()?;
+                test.assert_changed_to("a");
 
                 Ok(())
             })
