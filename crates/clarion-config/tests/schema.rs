@@ -73,7 +73,12 @@ const ADDED_HOT_CORNER_TYPES: &[&str] = &[
     "HotCornerAction::Settings",
 ];
 
-const ADDED_OVERVIEW_TYPES: &[&str] = &["StageManagerPart"];
+const ADDED_OVERVIEW_TYPES: &[&str] = &[
+    "StageManagerPart",
+    "StageManagerWindows",
+    "StageManagerWindows::All",
+    "StageManagerWindows::One",
+];
 
 const ADDED_RULE_TYPES: &[&str] = &[
     "VrrRule",
@@ -426,6 +431,56 @@ fn public_catalog_preserves_previous_editor_contract() {
                 .fields
                 .iter()
                 .filter(|field| field.name != "pinch-sensitivity")
+                .collect();
+            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
+            assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "misc" && actual.name == "StageManagerPart" {
+            let added: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "windows")
+                .copied()
+                .collect();
+            assert_eq!(
+                added,
+                [FieldSpec {
+                    name: "windows",
+                    ty: "StageManagerWindows",
+                    kind: "child",
+                    scalar: false,
+                    repeated: false,
+                    optional: true,
+                }]
+            );
+            let existing: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name != "windows")
+                .collect();
+            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
+            assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "misc" && actual.name == "StageManager" {
+            let added: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "windows")
+                .copied()
+                .collect();
+            assert_eq!(
+                added,
+                [FieldSpec {
+                    name: "windows",
+                    ty: "StageManagerWindows",
+                    kind: "field",
+                    scalar: false,
+                    repeated: false,
+                    optional: false,
+                }]
+            );
+            let existing: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name != "windows")
                 .collect();
             assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
             assert_eq!(actual.variants, previous.variants);

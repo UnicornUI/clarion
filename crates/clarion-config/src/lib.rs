@@ -926,6 +926,7 @@ mod tests {
             overview {
                 stage-manager {
                     on
+                    windows "one"
                 }
             }
             "#,

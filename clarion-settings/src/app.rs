@@ -70,6 +70,7 @@ enum DropdownId {
     IconTheme,
     CursorTheme,
     OverviewStyle,
+    WorkspaceSwitchMode,
     DisplayMaxBpc,
     DisplayResolution,
     DisplayRefresh,
@@ -315,6 +316,16 @@ impl DropdownChoice {
             Self::IconTheme(value) => app.icon_theme_family == *value,
             Self::CursorTheme(value) => app.cursor_theme_family == *value,
             Self::CommonText(id, value) => match id {
+                DropdownId::WorkspaceSwitchMode => {
+                    let mode = if !app.commons_draft.workspace_switch_enabled {
+                        "off"
+                    } else if app.commons_draft.cube_enabled {
+                        "cube"
+                    } else {
+                        "workspace"
+                    };
+                    mode == *value
+                }
                 DropdownId::TouchpadClick => app.commons_draft.touchpad_click_method == *value,
                 DropdownId::TouchpadTapMap => app.commons_draft.touchpad_tap_button_map == *value,
                 DropdownId::TouchpadAccel => app.commons_draft.touchpad_accel_profile == *value,
@@ -413,6 +424,20 @@ impl DropdownChoice {
             }
             Self::CommonText(id, value) => {
                 match id {
+                    DropdownId::WorkspaceSwitchMode => match *value {
+                        "off" => {
+                            app.commons_draft.workspace_switch_enabled = false;
+                            app.commons_draft.cube_enabled = false;
+                        }
+                        "cube" => {
+                            app.commons_draft.workspace_switch_enabled = true;
+                            app.commons_draft.cube_enabled = true;
+                        }
+                        _ => {
+                            app.commons_draft.workspace_switch_enabled = true;
+                            app.commons_draft.cube_enabled = false;
+                        }
+                    },
                     DropdownId::TouchpadClick => {
                         app.commons_draft.touchpad_click_method = (*value).to_owned()
                     }
@@ -755,6 +780,20 @@ impl SettingsApp {
             DropdownId::OverviewStyle => vec![
                 (DropdownChoice::OverviewStyle("stage"), "空间舞台".into()),
                 (DropdownChoice::OverviewStyle("strip"), "经典纵向".into()),
+            ],
+            DropdownId::WorkspaceSwitchMode => vec![
+                (
+                    DropdownChoice::CommonText(DropdownId::WorkspaceSwitchMode, "off"),
+                    "关闭".into(),
+                ),
+                (
+                    DropdownChoice::CommonText(DropdownId::WorkspaceSwitchMode, "workspace"),
+                    "工作区滑动".into(),
+                ),
+                (
+                    DropdownChoice::CommonText(DropdownId::WorkspaceSwitchMode, "cube"),
+                    "Cube 翻转".into(),
+                ),
             ],
             DropdownId::HotCornerTopLeft => hot_corner_action_choices("top-left"),
             DropdownId::HotCornerTopRight => hot_corner_action_choices("top-right"),
@@ -3017,6 +3056,15 @@ impl SettingsApp {
                 "strip" => "经典纵向".into(),
                 _ => "空间舞台".into(),
             },
+            DropdownId::WorkspaceSwitchMode => {
+                if !self.commons_draft.workspace_switch_enabled {
+                    "关闭".into()
+                } else if self.commons_draft.cube_enabled {
+                    "Cube 翻转".into()
+                } else {
+                    "工作区滑动".into()
+                }
+            }
             DropdownId::HotCornerTopLeft => {
                 hot_corner_action_label(&self.commons_draft.hot_corner_top_left_action)
             }
@@ -5191,7 +5239,7 @@ impl SettingsApp {
                     "台前调度",
                     Some(self.help_hint(
                         "help-stage-manager",
-                        "当前窗口独占工作区，其余窗口收进左侧浮动栏。鼠标靠近屏幕左缘时浮动栏滑出，点击缩略图切换窗口；壁纸与窗口位置不受影响。",
+                        "左侧浮动栏显示其他工作区。点击缩略图切换工作区，每个工作区保留自己的窗口排列；把窗口拖到缩略图上可移动到该工作区。鼠标靠近屏幕左缘时浮动栏滑出；壁纸与窗口位置不受影响。",
                         p,
                         cx,
                     )),
@@ -5320,15 +5368,6 @@ impl SettingsApp {
                     |commons, value| commons.wobble_enabled = value,
                 ),
                 common_toggle_row(
-                    "立方体切换",
-                    "fx-cube",
-                    self.commons_draft.cube_enabled,
-                    p,
-                    cx,
-                    entity.clone(),
-                    |commons, value| commons.cube_enabled = value,
-                ),
-                common_toggle_row(
                     "窗口立体展开",
                     "fx-glide",
                     self.commons_draft.glide_enabled,
@@ -5447,15 +5486,19 @@ impl SettingsApp {
                     entity.clone(),
                     |commons, value| commons.window_resize_enabled = value,
                 ),
-                common_toggle_row(
-                    "切换工作区",
-                    "fx-workspace",
-                    self.commons_draft.workspace_switch_enabled,
+                widgets::row(
+                    "工作区切换动画",
+                    self.dropdown_control(
+                        &entity,
+                        "fx-workspace-mode",
+                        DropdownId::WorkspaceSwitchMode,
+                        p,
+                        cx,
+                    ),
                     p,
                     cx,
-                    entity.clone(),
-                    |commons, value| commons.workspace_switch_enabled = value,
-                ),
+                )
+                .into_any_element(),
             ],
             p,
         );
@@ -9016,6 +9059,7 @@ mod tests {
                     "slider-fx-speed",
                     "fx-open-effect",
                     "fx-blur",
+                    "fx-workspace-mode",
                 ],
             ),
             (
@@ -9047,7 +9091,6 @@ mod tests {
                     "mission-spread",
                     "mission-overview",
                     "fx-wobble",
-                    "fx-cube",
                     "fx-glide",
                 ],
             ),

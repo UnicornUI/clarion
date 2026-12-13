@@ -146,15 +146,23 @@ impl Default for Overview {
     }
 }
 
-/// macOS-style Stage Manager for the plain desktop, scoped to one workspace.
+/// macOS-style Stage Manager for the plain desktop.
 ///
-/// The focused window owns the stage; the other windows of the active
-/// workspace are collected into a floating left rail that reveals when the
-/// pointer approaches the edge. Window geometry, layout and wallpaper are
-/// never transformed.
+/// The floating left rail lists the output's workspaces. Clicking a card
+/// switches to that workspace; dragging a window onto a card moves the
+/// window there. Window geometry, layout and wallpaper are never transformed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StageManager {
     pub on: bool,
+}
+
+/// Accepted only so configurations written by the former window-set rail keep
+/// parsing after the workspace-rail migration. It has no runtime meaning.
+#[derive(knuffel::DecodeScalar, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StageManagerWindows {
+    #[default]
+    All,
+    One,
 }
 
 #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -163,6 +171,8 @@ pub struct StageManagerPart {
     pub off: bool,
     #[knuffel(child)]
     pub on: bool,
+    #[knuffel(child, unwrap(argument))]
+    pub windows: Option<StageManagerWindows>,
 }
 
 impl MergeWith<StageManagerPart> for StageManager {
