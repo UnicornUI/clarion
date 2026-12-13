@@ -344,6 +344,23 @@ fn public_catalog_preserves_previous_editor_contract() {
                     optional: false,
                 }]
             );
+            let grab = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "grab-mouse-when-focused")
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                grab,
+                [FieldSpec {
+                    name: "grab-mouse-when-focused",
+                    ty: "bool",
+                    kind: "child",
+                    scalar: true,
+                    repeated: false,
+                    optional: true,
+                }]
+            );
             let existing: Vec<_> = actual
                 .fields
                 .iter()
@@ -351,13 +368,16 @@ fn public_catalog_preserves_previous_editor_contract() {
                     field.name != "variable-refresh-rate"
                         && field.name != "pinch-sensitivity"
                         && field.name != "open-on-output"
+                        && field.name != "grab-mouse-when-focused"
                 })
                 .collect();
             let previous_fields: Vec<_> = previous
                 .fields
                 .iter()
                 .filter(|field| {
-                    field.name != "variable-refresh-rate" && field.name != "open-on-output"
+                    field.name != "variable-refresh-rate"
+                        && field.name != "open-on-output"
+                        && field.name != "grab-mouse-when-focused"
                 })
                 .collect();
             assert_eq!(existing, previous_fields);

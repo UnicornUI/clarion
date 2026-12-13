@@ -1,0 +1,62 @@
+# niri 同步 Phase 4 实施计划（配置 / IPC / 动作面）
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 把 niri 的动作参数、`focus-window-previous` 过滤、新工作区动作、FFM 与电源键行为移植到 Clarion 的 config/IPC/input 三层。
+
+**Architecture:** 每个动作都要同时改 `crates/clarion-config`（KDL + `From<clarion_ipc::Action>`）、`crates/clarion-ipc`（serde/clap 字段）、`src/input/mod.rs`（分发）与 shell 里构造该变体的地方。
+
+**Tech Stack:** knuffel（KDL）、serde/clap（IPC）、`src/layout` 动作层。
+
+**Spec:** `docs/niri-upstream-sync-2026-12-13.md` §5 Phase 4。
+
+## Global Constraints
+
+- IPC 新字段必须有 serde 默认值与 clap 默认值，保持旧 JSON/命令行兼容。
+- 新增 KDL 字段必须同时更新 `crates/clarion-config/tests/schema.rs` 的契约白名单。
+- 每个动作一个提交；`clarion-config`、`clarion-ipc`、`clarion --lib` 相关测试都要绿。
+
+## Review Focus
+
+- 旧配置/旧 IPC 请求在缺省字段时行为不变。
+- Shell（Spotlight 等）构造结构体变体处必须同步编译。
+- 新工作区动作必须走 `with_desktop_transition`，否则 core 镜像不同步。
+
+---
+
+### Task 1: 多 `open-on-output`（`d2b35c84`）— 已完成（`a17a370`）
+
+### Task 2: `grab-mouse-when-focused`（`531038d8`）— 已完成（`c2729eb`）
+
+### Task 3: FFM `outputs-only`（`541d1389`）— 阻塞
+
+配置字段与早退实现后测试暴露：`Layout::focus_output` 会通过 core 的 `select_output` 触发桌面过渡，
+把活动窗口切到新输出上的窗口；而 `activate_window` 又会把 selected output 切回窗口所在输出。
+Clarion 目前没有「只切输出、不动窗口焦点」的 core 原语，因此该规则无法按 niri 语义落地。
+
+- [ ] 先在 `clarion-core` 增加 select-output-without-window-focus 动作，再接 config 字段
+
+### Task 4: 工作区切换 `skip-animation`（`17111dbd`）
+
+### Task 5: 工作区内移动 `--focus`（`a855fd51`）
+
+### Task 6: `focus-window-previous` scope/filter（`fd6b7ed1`）
+
+### Task 7: 移窗/列到新工作区（`c89265c7` + `4d768b78` + `2fbc6f3b`）
+
+### Task 8: 忽略唤醒电源键（`04e36733`）
+
+### Task 9: FFM 手写板支持（`a3550fa0` + `cd7e90e3`）
+
+### Task 10: hotkey overlay 参数化绑定（`f4f80681` + `756af421`）
+
+---
+
+## 验收
+
+```sh
+cargo test -p clarion-config
+cargo test -p clarion-ipc
+cargo test -p clarion --lib
+cargo test --workspace
+```

@@ -11,8 +11,9 @@
 > 服务端按键重复、xdg-deco v2、SolidColor scanout 已接入；Phase 2 移植了尺寸覆盖规则、layer
 > 清理、watcher、光标、隐式重绘、触控激活与全屏 layer 语义（`d298b16b` 经核查为 N/A：
 > Clarion 没有那组 `unreachable!()` 状态机）；Phase 3 重写了手势落点（居中吸附 + 越界限制）。
-> 布局 harness 的 `6d9275d9`/`4cbe17ad`/`cc35f21f` 延后：它们要求把「新窗口宽度 None」的语义
-> 改成 layout 默认宽度，与 Clarion 现有语义冲突，需要单独决策。`cargo test --workspace` 与 vendor 记录审计全绿；
+> 布局 harness 的 `6d9275d9`/`4cbe17ad`/`cc35f21f` 已对齐（harness 此前漏了解析默认宽度，生产两侧本就一致）。
+> Phase 4 已落地多 `open-on-output` 与 `grab-mouse-when-focused`；FFM `outputs-only` 被
+> 「输出焦点与窗口焦点耦合」阻塞，需要先在 core 增加只切输出的原语。`cargo test --workspace` 与 vendor 记录审计全绿；
 > 改动在分支 `upstream/smithay-2bfaac35`，pin 以 `docs/wiki/Development:-Upstream-Sync.md` 为准。
 > 下文 §1 的表格记录的是**分析时**（升级前）的状态。
 
