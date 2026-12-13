@@ -686,134 +686,119 @@ pub fn snap_gesture(
         let view_width = context.view_width;
         let gaps = context.gaps;
 
-        let snap_points =
-            |col_x, col: &ColumnGeometry, prev_col_w: Option<f64>, next_col_w: Option<f64>| {
-                let col_w = col.width();
-                let mode = col.sizing_mode();
-
-                let area = if mode.is_maximized() {
-                    context.parent
-                } else {
-                    context.working
-                };
-
-                let left_strut = area.x;
-                let right_strut = context.view_width - area.width - area.x;
-
-                // Normal columns align with the working area, but fullscreen columns align with
-                // the view size.
-                if mode.is_fullscreen() {
-                    let left = col_x;
-                    let right = left + col_w;
-                    (left, right)
-                } else {
-                    // Logic from compute_new_view_offset.
-                    let padding = if mode.is_maximized() {
-                        0.
-                    } else {
-                        ((area.width - col_w) / 2.).clamp(0., gaps)
-                    };
-
-                    let center = if area.width <= col_w {
-                        col_x - left_strut
-                    } else {
-                        col_x - (area.width - col_w) / 2. - left_strut
-                    };
-                    let is_overflowing = |adj_col_w: Option<f64>| {
-                        center_on_overflow
-                            && adj_col_w
-                                .filter(|adj_col_w| {
-                                    // NOTE: This logic won't work entirely correctly with small
-                                    // fixed-size maximized windows (they have a different area
-                                    // and padding).
-                                    center_on_overflow
-                                        && adj_col_w + 3.0 * gaps + col_w > area.width
-                                })
-                                .is_some()
-                    };
-
-                    let left = if is_overflowing(next_col_w) {
-                        center
-                    } else {
-                        col_x - padding - left_strut
-                    };
-                    let right = if is_overflowing(prev_col_w) {
-                        center + view_width
-                    } else {
-                        col_x + col_w + padding + right_strut
-                    };
-                    (left, right)
-                }
-            };
-
-        // Prevent the gesture from snapping further than the first/last column, as this is
-        // generally undesired.
+        // The first column's left snap and the last column's right snap, used to keep the gesture
+        // from easily going past them.
         //
-        // It's ok if leftmost_snap is > rightmost_snap (this happens if the columns on a
-        // workspace total up to less than the workspace width).
-
-        // The first column's left snap isn't actually guaranteed to be the *leftmost* snap.
-        // With weird enough left strut and perhaps a maximized small fixed-size window, you
-        // can make the second window's left snap be further to the left than the first
-        // window's. The same goes for the rightmost snap.
-        //
-        // This isn't actually a big problem because it's very much an obscure edge case. Just
-        // need to make sure the code doesn't panic when that happens.
-        let leftmost_snap = snap_points(0., &columns[0], None, columns.get(1).map(|c| c.width())).0;
+        // The first column's left snap is not guaranteed to be the leftmost snap: with a weird
+        // enough left strut and a small fixed-size maximized window, the second column's left snap
+        // can be further left. The same goes for the rightmost snap.
+        let mut leftmost_snap = None;
+        let mut rightmost_snap = None;
         let last_col_idx = columns.len() - 1;
-        let last_col_x = columns
-            .iter()
-            .take(last_col_idx)
-            .fold(0., |col_x, col| col_x + col.width() + gaps);
-        let rightmost_snap = snap_points(
-            last_col_x,
-            &columns[last_col_idx],
-            last_col_idx
-                .checked_sub(1)
-                .and_then(|idx| columns.get(idx).map(|c| c.width())),
-            None,
-        )
-        .1 - view_width;
-
-        snapping_points.push(Snap {
-            view_pos: leftmost_snap,
-            col_idx: 0,
-        });
-        snapping_points.push(Snap {
-            view_pos: rightmost_snap,
-            col_idx: last_col_idx,
-        });
-
-        let mut push = |col_idx, left, right| {
-            if leftmost_snap < left && left < rightmost_snap {
-                snapping_points.push(Snap {
-                    view_pos: left,
-                    col_idx,
-                });
-            }
-
-            let right = right - view_width;
-            if leftmost_snap < right && right < rightmost_snap {
-                snapping_points.push(Snap {
-                    view_pos: right,
-                    col_idx,
-                });
-            }
-        };
+        let current_view_pos = column_x(columns, active, gaps) + release.current;
 
         let mut col_x = 0.;
         for (col_idx, col) in columns.iter().enumerate() {
-            let (left, right) = snap_points(
-                col_x,
-                col,
-                col_idx
-                    .checked_sub(1)
-                    .and_then(|idx| columns.get(idx).map(|c| c.width())),
-                columns.get(col_idx + 1).map(|c| c.width()),
-            );
-            push(col_idx, left, right);
+            let col_w = col.width();
+            let mode = col.sizing_mode();
 
-            col_x += col.width() + gaps;
+            let area = if mode.is_maximized() {
+                context.parent
+            } else {
+                context.working
+            };
+
+            let left_strut = area.x;
+            let right_strut = view_width - area.width - area.x;
+
+            // Normal columns align with the working area, but fullscreen columns align with the
+            // view size.
+            if mode.is_fullscreen() {
+                let view_pos = col_x;
+                snapping_points.push(Snap { view_pos, col_idx });
+
+                if col_idx == 0 {
+                    leftmost_snap = Some(view_pos);
+                } else if col_idx == last_col_idx {
+                    rightmost_snap = Some(view_pos);
+                }
+            } else {
+                // Logic from compute_new_view_offset.
+                let padding = if mode.is_maximized() {
+                    0.
+                } else {
+                    ((area.width - col_w) / 2.).clamp(0., gaps)
+                };
+
+                // Always add the center snap, especially useful on ultrawides.
+                let center = if area.width <= col_w {
+                    col_x - left_strut
+                } else {
+                    col_x - (area.width - col_w) / 2. - left_strut
+                };
+                snapping_points.push(Snap {
+                    view_pos: center,
+                    col_idx,
+                });
+
+                if col_idx == 0 {
+                    leftmost_snap = Some(center);
+                } else if col_idx == last_col_idx {
+                    rightmost_snap = Some(center);
+                }
+
+                let is_overflowing = |adj_col_w: Option<f64>| {
+                    center_on_overflow
+                        && adj_col_w
+                            .filter(|adj_col_w| {
+                                // NOTE: This logic won't work entirely correctly with small
+                                // fixed-size maximized windows (they have a different area and
+                                // padding).
+                                center_on_overflow
+                                    && adj_col_w + 3.0 * gaps + col_w > area.width
+                            })
+                            .is_some()
+                };
+
+                if !is_overflowing(columns.get(col_idx + 1).map(|c| c.width())) {
+                    let view_pos = col_x - padding - left_strut;
+                    snapping_points.push(Snap { view_pos, col_idx });
+
+                    if col_idx == 0 {
+                        leftmost_snap = Some(view_pos);
+                    }
+                }
+
+                if !is_overflowing(
+                    col_idx
+                        .checked_sub(1)
+                        .and_then(|idx| columns.get(idx).map(|c| c.width())),
+                ) {
+                    let view_pos = col_x + col_w + padding + right_strut - view_width;
+                    snapping_points.push(Snap { view_pos, col_idx });
+
+                    if col_idx == last_col_idx {
+                        rightmost_snap = Some(view_pos);
+                    }
+                }
+            }
+
+            col_x += col_w + gaps;
+        }
+
+        // Prevent the gesture from snapping further than the first/last column, unless it was
+        // released far enough past the edge, which is convenient on ultrawides.
+        if let Some((mut left, mut right)) = Option::zip(leftmost_snap, rightmost_snap) {
+            // If the columns total less than the workspace width, left will be > right. That still
+            // allows intermediate snaps.
+            if left > right {
+                std::mem::swap(&mut left, &mut right);
+            }
+
+            snapping_points.retain(|snap| {
+                (current_view_pos < left || left <= snap.view_pos)
+                    && (right < current_view_pos || snap.view_pos <= right)
+            });
         }
     }
 
@@ -1198,6 +1183,90 @@ mod tests {
             })
         );
     }
+    #[test]
+    fn release_centers_on_the_column_under_the_gesture() {
+        let columns = [ColumnGeometry {
+            width: 400.,
+            sizing: ColumnSizing::Normal,
+        }; 3];
+
+        // Column 1's center view position is
+        // 410 - (980 - 400) / 2 - 10 = 110; its view offset is 110 - 410 = -300.
+        assert_eq!(
+            snap_gesture(
+                &columns,
+                0,
+                context(false),
+                Release {
+                    current: 0.,
+                    target: 110.,
+                    velocity: 0.
+                }
+            ),
+            Some(SnapDecision {
+                active: 1,
+                motion: MotionIntent {
+                    from: -410.,
+                    to: -300.,
+                    velocity: 0.
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn release_keeps_edge_snaps_unless_the_gesture_went_past_them() {
+        let columns = [ColumnGeometry {
+            width: 400.,
+            sizing: ColumnSizing::Normal,
+        }; 3];
+
+        // First column's center is -300, past the -10 left edge. A gesture released
+        // near the edge must not snap there...
+        assert_eq!(
+            snap_gesture(
+                &columns,
+                0,
+                context(false),
+                Release {
+                    current: 0.,
+                    target: -200.,
+                    velocity: 0.
+                }
+            ),
+            Some(SnapDecision {
+                active: 0,
+                motion: MotionIntent {
+                    from: 0.,
+                    to: -20.,
+                    velocity: 0.
+                }
+            })
+        );
+
+        // ...but one released well past the edge may, which is what makes ultrawides usable.
+        assert_eq!(
+            snap_gesture(
+                &columns,
+                0,
+                context(false),
+                Release {
+                    current: -200.,
+                    target: -300.,
+                    velocity: 0.
+                }
+            ),
+            Some(SnapDecision {
+                active: 0,
+                motion: MotionIntent {
+                    from: -200.,
+                    to: -300.,
+                    velocity: 0.
+                }
+            })
+        );
+    }
+
     #[test]
     fn live_bounds_need_no_topology_snapshot_and_empty_or_invalid_release_is_rejected() {
         assert_eq!(
