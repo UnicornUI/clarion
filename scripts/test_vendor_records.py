@@ -23,17 +23,19 @@ def manifest(path):
 def patched_checkouts(root_manifest):
     """`third_party/<name>` checkouts selected by a patch or a path dependency.
 
-    Patch entries point at the checkout root. A workspace path dependency that
-    points under `third_party` (possibly into one crate of a multi-crate vendor
-    tree) is normalized to its two-component checkout root. Prepared upstream
-    trees such as `.gpui-src` are not third_party checkouts and are ignored.
+    Patch entries point at the checkout root, or into one crate of a
+    multi-crate vendor tree (normalized to its two-component root). A workspace
+    path dependency pointing under `third_party` is normalized the same way.
+    Prepared upstream trees such as `.gpui-src` are not third_party checkouts
+    and are ignored.
     """
     checkouts = {}
     for table in root_manifest.get("patch", {}).values():
         for crate, source in table.items():
             path = source.get("path") if isinstance(source, dict) else None
             if path and Path(path).parts[:1] == ("third_party",):
-                checkouts[crate] = Path(path)
+                parts = Path(path).parts
+                checkouts[crate] = Path(*parts[:2])
     for crate, source in root_manifest.get("workspace", {}).get("dependencies", {}).items():
         path = source.get("path") if isinstance(source, dict) else None
         if path and Path(path).parts[:1] == ("third_party",):
@@ -79,6 +81,18 @@ class VendorRecordTests(unittest.TestCase):
         cls.directories = {
             path.name: path for path in THIRD_PARTY.iterdir() if path.is_dir()
         } if THIRD_PARTY.is_dir() else {}
+
+    def test_patch_entry_inside_a_multi_crate_tree_uses_the_checkout_root(self):
+        manifest = {
+            "patch": {
+                "https://github.com/Example/multi.git": {
+                    "other-crate": {"path": "third_party/smithay/smithay-drm-extras"},
+                }
+            }
+        }
+        self.assertEqual(
+            patched_checkouts(manifest), {"other-crate": Path("third_party/smithay")}
+        )
 
     def test_every_patched_checkout_exists_and_is_named_in_agents(self):
         self.assertTrue(self.checkouts, "Cargo.toml patches no third_party checkout")
