@@ -7,10 +7,12 @@
 
 结论先说：
 
-> **进度（2026-12-13）：Phase 1 与 Phase 2 已落地。** Smithay vendor 已升到 `2bfaac35`，
+> **进度（2026-12-13）：Phase 1–3 已落地（Phase 3 的 harness 测试延后）。** Smithay vendor 已升到 `2bfaac35`，
 > 服务端按键重复、xdg-deco v2、SolidColor scanout 已接入；Phase 2 移植了尺寸覆盖规则、layer
 > 清理、watcher、光标、隐式重绘、触控激活与全屏 layer 语义（`d298b16b` 经核查为 N/A：
-> Clarion 没有那组 `unreachable!()` 状态机）。`cargo test --workspace` 与 vendor 记录审计全绿；
+> Clarion 没有那组 `unreachable!()` 状态机）；Phase 3 重写了手势落点（居中吸附 + 越界限制）。
+> 布局 harness 的 `6d9275d9`/`4cbe17ad`/`cc35f21f` 延后：它们要求把「新窗口宽度 None」的语义
+> 改成 layout 默认宽度，与 Clarion 现有语义冲突，需要单独决策。`cargo test --workspace` 与 vendor 记录审计全绿；
 > 改动在分支 `upstream/smithay-2bfaac35`，pin 以 `docs/wiki/Development:-Upstream-Sync.md` 为准。
 > 下文 §1 的表格记录的是**分析时**（升级前）的状态。
 

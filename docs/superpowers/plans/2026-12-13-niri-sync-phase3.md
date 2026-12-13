@@ -1,0 +1,71 @@
+# niri 同步 Phase 3 实施计划（视口手势 + 布局测试 harness）
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 把 niri 的手势落点规则（居中吸附、越界限制）移植进 `crates/clarion-core/src/viewport.rs`，并评估布局测试 harness 的上游修正。
+
+**Architecture:** 手势是纯数学（`clarion-core`，可单测）；`src/layout/scrolling.rs` 只是适配层。测试 harness 的改动牵扯 Clarion 自己的新窗口宽度语义，需要单独决策。
+
+**Tech Stack:** Rust 2021、`clarion-core` 纯函数测试、`src/layout/tests.rs` op harness。
+
+**Spec:** `docs/niri-upstream-sync-2026-12-13.md` §5 Phase 3。
+
+## Global Constraints
+
+- 不运行 `cargo fmt`；不引入新 clippy 警告。
+- `context.centered`（居中布局）分支保持原样，只改非居中分支。
+- 四个上游提交必须一次落地，中间态都是回归。
+
+## Review Focus
+
+- 居中布局（`centered = true`）的落点不能变。
+- 列总宽小于工作区时 `leftmost_snap > rightmost_snap` 不能 panic。
+- 全屏列、maximized 小固定列仍要能落到正确吸附点。
+
+---
+
+### Task 1: 手势重写（`e1dc654c` + `4980def3` + `f73c1456` + `02ee0585`）
+
+**Files:**
+- Modify: `crates/clarion-core/src/viewport.rs`（`snap_gesture` 非居中分支）
+- Test: 同文件 `mod tests`
+
+**Interfaces:**
+- Consumes: `SnapContext::{working, parent, view_width, gaps, center_on_overflow}`、`Release::{current, target, velocity}`
+- Produces: 无签名变化；`snap_gesture` 的落点集合变化。
+
+- [x] **Step 1: 写失败测试** `release_centers_on_the_column_under_the_gesture`
+- [x] **Step 2: 跑测试确认失败**（旧实现返回 `to: -430`）
+- [x] **Step 3: 实现**：每列总是推入 center 吸附；左右吸附仅在相邻列不 overflow 时推入；记录 `leftmost/rightmost` 与 `current_view_pos`，在释放越过边界时才保留越界吸附
+- [x] **Step 4: 加边界测试** `release_keeps_edge_snaps_unless_the_gesture_went_past_them`（未越界夹到 -20，越界可到 -300）
+- [x] **Step 5: 跑 `cargo test -p clarion-core` 与 `-p clarion --lib viewport`**
+
+---
+
+### Task 2: 布局 harness 的上游修正（`6d9275d9` + `4cbe17ad`）— 延后
+
+**Files:**
+- `src/layout/tests.rs`
+
+**Why deferred:** 上游让 `Op::AddWindow` 传 `resolve_default_width(None, false)`。Clarion 的
+`resolve_scrolling_width` 把 `None` 解释为「用客户端请求宽度」，传默认比例会把既有测试
+`preset_column_width_reset_after_set_width` 的语义从「固定 100」改成「50% 工作区」。这不是
+harness 小修，而是「新窗口默认宽度」的生产语义差异，需要单独确认后再动。
+
+- [ ] **Step 1** 决定是否把 `resolve_scrolling_width` / `scrolling.new_window_size` 的 `None`
+  语义对齐 niri（`None` = 使用 layout 默认宽度）
+- [ ] **Step 2** 对齐后再移植 `6d9275d9`、`4cbe17ad` 与 `cc35f21f` 的 12 个尺寸测试
+
+### Task 3: `cc35f21f` 的 12 个移动列尺寸测试 — 随 Task 2 延后
+
+它们依赖与 Task 2 相同的 harness 语义。
+
+---
+
+## 验收
+
+```sh
+cargo test -p clarion-core
+cargo test -p clarion --lib
+cargo test --workspace
+```
