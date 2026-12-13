@@ -28,6 +28,72 @@ fn set_up() -> (Fixture, ClientId, WlSurface) {
 }
 
 #[test]
+fn maximized_honours_max_size_rule() {
+    let config =
+        clarion_config::Config::parse_mem("window-rule { max-width 500; max-height 700; }")
+            .unwrap();
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(100, 100);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.client(id).window(&surface).ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let window_id = f.clarion().layout.windows().next().unwrap().1.window.clone();
+    f.clarion().layout.toggle_maximized(&window_id);
+    f.double_roundtrip(id);
+
+    let configure = f
+        .client(id)
+        .window(&surface)
+        .recent_configures()
+        .last()
+        .expect("maximized configure");
+    assert_eq!(configure.size, (500, 700));
+}
+
+#[test]
+fn fullscreen_honours_max_size_rule() {
+    let config =
+        clarion_config::Config::parse_mem("window-rule { max-width 500; max-height 700; }")
+            .unwrap();
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(100, 100);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.client(id).window(&surface).ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let window_id = f.clarion().layout.windows().next().unwrap().1.window.clone();
+    f.clarion().layout.set_fullscreen(&window_id, true);
+    f.double_roundtrip(id);
+
+    let configure = f
+        .client(id)
+        .window(&surface)
+        .recent_configures()
+        .last()
+        .expect("fullscreen configure");
+    assert_eq!(configure.size, (500, 700));
+}
+
+#[test]
 fn windowed_fullscreen() {
     let (mut f, id, surface) = set_up();
 
