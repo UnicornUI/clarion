@@ -44,7 +44,9 @@ Clarion 目前没有「只切输出、不动窗口焦点」的 core 原语，因
 
 ### Task 7: 移窗/列到新工作区（`c89265c7` + `4d768b78` + `2fbc6f3b`）
 
-### Task 8: 忽略唤醒电源键（`04e36733`）
+### Task 8: 忽略唤醒电源键（`04e36733`）— 已完成（`4fe5b76`）
+
+内部 `PowerKeySuspend` 动作；logind `PrepareForSleep` 在睡眠期间与唤醒后 3 秒内忽略电源键。
 
 ### Task 9: FFM 手写板支持（`a3550fa0` + `cd7e90e3`）— 已完成（`404831d`）
 
