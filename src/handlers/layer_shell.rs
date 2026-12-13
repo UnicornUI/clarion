@@ -68,6 +68,11 @@ impl WlrLayerShellHandler for State {
             self.clarion.mapped_layer_surfaces.remove(&layer);
             Some(output)
         } else {
+            // The output may already be gone; drop any stale entry by surface.
+            self.clarion
+                .mapped_layer_surfaces
+                .retain(|layer, _| layer.layer_surface() != &surface);
+
             None
         };
         if let Some(output) = output {
