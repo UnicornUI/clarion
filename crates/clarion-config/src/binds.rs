@@ -319,7 +319,10 @@ pub enum Action {
     #[knuffel(skip)]
     FocusWindow(u64),
     FocusWindowInColumn(#[knuffel(argument)] u8),
-    FocusWindowPrevious,
+    FocusWindowPrevious(
+        #[knuffel(property(name = "scope"), default)] MruScope,
+        #[knuffel(property(name = "filter"), default)] MruFilter,
+    ),
     FocusColumnLeft,
     #[knuffel(skip)]
     FocusColumnLeftUnderMouse,
@@ -698,7 +701,19 @@ impl From<clarion_ipc::Action> for Action {
             },
             clarion_ipc::Action::FocusWindow { id } => Self::FocusWindow(id),
             clarion_ipc::Action::FocusWindowInColumn { index } => Self::FocusWindowInColumn(index),
-            clarion_ipc::Action::FocusWindowPrevious {} => Self::FocusWindowPrevious,
+            clarion_ipc::Action::FocusWindowPrevious { scope, filter } => {
+                Self::FocusWindowPrevious(
+                    match scope {
+                        None | Some(clarion_ipc::RecentWindowsScope::All) => MruScope::All,
+                        Some(clarion_ipc::RecentWindowsScope::Output) => MruScope::Output,
+                        Some(clarion_ipc::RecentWindowsScope::Workspace) => MruScope::Workspace,
+                    },
+                    match filter {
+                        None | Some(clarion_ipc::RecentWindowsFilter::All) => MruFilter::All,
+                        Some(clarion_ipc::RecentWindowsFilter::AppId) => MruFilter::AppId,
+                    },
+                )
+            }
             clarion_ipc::Action::FocusColumnLeft {} => Self::FocusColumnLeft,
             clarion_ipc::Action::FocusColumnRight {} => Self::FocusColumnRight,
             clarion_ipc::Action::FocusColumnFirst {} => Self::FocusColumnFirst,

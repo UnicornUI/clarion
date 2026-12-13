@@ -379,7 +379,10 @@ fn core_action(id: &str) -> Option<clarion_ipc::Action> {
         "window.fullscreen" => Ipc::FullscreenWindow { id: None },
         "window.windowed-fullscreen" => Ipc::ToggleWindowedFullscreen { id: None },
         "window.minimize" => Ipc::MinimizeWindow { id: None },
-        "window.focus-previous" => Ipc::FocusWindowPrevious {},
+        "window.focus-previous" => Ipc::FocusWindowPrevious {
+            scope: None,
+            filter: None,
+        },
         "window.focus-up" => Ipc::FocusWindowUp {},
         "window.focus-down" => Ipc::FocusWindowDown {},
         "window.focus-top" => Ipc::FocusWindowTop {},

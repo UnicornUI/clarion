@@ -213,9 +213,18 @@ fn public_catalog_preserves_previous_editor_contract() {
             let variants: Vec<_> = actual
                 .variants
                 .iter()
-                .filter(|name| **name != "minimize-window" && !ADDED_ACTION_FIELDS.contains(name))
+                .filter(|name| {
+                    **name != "minimize-window"
+                        && **name != "focus-window-previous"
+                        && !ADDED_ACTION_FIELDS.contains(name)
+                })
                 .collect();
-            assert_eq!(variants, previous.variants.iter().collect::<Vec<_>>());
+            let previous_variants: Vec<_> = previous
+                .variants
+                .iter()
+                .filter(|name| **name != "focus-window-previous")
+                .collect();
+            assert_eq!(variants, previous_variants);
             assert_eq!(
                 actual
                     .variants
@@ -549,6 +558,29 @@ fn public_catalog_preserves_previous_editor_contract() {
                 .filter(|field| field.name != "stage-manager")
                 .collect();
             assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
+            assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "binds" && actual.name == "Action::FocusWindowPrevious" {
+            assert_eq!(
+                actual.fields,
+                [
+                    FieldSpec {
+                        name: "scope",
+                        ty: "MruScope",
+                        kind: "property",
+                        scalar: true,
+                        repeated: false,
+                        optional: true,
+                    },
+                    FieldSpec {
+                        name: "filter",
+                        ty: "MruFilter",
+                        kind: "property",
+                        scalar: true,
+                        repeated: false,
+                        optional: true,
+                    },
+                ]
+            );
             assert_eq!(actual.variants, previous.variants);
         } else {
             assert_eq!(actual, previous);
