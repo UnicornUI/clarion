@@ -1119,6 +1119,14 @@ impl StageManagerUi {
                 })
                 .collect();
         }
+        // Only cards in the current plan may keep an offscreen texture. The
+        // rail can show every workspace and a flight card for every moving
+        // window; without this sweep each one ever shown would retain a GPU
+        // buffer after it leaves the rail.
+        let live: HashSet<u64> = cards.iter().map(|card| card.core_id).collect();
+        self.textures
+            .borrow_mut()
+            .retain(|texture| live.contains(&texture.core_id));
         state.cards = cards.clone();
         if state
             .hover

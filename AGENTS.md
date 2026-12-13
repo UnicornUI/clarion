@@ -318,7 +318,8 @@ Stage Manager 的左侧浮动 rail 是 workspace 列表，不是窗口组列表�
 `Layout::stage_manager_workspaces(output)` 返回每个 workspace 的 id、名称、完整 live window
 列表和该 workspace 的 view size；rail 用 workspace view size 决定卡片宽高比，
 `StageRailCard::members` 是 workspace 内所有窗口，离屏卡片按现有 member fan 规则把它们
-错位层叠成一张 workspace 预览。点击卡片调用 `Layout::switch_workspace_on_output`，
+错位层叠成一张 workspace 预览；每次 plan 只保留当前 cards 对应的 `CardTexture`，离开 rail 的
+workspace/飞行卡纹理必须 prune，不能累积。点击卡片调用 `Layout::switch_workspace_on_output`，
 只切换 workspace，保留该 workspace 原有的 scrolling/Dwindle/floating、窗口位置和焦点。
 把正在拖动的窗口放到 workspace 卡片上调用
 `Layout::move_interactive_window_to_workspace`：先取消原拖动，再把该窗口移到目标
