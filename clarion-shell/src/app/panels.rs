@@ -51,10 +51,13 @@ pub(crate) const DOCK_MENU_ROW: f32 = 30.;
 /// Row gap and body padding of the Dock context menu, matching the view.
 pub(crate) const DOCK_MENU_GAP: f32 = 4.;
 pub(crate) const DOCK_MENU_PAD: f32 = 7.;
+pub(crate) const DOCK_MENU_PAD_Y: f32 = 10.;
 /// Outer menu/card radius and the inner row radius that stays concentric with
 /// the inset body padding.
 pub(crate) const DOCK_MENU_RADIUS: f32 = crate::desktop_menu::DESKTOP_MENU_RADIUS;
-pub(crate) const DOCK_MENU_ROW_RADIUS: f32 = DOCK_MENU_RADIUS - DOCK_MENU_PAD;
+pub(crate) const DOCK_MENU_ROW_RADIUS: f32 = DOCK_MENU_RADIUS - DOCK_MENU_PAD_Y;
+pub(crate) const DOCK_MENU_ROW_MARGIN: f32 = DOCK_MENU_PAD_Y - DOCK_MENU_PAD;
+pub(crate) const DOCK_MENU_ROW_PADDING: f32 = 9.;
 /// The menu body's one-point border on each side.
 pub(crate) const DOCK_MENU_BORDER: f32 = 2.;
 /// A Dock menu never gets narrower than a single compact text menu, even when
@@ -178,13 +181,16 @@ pub(crate) fn dock_menu_text_content_height(state: &ViewState, id: &str) -> f32 
     if separator > 0. {
         rows += 1. + state.dock_recents.len() as f32;
     }
-    2. * DOCK_MENU_PAD + rows * DOCK_MENU_ROW + separator + (rows + separator - 1.) * DOCK_MENU_GAP
+    2. * DOCK_MENU_PAD_Y
+        + rows * DOCK_MENU_ROW
+        + separator
+        + (rows + separator - 1.) * DOCK_MENU_GAP
 }
 
 /// The trash menu is two fixed rows, so its body height does not depend on
 /// the catalog the way the Dock's application click menu does.
 pub(crate) fn dock_trash_menu_content_height() -> f32 {
-    2. * DOCK_MENU_PAD + 2. * DOCK_MENU_ROW + DOCK_MENU_GAP
+    2. * DOCK_MENU_PAD_Y + 2. * DOCK_MENU_ROW + DOCK_MENU_GAP
 }
 
 /// The hover preview's window cards sit in one row, like Clavis' hover preview.
@@ -261,7 +267,7 @@ pub(crate) fn dock_live_preview_rects(
         };
     let body_y = popup.origin.y;
     let row_x = body_x + px(DOCK_MENU_PAD);
-    let row_y = body_y + px(DOCK_MENU_PAD);
+    let row_y = body_y + px(DOCK_MENU_PAD_Y);
     let thumb_width = (metrics.card_width - 2. * (DOCK_CARD_PAD + DOCK_CARD_BORDER)).max(0.);
     let thumb_height = thumb_width / DOCK_CARD_ASPECT;
     let thumb_dx = px(DOCK_CARD_PAD + DOCK_CARD_BORDER);
@@ -322,7 +328,7 @@ pub(crate) fn dock_menu_metrics(
         // measure a menu before it opens still get a sensible body.
         return DockMenuMetrics {
             width: DOCK_MENU_WIDTH.min(available),
-            content_height: 2. * DOCK_MENU_PAD + 2. * DOCK_MENU_ROW + DOCK_MENU_GAP,
+            content_height: 2. * DOCK_MENU_PAD_Y + 2. * DOCK_MENU_ROW + DOCK_MENU_GAP,
             card_width: 0.,
             card_gap: 0.,
             row_width: 0.,
@@ -334,7 +340,7 @@ pub(crate) fn dock_menu_metrics(
         let width = DOCK_MENU_WIDTH.min(available);
         let card_width = (width - 2. * DOCK_MENU_PAD).max(0.);
         let card_gap = DOCK_CARD_GAP;
-        let content_height = 2. * DOCK_MENU_PAD
+        let content_height = 2. * DOCK_MENU_PAD_Y
             + windows * dock_text_card_height()
             + (windows - 1.).max(0.) * card_gap;
         return DockMenuMetrics {
@@ -354,7 +360,7 @@ pub(crate) fn dock_menu_metrics(
     let (row_width, card_width, card_gap) = dock_card_row(windows as usize, inner);
     DockMenuMetrics {
         width,
-        content_height: 2. * DOCK_MENU_PAD + dock_card_height(card_width),
+        content_height: 2. * DOCK_MENU_PAD_Y + dock_card_height(card_width),
         card_width,
         card_gap,
         row_width,
@@ -696,7 +702,7 @@ fn folder_popup_size(
     };
     let width = width.min(w - 24.);
     let content = rows as f32 * row_height + (rows.saturating_sub(1)) as f32 * row_gap;
-    let height = 2. * DOCK_MENU_PAD
+    let height = 2. * DOCK_MENU_PAD_Y
         + FOLDER_HEADER
         + 8.
         + content
@@ -721,7 +727,7 @@ fn folder_menu_window_height() -> f32 {
     // the popup ends exactly under the last action. Choice rows have their own
     // gap because each group is a separate flex column.
     let blocks = 1. + separators + labels + groups + actions;
-    2. * DOCK_MENU_PAD
+    2. * DOCK_MENU_PAD_Y
         + FOLDER_MENU_HEADER_ROW
         + separators * FOLDER_MENU_SEPARATOR_ROW
         + labels * FOLDER_MENU_LABEL_ROW
@@ -1106,7 +1112,7 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             let (container_w, container_h) =
                 crate::view::macos_dock::drawer_size(f32::from(*icon_size), ids.len());
             let width = (container_w + 2. * DOCK_MENU_PAD).min(w - 24.);
-            let body_height = (container_h + 2. * DOCK_MENU_PAD).min(available);
+            let body_height = (container_h + 2. * DOCK_MENU_PAD_Y).min(available);
             let panel = Panel::DockOverflow {
                 ids: ids.clone(),
                 icon_size: *icon_size,
@@ -1566,7 +1572,7 @@ mod tests {
         // belong to the click menu.
         assert_eq!(
             metrics.content_height,
-            2. * DOCK_MENU_PAD + dock_card_height(metrics.card_width)
+            2. * DOCK_MENU_PAD_Y + dock_card_height(metrics.card_width)
         );
     }
 
@@ -1651,7 +1657,7 @@ mod tests {
         let content = metrics.content_height;
         // The hover preview is the card row; the window is the content plus
         // the body's two-point border and the triangle.
-        let expected = 2. * DOCK_MENU_PAD + dock_card_height(metrics.card_width);
+        let expected = 2. * DOCK_MENU_PAD_Y + dock_card_height(metrics.card_width);
         assert!((content - expected).abs() < 0.01);
         for position in [
             DockPosition::Bottom,
@@ -1883,7 +1889,7 @@ mod tests {
         hover.prefs.dock_hover_thumbnails = false;
         let available = dock_menu_available_width(&hover, 1440., 900.);
         let metrics = dock_menu_metrics(&hover, id, available);
-        let expected = 2. * DOCK_MENU_PAD + 2. * dock_text_card_height() + DOCK_CARD_GAP;
+        let expected = 2. * DOCK_MENU_PAD_Y + 2. * dock_text_card_height() + DOCK_CARD_GAP;
         assert!((metrics.content_height - expected).abs() < 0.01);
         assert!((metrics.width - DOCK_MENU_WIDTH).abs() < 0.01);
         assert!((metrics.card_width - (DOCK_MENU_WIDTH - 2. * DOCK_MENU_PAD)).abs() < 0.01);
@@ -2053,7 +2059,7 @@ mod tests {
         // still has two rows and no empty band below them.
         let metrics = dock_menu_metrics(&state, id, 1440. - 24.);
         assert!(
-            (metrics.content_height - (2. * DOCK_MENU_PAD + 2. * DOCK_MENU_ROW + DOCK_MENU_GAP))
+            (metrics.content_height - (2. * DOCK_MENU_PAD_Y + 2. * DOCK_MENU_ROW + DOCK_MENU_GAP))
                 .abs()
                 < 0.01
         );

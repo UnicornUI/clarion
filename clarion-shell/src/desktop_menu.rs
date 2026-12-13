@@ -21,16 +21,19 @@ pub(crate) const DESKTOP_MENU_WIDTH: f32 = 218.;
 pub(crate) const DESKTOP_MENU_ROW_H: f32 = 30.;
 pub(crate) const DESKTOP_MENU_SEPARATOR_H: f32 = 9.;
 pub(crate) const DESKTOP_MENU_PADDING: f32 = 7.;
+pub(crate) const DESKTOP_MENU_PADDING_Y: f32 = 10.;
 pub(crate) const DESKTOP_MENU_RADIUS: f32 = 24.;
 /// A hovered row starts one padding step inside the card, so its radius is
 /// the outer radius minus that inset: the two arcs stay concentric.
-pub(crate) const DESKTOP_MENU_ROW_RADIUS: f32 = DESKTOP_MENU_RADIUS - DESKTOP_MENU_PADDING;
+pub(crate) const DESKTOP_MENU_ROW_RADIUS: f32 = DESKTOP_MENU_RADIUS - DESKTOP_MENU_PADDING_Y;
+const DESKTOP_MENU_ROW_MARGIN: f32 = DESKTOP_MENU_PADDING_Y - DESKTOP_MENU_PADDING;
+const DESKTOP_MENU_ROW_PADDING: f32 = 9.;
 pub(crate) const DESKTOP_MENU_ICON: f32 = 16.;
 
 /// The Open With flyout sits to the side of the primary card, one row below
 /// its top edge so the submenu's first row lines up with the parent row.
 pub(crate) const DESKTOP_SUBMENU_GAP: f32 = 4.;
-const DESKTOP_SUBMENU_TOP: f32 = DESKTOP_MENU_PADDING + DESKTOP_MENU_ROW_H;
+const DESKTOP_SUBMENU_TOP: f32 = DESKTOP_MENU_PADDING_Y + DESKTOP_MENU_ROW_H;
 
 const HINT_COPY: &[&str] = &["⌘", "C"];
 const HINT_CUT: &[&str] = &["⌘", "X"];
@@ -52,7 +55,7 @@ pub(crate) fn context_menu_height(
     } else {
         (6 + usize::from(can_paste), 1 + usize::from(can_paste))
     };
-    DESKTOP_MENU_PADDING * 2.
+    DESKTOP_MENU_PADDING_Y * 2.
         + rows as f32 * DESKTOP_MENU_ROW_H
         + separators as f32 * DESKTOP_MENU_SEPARATOR_H
         // The one-point border is inside the fixed height too.
@@ -62,7 +65,7 @@ pub(crate) fn context_menu_height(
 /// The Open With flyout's fixed height. It lists every matching application,
 /// one row per app, a rule and the chooser escape hatch.
 pub(crate) fn open_with_menu_height(apps: usize) -> f32 {
-    DESKTOP_MENU_PADDING * 2.
+    DESKTOP_MENU_PADDING_Y * 2.
         + (apps as f32 + 1.) * DESKTOP_MENU_ROW_H
         + DESKTOP_MENU_SEPARATOR_H
         + 2.
@@ -365,7 +368,8 @@ impl DesktopMenuView {
             .id(id)
             .debug_selector(move || id.to_owned())
             .h(px(DESKTOP_MENU_ROW_H))
-            .px(px(12.))
+            .mx(px(DESKTOP_MENU_ROW_MARGIN))
+            .px(px(DESKTOP_MENU_ROW_PADDING))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -442,7 +446,8 @@ impl DesktopMenuView {
             .id("desktop-open-with")
             .debug_selector(|| "desktop-open-with".into())
             .h(px(DESKTOP_MENU_ROW_H))
-            .px(px(12.))
+            .mx(px(DESKTOP_MENU_ROW_MARGIN))
+            .px(px(DESKTOP_MENU_ROW_PADDING))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -504,7 +509,8 @@ impl DesktopMenuView {
             .w_full()
             .h_full()
             .overflow_y_scroll()
-            .p(px(DESKTOP_MENU_PADDING))
+            .px(px(DESKTOP_MENU_PADDING))
+            .py(px(DESKTOP_MENU_PADDING_Y))
             .flex()
             .flex_col();
         let open = path.clone();
@@ -594,7 +600,8 @@ impl DesktopMenuView {
             .w_full()
             .h_full()
             .overflow_y_scroll()
-            .p(px(DESKTOP_MENU_PADDING))
+            .px(px(DESKTOP_MENU_PADDING))
+            .py(px(DESKTOP_MENU_PADDING_Y))
             .flex()
             .flex_col();
         if self.has_selection {
@@ -772,7 +779,8 @@ impl DesktopMenuView {
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector.clone())
             .h(px(DESKTOP_MENU_ROW_H))
-            .px(px(12.))
+            .mx(px(DESKTOP_MENU_ROW_MARGIN))
+            .px(px(DESKTOP_MENU_ROW_PADDING))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -820,7 +828,8 @@ impl DesktopMenuView {
             .w_full()
             .h_full()
             .overflow_y_scroll()
-            .p(px(DESKTOP_MENU_PADDING))
+            .px(px(DESKTOP_MENU_PADDING))
+            .py(px(DESKTOP_MENU_PADDING_Y))
             .flex()
             .flex_col();
         for (index, app) in self.apps.iter().enumerate() {

@@ -4,10 +4,10 @@
 
 use super::*;
 use crate::app::panels::{
-    DOCK_MENU_ROW_RADIUS, FOLDER_GRID_CELL_HEIGHT, FOLDER_GRID_CELL_WIDTH, FOLDER_GRID_COLUMNS,
-    FOLDER_GRID_GAP, FOLDER_GRID_IMAGE_HEIGHT, FOLDER_GRID_IMAGE_WIDTH, FOLDER_MENU_ACTION_ROW,
-    FOLDER_MENU_CHOICE_GAP, FOLDER_MENU_CHOICE_ROW, FOLDER_MENU_HEADER_ROW, FOLDER_MENU_INNER_GAP,
-    FOLDER_MENU_LABEL_ROW, FOLDER_MENU_SEPARATOR_ROW,
+    DOCK_MENU_ROW_MARGIN, DOCK_MENU_ROW_RADIUS, FOLDER_GRID_CELL_HEIGHT, FOLDER_GRID_CELL_WIDTH,
+    FOLDER_GRID_COLUMNS, FOLDER_GRID_GAP, FOLDER_GRID_IMAGE_HEIGHT, FOLDER_GRID_IMAGE_WIDTH,
+    FOLDER_MENU_ACTION_ROW, FOLDER_MENU_CHOICE_GAP, FOLDER_MENU_CHOICE_ROW, FOLDER_MENU_HEADER_ROW,
+    FOLDER_MENU_INNER_GAP, FOLDER_MENU_LABEL_ROW, FOLDER_MENU_SEPARATOR_ROW,
 };
 use crate::dock_folder::{FolderEntry, FolderEntryKind};
 use crate::preferences::{FolderDisplay, FolderLayout, FolderSort};
@@ -1754,7 +1754,12 @@ impl ShellView {
             }
             rows.into_any_element()
         };
-        let mut footer = div().flex().items_center().justify_between().h(px(34.));
+        let mut footer = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(34.))
+            .px(px(10.));
         if truncated {
             footer = footer.child(self.button(
                 "folder-show-more",
@@ -1861,7 +1866,7 @@ impl ShellView {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| navigation.current.to_string_lossy().into_owned());
-        let mut header = div().flex().items_center().gap_2().h(px(34.));
+        let mut header = div().flex().items_center().gap_2().h(px(34.)).px(px(10.));
         if !navigation.history.is_empty() {
             header = header.child(self.button("folder-back", "返回", Action::FolderBack, p));
         }
@@ -2091,7 +2096,7 @@ impl ShellView {
             .child(
                 div()
                     .h(px(FOLDER_MENU_HEADER_ROW))
-                    .px(px(6.))
+                    .px(px(10.))
                     .flex()
                     .items_center()
                     .min_w_0()
@@ -2291,7 +2296,8 @@ impl ShellView {
             .flex()
             .items_center()
             .gap(px(4.))
-            .px(px(10.))
+            .mx(px(DOCK_MENU_ROW_MARGIN))
+            .px(px(7.))
             .rounded(px(DOCK_MENU_ROW_RADIUS))
             .cursor_pointer()
             .hover(move |style| style.bg(p.accent.opacity(0.18)));

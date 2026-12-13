@@ -2731,7 +2731,8 @@ impl ShellView {
             .h(px(crate::app::panels::DOCK_MENU_ROW))
             .min_w_0()
             .max_w_full()
-            .px(px(12.))
+            .mx(px(crate::app::panels::DOCK_MENU_ROW_MARGIN))
+            .px(px(crate::app::panels::DOCK_MENU_ROW_PADDING))
             .rounded(px(crate::app::panels::DOCK_MENU_ROW_RADIUS))
             .flex()
             .items_center()
@@ -2946,7 +2947,8 @@ impl ShellView {
             .h(px(crate::app::panels::DOCK_MENU_ROW))
             .min_w_0()
             .max_w_full()
-            .px(px(12.))
+            .mx(px(crate::app::panels::DOCK_MENU_ROW_MARGIN))
+            .px(px(crate::app::panels::DOCK_MENU_ROW_PADDING))
             .rounded(px(crate::app::panels::DOCK_MENU_ROW_RADIUS))
             .flex()
             .items_center()
@@ -2981,7 +2983,8 @@ impl ShellView {
             .h(px(crate::app::panels::DOCK_MENU_ROW))
             .flex()
             .items_center()
-            .px(px(12.))
+            .mx(px(crate::app::panels::DOCK_MENU_ROW_MARGIN))
+            .px(px(crate::app::panels::DOCK_MENU_ROW_PADDING))
             .debug_selector(|| "dock-recent-header".into())
             .child(
                 div()
@@ -3012,7 +3015,8 @@ impl ShellView {
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(12.))
+            .mx(px(crate::app::panels::DOCK_MENU_ROW_MARGIN))
+            .px(px(crate::app::panels::DOCK_MENU_ROW_PADDING))
             .h(px(crate::app::panels::DOCK_MENU_ROW))
             .min_w_0()
             .max_w_full()
@@ -3672,7 +3676,8 @@ impl ShellView {
             // rounded edges.
             body.pt(px(16.)).text_size(px(14.))
         } else {
-            body.p(px(crate::app::panels::DOCK_MENU_PAD))
+            body.px(px(crate::app::panels::DOCK_MENU_PAD))
+                .py(px(crate::app::panels::DOCK_MENU_PAD_Y))
         };
         if panel == Panel::Spotlight {
             // The Applications-sheet header: leading glyph, the bare search
