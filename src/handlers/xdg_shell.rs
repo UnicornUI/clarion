@@ -379,6 +379,14 @@ impl XdgShellHandler for State {
                         return;
                     }
                 }
+
+                // A fullscreen window above the top layer covers everything except overlay.
+                let mon = self.clarion.layout.monitor_for_output(output).unwrap();
+                if mon.render_above_top_layer() && layer.layer() != Layer::Overlay {
+                    trace!("ignoring popup grab for a layer surface below fullscreen window");
+                    let _ = PopupManager::dismiss_popup(&root, &popup);
+                    return;
+                }
             } else {
                 // This is a grab for a regular window; check that there's no layer surface with a
                 // higher input priority.
