@@ -1,7 +1,14 @@
-# Phase 7 — spawnserver（niri 同步）
+# Phase 7 — spawnserver（niri 同步）— 已完成
 
 上游参考：niri `main`（2026-12-13 评估）。这是**独立分支**特性，可以整分支弃用；
 不影响 Phase 1–6 的行为。
+
+## 结果
+
+已在本分支完成移植（`e7b16514` + `6a6a6a79` + `fdc29c3c` 一次落地）。
+与上游的唯一实现差异：spawnserver 子进程**延迟到第一条命令才创建**，避免测试里每次构造合成器都
+启动子进程；其余协议与错误处理同上游。逐项证据见
+`.superpowers/sdd/2026-12-14-niri-sync-phase7/progress.md`。
 
 ## 目标
 

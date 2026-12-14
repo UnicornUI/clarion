@@ -1,7 +1,9 @@
 use std::cell::OnceCell;
 
 use anyhow::Context as _;
-use clarion_config::{BlockOutFrom, BlockOutTarget};
+use clarion_config::BlockOutFrom;
+#[cfg(test)]
+use clarion_config::BlockOutTarget;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Kind, RenderElement};
 use smithay::backend::renderer::gles::GlesTexture;

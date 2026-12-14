@@ -236,6 +236,9 @@ pub struct Clarion {
     /// This is `None` when creating `Clarion` without a Wayland socket.
     pub socket_name: Option<OsString>,
 
+    /// Launches commands independently of the compositor.
+    pub spawning: crate::utils::spawning::Spawner,
+
     pub start_time: Instant,
 
     /// Whether the at-startup=true window rules are active.
@@ -3387,6 +3390,7 @@ impl Clarion {
             session_restore_request: 0,
             stop_signal,
             socket_name,
+            spawning: crate::utils::spawning::Spawner::new(),
             display_handle,
             is_session_instance,
             start_time: Instant::now(),
@@ -9394,7 +9398,7 @@ impl Clarion {
             return;
         };
         debug!("lock: starting the lock command {command:?}");
-        crate::utils::spawning::spawn(command, None);
+        self.spawning.spawn(command, None);
     }
 
     fn request_suspend(&mut self) {

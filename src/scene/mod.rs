@@ -38,7 +38,9 @@ pub use elements::{
     OutputRenderElements, PointerRenderElements, WindowImageCopyCaptureRenderElement,
     WindowScreenshotRenderElement,
 };
-pub(crate) use layers::{layer_visible_while_locked, SceneLayers};
+pub(crate) use layers::SceneLayers;
+#[cfg(test)]
+pub(crate) use layers::layer_visible_while_locked;
 pub(crate) use pointer::{SceneDndIcon, ScenePointer};
 use smithay::backend::renderer::element::utils::{
     Relocate, RelocateRenderElement, RescaleRenderElement,

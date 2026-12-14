@@ -63,7 +63,6 @@ use crate::overview::OverviewCommand;
 use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
-use crate::utils::spawning::{spawn, spawn_sh};
 use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
 
 pub mod backend_ext;
@@ -1391,11 +1390,13 @@ impl State {
             }
             Action::Spawn(command) => {
                 let (token, _) = self.clarion.activation_state.create_external_token(None);
-                spawn(command, Some(token.clone()));
+                self.clarion.spawning.spawn(command, Some(token.clone()));
             }
             Action::SpawnSh(command) => {
                 let (token, _) = self.clarion.activation_state.create_external_token(None);
-                spawn_sh(command, Some(token.clone()));
+                self.clarion
+                    .spawning
+                    .spawn_sh(command, Some(token.clone()));
             }
             Action::DoScreenTransition(delay_ms) => {
                 self.backend.with_renderer(|renderer| match renderer {
@@ -4146,13 +4147,13 @@ impl State {
                 self.overview_command(OverviewCommand::ToggleSpread);
             }
             HotCornerAction::Launcher => {
-                spawn(
+                self.clarion.spawning.spawn(
                     vec![String::from("clarion-shell-msg"), String::from("launcher")],
                     None,
                 );
             }
             HotCornerAction::ControlCenter => {
-                spawn(
+                self.clarion.spawning.spawn(
                     vec![
                         String::from("clarion-shell-msg"),
                         String::from("control-center"),
@@ -4162,7 +4163,9 @@ impl State {
             }
             HotCornerAction::Settings => {
                 let (token, _) = self.clarion.activation_state.create_external_token(None);
-                spawn(vec![settings_command()], Some(token.clone()));
+                self.clarion
+                    .spawning
+                    .spawn(vec![settings_command()], Some(token.clone()));
             }
         }
     }
@@ -4374,7 +4377,9 @@ impl State {
             self.focus_window(&window);
         } else {
             let (token, _) = self.clarion.activation_state.create_external_token(None);
-            spawn(vec![settings_command()], Some(token.clone()));
+            self.clarion
+                    .spawning
+                    .spawn(vec![settings_command()], Some(token.clone()));
         }
     }
 

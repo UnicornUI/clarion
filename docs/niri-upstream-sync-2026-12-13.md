@@ -14,8 +14,9 @@
 > 布局 harness 的 `6d9275d9`/`4cbe17ad`/`cc35f21f` 已对齐（harness 此前漏了解析默认宽度，生产两侧本就一致）。
 > Phase 5（配置/IPC/动作面 + overlay 对齐）已全部完成，内容并入 Phase 4 的执行记录。
 > Phase 6 已全部完成：锁屏输入法 layer surface、锁屏 popup、`PipeWireStreamAddedV2`、`drm-lease`
-> 与 `block-out-from kind="hide"`。剩余 Phase 7（spawnserver），步骤见
-> `docs/superpowers/plans/2026-12-14-niri-sync-phase7.md`；按原计划在独立分支实施，可整分支弃用。
+> 与 `block-out-from kind="hide"`。Phase 7（spawnserver）也已落地：`Spawner` + 独立
+> `clarion-spawnserver` 进程取代 double-fork，`async-process` 负责子进程。阶段 1–7 至此全部完成，
+> 剩余是 live 冒烟。
 > Phase 4 已全部完成：多 `open-on-output`、`grab-mouse-when-focused`、手写板 FFM、忽略唤醒电源键、
 > `focus-window-previous` 的 scope/filter、`skip-animation`、窗口/列移动的 `focus`、移窗/列到新工作区、
 > hotkey overlay 参数化绑定，以及 FFM `outputs-only`（早期判为阻塞的结论基于错误预期，实现后与 niri
