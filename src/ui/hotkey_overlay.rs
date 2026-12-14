@@ -300,6 +300,19 @@ fn format_bind(binds: &[Bind], action: &Action) -> Option<(Option<Key>, String)>
     Some((key, title))
 }
 
+fn bind_triggers(bind: &Bind, action: &Action) -> bool {
+    bind.press_action() == Some(action) || bind.release_action() == Some(action)
+}
+
+/// Returns the first action in `actions` that can be triggered by a bind in `binds`.
+/// Returns `None` if no such action exists.
+fn find_bound_action(binds: &[Bind], actions: &[&'static Action]) -> Option<&'static Action> {
+    actions
+        .iter()
+        .map(|action| *action)
+        .find(|action| binds.iter().any(|bind| bind_triggers(bind, action)))
+}
+
 fn collect_actions(config: &Config) -> Vec<&Action> {
     let binds = &config.binds.0;
 
@@ -308,67 +321,66 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
 
     // Prefer Quit(false) if found, otherwise try Quit(true), and if there's neither, fall back to
     // Quit(false).
-    if binds
-        .iter()
-        .any(|bind| bind.press_action() == Some(&Action::Quit(false)))
-    {
-        actions.push(&Action::Quit(false));
-    } else if binds
-        .iter()
-        .any(|bind| bind.press_action() == Some(&Action::Quit(true)))
-    {
-        actions.push(&Action::Quit(true));
-    } else {
-        actions.push(&Action::Quit(false));
-    }
+    actions.push(
+        find_bound_action(binds, &[&Action::Quit(false), &Action::Quit(true)])
+            .unwrap_or(&Action::Quit(false)),
+    );
+
+    let action_move_column_left = find_bound_action(
+        binds,
+        &[
+            &Action::MoveColumnLeft(true),
+            &Action::MoveColumnLeft(false),
+        ],
+    )
+    .unwrap_or(&Action::MoveColumnLeft(true));
+
+    let action_move_column_right = find_bound_action(
+        binds,
+        &[
+            &Action::MoveColumnRight(true),
+            &Action::MoveColumnRight(false),
+        ],
+    )
+    .unwrap_or(&Action::MoveColumnRight(true));
 
     actions.extend(&[
         &Action::CloseWindow,
         &Action::FocusColumnLeft,
         &Action::FocusColumnRight,
-        &Action::MoveColumnLeft(true),
-        &Action::MoveColumnRight(true),
+        action_move_column_left,
+        action_move_column_right,
         &Action::FocusWorkspaceDown(false),
         &Action::FocusWorkspaceUp(false),
     ]);
 
     // Prefer move-column-to-workspace-down, but fall back to move-window-to-workspace-down.
-    if let Some(bind) = binds.iter().find(|bind| {
-        matches!(
-            bind.press_action(),
-            Some(Action::MoveColumnToWorkspaceDown(_))
+    actions.push(
+        find_bound_action(
+            binds,
+            &[
+                &Action::MoveColumnToWorkspaceDown(true),
+                &Action::MoveColumnToWorkspaceDown(false),
+                &Action::MoveWindowToWorkspaceDown(true),
+                &Action::MoveWindowToWorkspaceDown(false),
+            ],
         )
-    }) {
-        actions.push(bind.press_action().unwrap());
-    } else if let Some(bind) = binds.iter().find(|bind| {
-        matches!(
-            bind.press_action(),
-            Some(Action::MoveWindowToWorkspaceDown(_))
-        )
-    }) {
-        actions.push(bind.press_action().unwrap());
-    } else {
-        actions.push(&Action::MoveColumnToWorkspaceDown(true));
-    }
+        .unwrap_or(&Action::MoveColumnToWorkspaceDown(true)),
+    );
 
     // Same for -up.
-    if let Some(bind) = binds.iter().find(|bind| {
-        matches!(
-            bind.press_action(),
-            Some(Action::MoveColumnToWorkspaceUp(_))
+    actions.push(
+        find_bound_action(
+            binds,
+            &[
+                &Action::MoveColumnToWorkspaceUp(true),
+                &Action::MoveColumnToWorkspaceUp(false),
+                &Action::MoveWindowToWorkspaceUp(true),
+                &Action::MoveWindowToWorkspaceUp(false),
+            ],
         )
-    }) {
-        actions.push(bind.press_action().unwrap());
-    } else if let Some(bind) = binds.iter().find(|bind| {
-        matches!(
-            bind.press_action(),
-            Some(Action::MoveWindowToWorkspaceUp(_))
-        )
-    }) {
-        actions.push(bind.press_action().unwrap());
-    } else {
-        actions.push(&Action::MoveColumnToWorkspaceUp(true));
-    }
+        .unwrap_or(&Action::MoveColumnToWorkspaceUp(true)),
+    );
 
     actions.extend(&[
         &Action::SwitchPresetColumnWidth,
@@ -944,6 +956,17 @@ fn default_action_name(action: &Action) -> String {
     name
 }
 
+fn modifier_name(m: ModKey) -> &'static str {
+    match m {
+        ModKey::Super => "Super",
+        ModKey::Ctrl => "Ctrl",
+        ModKey::Shift => "Shift",
+        ModKey::Alt => "Alt",
+        ModKey::IsoLevel3Shift => "Mod5",
+        ModKey::IsoLevel5Shift => "Mod3",
+    }
+}
+
 fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
     let mut name = String::new();
 
@@ -951,49 +974,24 @@ fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
 
     // Compositor mod goes first.
     if has_comp_mod {
-        match mod_key {
-            ModKey::Super => {
-                name.push_str("Super + ");
-            }
-            ModKey::Alt => {
-                name.push_str("Alt + ");
-            }
-            ModKey::Shift => {
-                name.push_str("Shift + ");
-            }
-            ModKey::Ctrl => {
-                name.push_str("Ctrl + ");
-            }
-            ModKey::IsoLevel3Shift => {
-                name.push_str("Mod5 + ");
-            }
-            ModKey::IsoLevel5Shift => {
-                name.push_str("Mod3 + ");
-            }
-        }
+        name.push_str(modifier_name(mod_key));
+        name.push_str(" + ");
     }
 
-    if key.modifiers.contains(Modifiers::SUPER) && !(has_comp_mod && mod_key == ModKey::Super) {
-        name.push_str("Super + ");
-    }
-    if key.modifiers.contains(Modifiers::CTRL) && !(has_comp_mod && mod_key == ModKey::Ctrl) {
-        name.push_str("Ctrl + ");
-    }
-    if key.modifiers.contains(Modifiers::SHIFT) && !(has_comp_mod && mod_key == ModKey::Shift) {
-        name.push_str("Shift + ");
-    }
-    if key.modifiers.contains(Modifiers::ALT) && !(has_comp_mod && mod_key == ModKey::Alt) {
-        name.push_str("Alt + ");
-    }
-    if key.modifiers.contains(Modifiers::ISO_LEVEL3_SHIFT)
-        && !(has_comp_mod && mod_key == ModKey::IsoLevel3Shift)
-    {
-        name.push_str("Mod5 + ");
-    }
-    if key.modifiers.contains(Modifiers::ISO_LEVEL5_SHIFT)
-        && !(has_comp_mod && mod_key == ModKey::IsoLevel5Shift)
-    {
-        name.push_str("Mod3 + ");
+    const MOD_KEYS: [ModKey; 6] = [
+        ModKey::Super,
+        ModKey::Ctrl,
+        ModKey::Shift,
+        ModKey::Alt,
+        ModKey::IsoLevel3Shift,
+        ModKey::IsoLevel5Shift,
+    ];
+
+    for m in MOD_KEYS {
+        if key.modifiers.contains(m.to_modifiers()) && !(has_comp_mod && mod_key == m) {
+            name.push_str(modifier_name(m));
+            name.push_str(" + ");
+        }
     }
 
     let pretty = match key.trigger {
@@ -1670,5 +1668,40 @@ mod tests {
             ),
             @" Super + P : Hello"
         );
+    }
+
+    #[test]
+    fn test_find_bound_action() {
+        let priority = [&Action::Quit(false), &Action::Quit(true)];
+        for (config_text, expected_match) in [
+            (
+                r"binds { Mod+Q { quit skip-confirmation=true; }; }",
+                Some(&Action::Quit(true)),
+            ),
+            (
+                r"binds { Mod+Q { quit skip-confirmation=false; }; }",
+                Some(&Action::Quit(false)),
+            ),
+            (
+                r"binds {
+                    Mod+Shift+Q { quit skip-confirmation=true; };
+                    Mod+Q { quit skip-confirmation=false; };
+                }",
+                Some(&Action::Quit(false)),
+            ),
+            (
+                r"binds {
+                    Mod+Shift+Q { quit skip-confirmation=false; };
+                    Mod+Q { quit skip-confirmation=true; };
+                }",
+                Some(&Action::Quit(false)),
+            ),
+            (r"binds { }", None),
+        ] {
+            let config = Config::parse_mem(config_text).unwrap();
+            let binds = config.binds.0;
+
+            assert_eq!(find_bound_action(&binds, &priority), expected_match)
+        }
     }
 }

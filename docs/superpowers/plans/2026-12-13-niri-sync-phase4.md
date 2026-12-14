@@ -67,7 +67,12 @@ input 按 scope/filter 过滤候选窗口。
 
 `handle_focus_follows_mouse` 接收显式 previous location，平板 motion / proximity-in 调用它。
 
-### Task 10: hotkey overlay 参数化绑定（`f4f80681` + `756af421`）
+### Task 10: hotkey overlay 参数化绑定（`f4f80681` + `756af421`）— 已完成
+
+`bind_triggers`（press 或 release）与 `find_bound_action` 取代手写的优先级分支：quit、列移动、
+移列到工作区上下都按「优先 true、再 false、再回退 true」挑选实际绑定的动作；
+`MOD_KEYS` 循环 + `modifier_name` 统一修饰键格式化，compositor 修饰键也复用同一函数。
+新增 `test_find_bound_action` 覆盖四种绑定组合与空 binds。
 
 ---
 
