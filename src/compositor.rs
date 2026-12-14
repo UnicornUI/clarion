@@ -3973,6 +3973,12 @@ impl Clarion {
             state.lock_color_buffer.resize(output_size);
             if let Some(lock_surface) = &state.lock_surface {
                 configure_lock_surface(lock_surface, output);
+
+                for (popup, _) in PopupManager::popups_for_surface(lock_surface.wl_surface()) {
+                    with_surfaces_surface_tree(popup.wl_surface(), |surface, data| {
+                        send_scale_transform(surface, data, scale, transform);
+                    });
+                }
             }
         }
 
@@ -4427,12 +4433,34 @@ impl Clarion {
             let Some(surface) = state.lock_surface.as_ref() else {
                 return rv;
             };
+            let surface = surface.wl_surface();
+            let location = Point::new(0, 0);
+
+            // Check the popups (e.g. an IME popup) first.
+            for (popup, offset) in PopupManager::popups_for_surface(surface) {
+                let popup_surface = popup.wl_surface();
+                let popup_geo = popup.geometry();
+                let surface_loc: Point<i32, Logical> = location + offset - popup_geo.loc;
+
+                if let Some((popup_surface, pos_within_output)) = under_from_surface_tree(
+                    popup_surface,
+                    pos_within_output,
+                    surface_loc,
+                    WindowSurfaceType::ALL,
+                ) {
+                    rv.surface = Some((
+                        popup_surface,
+                        (pos_within_output + output_pos_in_global_space).to_f64(),
+                    ));
+                    return rv;
+                }
+            }
 
             rv.surface = under_from_surface_tree(
-                surface.wl_surface(),
+                surface,
                 pos_within_output,
                 // We put lock surfaces at (0, 0).
-                (0, 0),
+                location,
                 WindowSurfaceType::ALL,
             )
             .map(|(surface, pos_within_output)| {
@@ -6267,6 +6295,20 @@ impl Clarion {
                 },
                 |_, _, _| true,
             );
+
+            for (popup, _) in PopupManager::popups_for_surface(surface.wl_surface()) {
+                with_surfaces_surface_tree(popup.wl_surface(), |surface, states| {
+                    update_surface_primary_scanout_output(
+                        surface,
+                        output,
+                        states,
+                        None,
+                        render_element_states,
+                        // Lock surfaces are shown only on one output at a time.
+                        |_, _, output, _| output,
+                    );
+                });
+            }
         }
     }
 
@@ -6325,6 +6367,22 @@ impl Clarion {
                     )
                 },
             );
+
+            for (popup, _) in PopupManager::popups_for_surface(surface.wl_surface()) {
+                send_dmabuf_feedback_surface_tree(
+                    popup.wl_surface(),
+                    output,
+                    |_, _| Some(output.clone()),
+                    |surface, _| {
+                        select_dmabuf_feedback(
+                            surface,
+                            render_element_states,
+                            &feedback.render,
+                            &feedback.scanout,
+                        )
+                    },
+                );
+            }
         }
 
         if let Some(surface) = self.dnd_icon.as_ref().map(|icon| &icon.surface) {

@@ -44,7 +44,7 @@ use smithay::backend::renderer::element::utils::{
     Relocate, RelocateRenderElement, RescaleRenderElement,
 };
 use smithay::backend::renderer::element::Kind;
-use smithay::desktop::layer_map_for_output;
+use smithay::desktop::{layer_map_for_output, PopupManager};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
@@ -326,10 +326,29 @@ impl OutputScene<'_> {
                 }
                 ScenePass::LockSurface => {
                     if let Some(surface) = state.lock_surface {
+                        let location = Point::<i32, Logical>::new(0, 0);
+
+                        // Render the popups (e.g. an IME popup) in front of the lock surface.
+                        for (popup, offset) in PopupManager::popups_for_surface(surface) {
+                            let popup_surface = popup.wl_surface();
+                            let popup_geo = popup.geometry();
+                            let surface_loc = location + offset - popup_geo.loc;
+
+                            push_elements_from_surface_tree(
+                                ctx.renderer,
+                                popup_surface,
+                                surface_loc.to_physical_precise_round(output_scale),
+                                output_scale,
+                                1.,
+                                Kind::ScanoutCandidate,
+                                &mut |elem| push(elem.into()),
+                            );
+                        }
+
                         push_elements_from_surface_tree(
                             ctx.renderer,
                             surface,
-                            Point::new(0, 0),
+                            location.to_physical_precise_round(output_scale),
                             output_scale,
                             1.,
                             Kind::ScanoutCandidate,

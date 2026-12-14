@@ -1410,6 +1410,11 @@ impl State {
             Some((layer_surface.clone(), o))
         }) {
             self.unconstrain_layer_shell_popup(popup, &layer_surface, output);
+        } else if let Some(output) = self.clarion.layout.outputs().find_map(|o| {
+            let lock = self.clarion.output_state[o].lock_surface.as_ref()?;
+            (lock.wl_surface() == &root).then_some(o)
+        }) {
+            self.unconstrain_lock_popup(popup, output);
         }
     }
 
@@ -1460,6 +1465,18 @@ impl State {
         target.loc -= get_popup_toplevel_coords(popup);
 
         // Don't add padding to layer-shell popups. It's not really needed, and it's unexpected.
+        self.position_popup_within_rect(popup, target.to_f64(), false);
+    }
+
+    pub fn unconstrain_lock_popup(&self, popup: &PopupKind, output: &Output) {
+        let output_geo = self.clarion.global_space.output_geometry(output).unwrap();
+
+        // The target geometry for the positioner should be relative to its parent's geometry, so
+        // we will compute that here.
+        let mut target = Rectangle::from_size(output_geo.size);
+        target.loc -= get_popup_toplevel_coords(popup);
+
+        // Lock surfaces don't have geometry and popups don't want padding.
         self.position_popup_within_rect(popup, target.to_f64(), false);
     }
 
