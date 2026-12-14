@@ -221,6 +221,14 @@ fn public_catalog_preserves_previous_editor_contract() {
                                 | "focus-workspace-down"
                                 | "focus-workspace-up"
                                 | "focus-workspace-previous"
+                                | "move-column-left"
+                                | "move-column-right"
+                                | "move-column-to-first"
+                                | "move-column-to-last"
+                                | "move-window-down"
+                                | "move-window-up"
+                                | "swap-window-left"
+                                | "swap-window-right"
                         )
                         && !ADDED_ACTION_FIELDS.contains(name)
                 })
@@ -237,6 +245,14 @@ fn public_catalog_preserves_previous_editor_contract() {
                             | "focus-workspace-down"
                             | "focus-workspace-up"
                             | "focus-workspace-previous"
+                            | "move-column-left"
+                            | "move-column-right"
+                            | "move-column-to-first"
+                            | "move-column-to-last"
+                            | "move-window-down"
+                            | "move-window-up"
+                            | "swap-window-left"
+                            | "swap-window-right"
                     )
                 })
                 .collect();
@@ -605,6 +621,34 @@ fn public_catalog_preserves_previous_editor_contract() {
                 .fields
                 .iter()
                 .filter(|field| field.name != "skip-animation")
+                .collect();
+            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
+            assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "binds"
+            && matches!(
+                actual.name,
+                "Action::MoveColumnLeft"
+                    | "Action::MoveColumnRight"
+                    | "Action::MoveColumnToFirst"
+                    | "Action::MoveColumnToLast"
+                    | "Action::MoveColumnToIndex"
+                    | "Action::MoveWindowDown"
+                    | "Action::MoveWindowUp"
+                    | "Action::SwapWindowLeft"
+                    | "Action::SwapWindowRight"
+            )
+        {
+            let focus = actual
+                .fields
+                .iter()
+                .find(|field| field.name == "focus")
+                .expect("moved action takes a focus property");
+            assert_eq!(focus.ty, "bool");
+            assert!(focus.optional && focus.scalar && !focus.repeated);
+            let existing: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name != "focus")
                 .collect();
             assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
             assert_eq!(actual.variants, previous.variants);

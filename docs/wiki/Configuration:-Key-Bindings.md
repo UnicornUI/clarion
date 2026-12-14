@@ -240,6 +240,19 @@ Run `clarion msg action` to get a full list of actions along with their short de
 
 Here are a few actions that benefit from more explanation.
 
+#### Moving windows and columns without moving focus
+
+`move-column-left/right`, `move-column-to-first/last`, `move-column-to-index`, `move-window-up/down`
+and `swap-window-left/right` focus the moved column or window by default. Pass `focus=false` to leave
+the focus on the original column or tile index instead:
+
+```kdl
+binds {
+    Mod+Shift+H { move-column-left; }
+    Mod+Ctrl+Shift+H { move-column-left focus=false; }
+}
+```
+
 #### Runtime visual-effect toggles
 
 `toggle-window-wobble`, `toggle-workspace-cube`, and `toggle-window-glide` can be used in binds or

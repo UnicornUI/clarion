@@ -237,6 +237,24 @@ impl ColumnOrder {
         self.view_offset_to_restore = None;
         Some((previous, index))
     }
+
+    /// Move the active column to `index` while keeping the active index where it is, so the
+    /// focus stays on the column index rather than following the moved column.
+    pub fn move_active_to_keep_index(&mut self, index: usize) -> Option<usize> {
+        if self.ids.is_empty() {
+            return None;
+        }
+        let index = index.min(self.ids.len() - 1);
+        let previous = self.active;
+        if previous == index {
+            return None;
+        }
+        let id = self.ids.remove(previous);
+        self.ids.insert(index, id);
+        self.activate_previous_on_removal = None;
+        self.view_offset_to_restore = None;
+        Some(previous)
+    }
     pub fn clear(&mut self) {
         self.ids.clear();
         self.active = 0;

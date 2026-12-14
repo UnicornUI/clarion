@@ -350,15 +350,18 @@ pub enum Action {
     FocusWindowBottom,
     FocusWindowDownOrTop,
     FocusWindowUpOrBottom,
-    MoveColumnLeft,
-    MoveColumnRight,
-    MoveColumnToFirst,
-    MoveColumnToLast,
+    MoveColumnLeft(#[knuffel(property(name = "focus"), default = true)] bool),
+    MoveColumnRight(#[knuffel(property(name = "focus"), default = true)] bool),
+    MoveColumnToFirst(#[knuffel(property(name = "focus"), default = true)] bool),
+    MoveColumnToLast(#[knuffel(property(name = "focus"), default = true)] bool),
     MoveColumnLeftOrToMonitorLeft,
     MoveColumnRightOrToMonitorRight,
-    MoveColumnToIndex(#[knuffel(argument)] usize),
-    MoveWindowDown,
-    MoveWindowUp,
+    MoveColumnToIndex(
+        #[knuffel(argument)] usize,
+        #[knuffel(property(name = "focus"), default = true)] bool,
+    ),
+    MoveWindowDown(#[knuffel(property(name = "focus"), default = true)] bool),
+    MoveWindowUp(#[knuffel(property(name = "focus"), default = true)] bool),
     MoveWindowDownOrToWorkspaceDown,
     MoveWindowUpOrToWorkspaceUp,
     ConsumeOrExpelWindowLeft,
@@ -369,8 +372,8 @@ pub enum Action {
     ConsumeOrExpelWindowRightById(u64),
     ConsumeWindowIntoColumn,
     ExpelWindowFromColumn,
-    SwapWindowLeft,
-    SwapWindowRight,
+    SwapWindowLeft(#[knuffel(property(name = "focus"), default = true)] bool),
+    SwapWindowRight(#[knuffel(property(name = "focus"), default = true)] bool),
     ToggleColumnTabbedDisplay,
     ToggleColumnDwindleDisplay,
     SetColumnDisplay(#[knuffel(argument, str)] ColumnDisplay),
@@ -744,19 +747,21 @@ impl From<clarion_ipc::Action> for Action {
             clarion_ipc::Action::FocusWindowBottom {} => Self::FocusWindowBottom,
             clarion_ipc::Action::FocusWindowDownOrTop {} => Self::FocusWindowDownOrTop,
             clarion_ipc::Action::FocusWindowUpOrBottom {} => Self::FocusWindowUpOrBottom,
-            clarion_ipc::Action::MoveColumnLeft {} => Self::MoveColumnLeft,
-            clarion_ipc::Action::MoveColumnRight {} => Self::MoveColumnRight,
-            clarion_ipc::Action::MoveColumnToFirst {} => Self::MoveColumnToFirst,
-            clarion_ipc::Action::MoveColumnToLast {} => Self::MoveColumnToLast,
-            clarion_ipc::Action::MoveColumnToIndex { index } => Self::MoveColumnToIndex(index),
+            clarion_ipc::Action::MoveColumnLeft { focus } => Self::MoveColumnLeft(focus),
+            clarion_ipc::Action::MoveColumnRight { focus } => Self::MoveColumnRight(focus),
+            clarion_ipc::Action::MoveColumnToFirst { focus } => Self::MoveColumnToFirst(focus),
+            clarion_ipc::Action::MoveColumnToLast { focus } => Self::MoveColumnToLast(focus),
+            clarion_ipc::Action::MoveColumnToIndex { index, focus } => {
+                Self::MoveColumnToIndex(index, focus)
+            }
             clarion_ipc::Action::MoveColumnLeftOrToMonitorLeft {} => {
                 Self::MoveColumnLeftOrToMonitorLeft
             }
             clarion_ipc::Action::MoveColumnRightOrToMonitorRight {} => {
                 Self::MoveColumnRightOrToMonitorRight
             }
-            clarion_ipc::Action::MoveWindowDown {} => Self::MoveWindowDown,
-            clarion_ipc::Action::MoveWindowUp {} => Self::MoveWindowUp,
+            clarion_ipc::Action::MoveWindowDown { focus } => Self::MoveWindowDown(focus),
+            clarion_ipc::Action::MoveWindowUp { focus } => Self::MoveWindowUp(focus),
             clarion_ipc::Action::MoveWindowDownOrToWorkspaceDown {} => {
                 Self::MoveWindowDownOrToWorkspaceDown
             }
@@ -777,8 +782,8 @@ impl From<clarion_ipc::Action> for Action {
             }
             clarion_ipc::Action::ConsumeWindowIntoColumn {} => Self::ConsumeWindowIntoColumn,
             clarion_ipc::Action::ExpelWindowFromColumn {} => Self::ExpelWindowFromColumn,
-            clarion_ipc::Action::SwapWindowRight {} => Self::SwapWindowRight,
-            clarion_ipc::Action::SwapWindowLeft {} => Self::SwapWindowLeft,
+            clarion_ipc::Action::SwapWindowRight { focus } => Self::SwapWindowRight(focus),
+            clarion_ipc::Action::SwapWindowLeft { focus } => Self::SwapWindowLeft(focus),
             clarion_ipc::Action::ToggleColumnTabbedDisplay {} => Self::ToggleColumnTabbedDisplay,
             clarion_ipc::Action::ToggleColumnDwindleDisplay {} => Self::ToggleColumnDwindleDisplay,
             clarion_ipc::Action::SetColumnDisplay { display } => Self::SetColumnDisplay(display),

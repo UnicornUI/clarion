@@ -1158,15 +1158,15 @@ impl State {
         // Focus/navigation and visual toggles do not consume the layout history.
         if matches!(
             &action,
-            Action::MoveColumnLeft
-                | Action::MoveColumnRight
-                | Action::MoveColumnToFirst
-                | Action::MoveColumnToLast
+            Action::MoveColumnLeft(_)
+                | Action::MoveColumnRight(_)
+                | Action::MoveColumnToFirst(_)
+                | Action::MoveColumnToLast(_)
                 | Action::MoveColumnLeftOrToMonitorLeft
                 | Action::MoveColumnRightOrToMonitorRight
                 | Action::MoveColumnToIndex(..)
-                | Action::MoveWindowDown
-                | Action::MoveWindowUp
+                | Action::MoveWindowDown(_)
+                | Action::MoveWindowUp(_)
                 | Action::MoveWindowDownOrToWorkspaceDown
                 | Action::MoveWindowUpOrToWorkspaceUp
                 | Action::ConsumeOrExpelWindowLeft
@@ -1175,8 +1175,8 @@ impl State {
                 | Action::ConsumeOrExpelWindowRightById(..)
                 | Action::ConsumeWindowIntoColumn
                 | Action::ExpelWindowFromColumn
-                | Action::SwapWindowLeft
-                | Action::SwapWindowRight
+                | Action::SwapWindowLeft(_)
+                | Action::SwapWindowRight(_)
                 | Action::ToggleColumnTabbedDisplay
                 | Action::ToggleColumnDwindleDisplay
                 | Action::SetColumnDisplay(..)
@@ -1813,36 +1813,36 @@ impl State {
                     }
                 });
             }
-            Action::MoveColumnLeft => {
+            Action::MoveColumnLeft(focus) => {
                 if self.clarion.screenshot_ui.is_open() {
                     self.clarion.screenshot_ui.move_left();
                 } else {
-                    self.clarion.layout.move_left();
+                    self.clarion.layout.move_left(focus);
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
             }
-            Action::MoveColumnRight => {
+            Action::MoveColumnRight(focus) => {
                 if self.clarion.screenshot_ui.is_open() {
                     self.clarion.screenshot_ui.move_right();
                 } else {
-                    self.clarion.layout.move_right();
+                    self.clarion.layout.move_right(focus);
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
             }
-            Action::MoveColumnToFirst => {
-                self.clarion.layout.move_column_to_first();
+            Action::MoveColumnToFirst(focus) => {
+                self.clarion.layout.move_column_to_first(focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
             }
-            Action::MoveColumnToLast => {
-                self.clarion.layout.move_column_to_last();
+            Action::MoveColumnToLast(focus) => {
+                self.clarion.layout.move_column_to_last(focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
@@ -1859,7 +1859,7 @@ impl State {
                         self.maybe_warp_cursor_to_focus();
                     }
                 } else {
-                    self.clarion.layout.move_left();
+                    self.clarion.layout.move_left(true);
                     self.maybe_warp_cursor_to_focus();
                 }
 
@@ -1878,29 +1878,29 @@ impl State {
                         self.maybe_warp_cursor_to_focus();
                     }
                 } else {
-                    self.clarion.layout.move_right();
+                    self.clarion.layout.move_right(true);
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
             }
-            Action::MoveWindowDown => {
+            Action::MoveWindowDown(focus) => {
                 if self.clarion.screenshot_ui.is_open() {
                     self.clarion.screenshot_ui.move_down();
                 } else {
-                    self.clarion.layout.move_down();
+                    self.clarion.layout.move_down(focus);
                     self.maybe_warp_cursor_to_focus();
                 }
 
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
             }
-            Action::MoveWindowUp => {
+            Action::MoveWindowUp(focus) => {
                 if self.clarion.screenshot_ui.is_open() {
                     self.clarion.screenshot_ui.move_up();
                 } else {
-                    self.clarion.layout.move_up();
+                    self.clarion.layout.move_up(focus);
                     self.maybe_warp_cursor_to_focus();
                 }
 
@@ -2354,8 +2354,8 @@ impl State {
                     self.clarion.queue_redraw_all();
                 }
             }
-            Action::MoveColumnToIndex(idx) => {
-                self.clarion.layout.move_column_to_index(idx);
+            Action::MoveColumnToIndex(idx, focus) => {
+                self.clarion.layout.move_column_to_index(idx, focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
@@ -2490,18 +2490,18 @@ impl State {
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
             }
-            Action::SwapWindowRight => {
+            Action::SwapWindowRight(focus) => {
                 self.clarion
                     .layout
-                    .swap_window_in_direction(ScrollDirection::Right);
+                    .swap_window_in_direction(ScrollDirection::Right, focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
             }
-            Action::SwapWindowLeft => {
+            Action::SwapWindowLeft(focus) => {
                 self.clarion
                     .layout
-                    .swap_window_in_direction(ScrollDirection::Left);
+                    .swap_window_in_direction(ScrollDirection::Left, focus);
                 self.maybe_warp_cursor_to_focus();
                 // FIXME: granular
                 self.clarion.queue_redraw_all();
@@ -6971,13 +6971,13 @@ fn allowed_during_screenshot(action: &Action) -> bool {
             | Action::Spawn(_)
             | Action::SpawnSh(_)
             // The screenshot UI can handle these.
-            | Action::MoveColumnLeft
+            | Action::MoveColumnLeft(_)
             | Action::MoveColumnLeftOrToMonitorLeft
-            | Action::MoveColumnRight
+            | Action::MoveColumnRight(_)
             | Action::MoveColumnRightOrToMonitorRight
-            | Action::MoveWindowUp
+            | Action::MoveWindowUp(_)
             | Action::MoveWindowUpOrToWorkspaceUp
-            | Action::MoveWindowDown
+            | Action::MoveWindowDown(_)
             | Action::MoveWindowDownOrToWorkspaceDown
             | Action::MoveColumnToMonitorLeft
             | Action::MoveColumnToMonitorRight
@@ -8883,20 +8883,20 @@ mod tests {
     fn bind_allowed_during_screenshot_requires_both_actions_of_a_both_bind() {
         let both = |press, release| release_test_bind(BoundAction::Both { press, release });
         assert!(!bind_allowed_during_screenshot(
-            &both(Action::MoveColumnLeft, Action::CloseWindow),
+            &both(Action::MoveColumnLeft(true), Action::CloseWindow),
             true
         ));
         assert!(!bind_allowed_during_screenshot(
-            &both(Action::CloseWindow, Action::MoveColumnLeft),
+            &both(Action::CloseWindow, Action::MoveColumnLeft(true)),
             true
         ));
         assert!(bind_allowed_during_screenshot(
-            &both(Action::MoveColumnLeft, Action::MoveWindowUp),
+            &both(Action::MoveColumnLeft(true), Action::MoveWindowUp(true)),
             true
         ));
 
         assert!(bind_allowed_during_screenshot(
-            &both(Action::MoveColumnLeft, Action::CloseWindow),
+            &both(Action::MoveColumnLeft(true), Action::CloseWindow),
             false
         ));
     }

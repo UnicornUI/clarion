@@ -1968,15 +1968,15 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         self.columns[self.order.active_index()].focus_bottom()
     }
 
-    pub fn move_column_to_index(&mut self, index: usize) {
+    pub fn move_column_to_index(&mut self, index: usize, focus: bool) {
         if self.columns.is_empty() {
             return;
         }
 
-        self.move_column_to(index.saturating_sub(1).min(self.columns.len() - 1));
+        self.move_column_to(index.saturating_sub(1).min(self.columns.len() - 1), focus);
     }
 
-    fn move_column_to(&mut self, new_idx: usize) {
+    fn move_column_to(&mut self, new_idx: usize, focus: bool) {
         if self.order.active_index() == new_idx {
             return;
         }
@@ -2011,60 +2011,70 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             }
         }
 
-        self.order.move_active_to(new_idx);
-        self.activate_column_from_with_anim_config(
-            new_idx,
-            self.options.animations.window_movement.0,
-            previous,
-        );
+        let config = self.options.animations.window_movement.0;
+        if focus {
+            self.order.move_active_to(new_idx);
+            self.activate_column_from_with_anim_config(new_idx, config, previous);
+        } else {
+            // Focus stays on the original column index, which now holds another column.
+            self.order.move_active_to_keep_index(new_idx);
+            self.animate_view_offset_to_column_with_config(
+                None,
+                self.order.active_index(),
+                None,
+                config,
+            );
+            self.order.activate_previous_on_removal = None;
+            self.order.view_offset_to_restore = None;
+        }
     }
 
-    pub fn move_left(&mut self) -> bool {
+    pub fn move_left(&mut self, focus: bool) -> bool {
         if self.order.active_index() == 0 {
             return false;
         }
 
-        self.move_column_to(self.order.active_index() - 1);
+        self.move_column_to(self.order.active_index() - 1, focus);
         true
     }
 
-    pub fn move_right(&mut self) -> bool {
+    pub fn move_right(&mut self, focus: bool) -> bool {
         let new_idx = self.order.active_index() + 1;
         if new_idx >= self.columns.len() {
             return false;
         }
 
-        self.move_column_to(new_idx);
+        self.move_column_to(new_idx, focus);
         true
     }
 
-    pub fn move_column_to_first(&mut self) {
-        self.move_column_to(0);
+    pub fn move_column_to_first(&mut self, focus: bool) {
+        self.move_column_to(0, focus);
     }
 
-    pub fn move_column_to_last(&mut self) {
+    pub fn move_column_to_last(&mut self, focus: bool) {
         if self.columns.is_empty() {
             return;
         }
 
         let new_idx = self.columns.len() - 1;
-        self.move_column_to(new_idx);
+        self.move_column_to(new_idx, focus);
     }
 
-    pub fn move_down(&mut self) -> bool {
+    pub fn move_down(&mut self, focus: bool) -> bool {
         if self.columns.is_empty() {
             return false;
         }
 
-        self.columns[self.order.active_index()].move_down()
+        self.columns[self.order.active_index()].move_down(focus)
     }
 
-    pub fn move_up(&mut self) -> bool {
+    pub fn move_up(&mut self, focus: bool) -> bool {
         if self.columns.is_empty() {
             return false;
         }
 
-        self.columns[self.order.active_index()].move_up()
+        self.columns[self.order.active_index()].move_up(focus)
     }
 
     pub fn consume_or_expel_window_left(&mut self, window: Option<&W::Id>) {
@@ -2338,7 +2348,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         new_col.tiles[0].animate_move_from(offset);
     }
 
-    pub fn swap_window_in_direction(&mut self, direction: ScrollDirection) {
+    pub fn swap_window_in_direction(&mut self, direction: ScrollDirection, focus: bool) {
         if self.columns.is_empty() {
             return;
         }
@@ -2372,7 +2382,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if self.columns[source_column_idx].tiles.len() == 1
             && self.columns[target_column_idx].tiles.len() == 1
         {
-            return self.move_column_to(target_column_idx);
+            return self.move_column_to(target_column_idx, focus);
         }
 
         let source_tile_idx = self.columns[source_column_idx].policy.active_index();
@@ -2470,7 +2480,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             .animate_move_from(target_pt - source_pt);
         self.columns[source_column_idx].tiles[source_tile_idx].ensure_alpha_animates_to_1();
 
-        self.activate_column(target_column_idx);
+        if focus {
+            self.activate_column(target_column_idx);
+        } else {
+            // Keep the still-active column in view; it may have changed width.
+            self.animate_view_offset_to_column(None, self.order.active_index(), None);
+        }
     }
 
     pub fn toggle_column_tabbed_display(&mut self) {
@@ -4992,7 +5007,7 @@ impl<W: LayoutElement> Column<W> {
         self.activate_idx(self.tiles.len() - 1);
     }
 
-    fn move_dwindle(&mut self, vertical: bool, positive: bool) -> bool {
+    fn move_dwindle(&mut self, vertical: bool, positive: bool, focus: bool) -> bool {
         let Some(new_idx) = self.dwindle_neighbor_idx(vertical, positive) else {
             return false;
         };
@@ -5001,9 +5016,12 @@ impl<W: LayoutElement> Column<W> {
             return false;
         }
 
-        self.policy.swap(active, new_idx, true);
+        self.policy.swap(active, new_idx, focus);
         self.tiles.swap(active, new_idx);
         self.data.swap(active, new_idx);
+        if !focus {
+            self.tiles[active].ensure_alpha_animates_to_1();
+        }
         if active < self.dwindle_offsets.len() && new_idx < self.dwindle_offsets.len() {
             Rc::make_mut(&mut self.dwindle_offsets).swap(active, new_idx);
         }
@@ -5011,9 +5029,9 @@ impl<W: LayoutElement> Column<W> {
         true
     }
 
-    fn move_up(&mut self) -> bool {
+    fn move_up(&mut self, focus: bool) -> bool {
         if self.policy.display_mode == ColumnDisplay::Dwindle {
-            return self.move_dwindle(true, false);
+            return self.move_dwindle(true, false, focus);
         }
 
         let Some(new_idx) = self.policy.adjacent(false) else {
@@ -5026,9 +5044,12 @@ impl<W: LayoutElement> Column<W> {
         drop(ys);
 
         let previous = self.policy.active_index();
-        self.policy.swap(previous, new_idx, true);
+        self.policy.swap(previous, new_idx, focus);
         self.tiles.swap(previous, new_idx);
         self.data.swap(previous, new_idx);
+        if !focus {
+            self.tiles[previous].ensure_alpha_animates_to_1();
+        }
 
         // Animate the movement.
         let new_active_y = self.tile_offset(new_idx).y;
@@ -5038,9 +5059,9 @@ impl<W: LayoutElement> Column<W> {
         true
     }
 
-    fn move_down(&mut self) -> bool {
+    fn move_down(&mut self, focus: bool) -> bool {
         if self.policy.display_mode == ColumnDisplay::Dwindle {
-            return self.move_dwindle(true, true);
+            return self.move_dwindle(true, true, focus);
         }
 
         let Some(new_idx) = self.policy.adjacent(true) else {
@@ -5053,9 +5074,12 @@ impl<W: LayoutElement> Column<W> {
         drop(ys);
 
         let previous = self.policy.active_index();
-        self.policy.swap(previous, new_idx, true);
+        self.policy.swap(previous, new_idx, focus);
         self.tiles.swap(previous, new_idx);
         self.data.swap(previous, new_idx);
+        if !focus {
+            self.tiles[previous].ensure_alpha_animates_to_1();
+        }
 
         // Animate the movement.
         let new_active_y = self.tile_offset(new_idx).y;

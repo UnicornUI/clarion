@@ -43,6 +43,111 @@ mod viewport;
 mod window_opening;
 mod workspace_names;
 
+fn column_order(layout: &Layout<TestWindow>) -> Vec<usize> {
+    let mut tiles: Vec<_> = layout
+        .active_workspace()
+        .unwrap()
+        .tiles_with_render_positions()
+        .map(|(tile, pos, _)| (*tile.window().id(), pos.x))
+        .collect();
+    tiles.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    tiles.into_iter().map(|(id, _)| id).collect()
+}
+
+fn three_column_layout() -> Layout<TestWindow> {
+    let mut options = Options::default();
+    options.layout.auto_stack_new_windows = false;
+    check_ops_with_options(
+        options,
+        [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(0),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            // Focus the middle column.
+            Op::FocusColumnLeft,
+        ],
+    )
+}
+
+#[test]
+fn moving_a_column_follows_focus_by_default() {
+    let mut layout = three_column_layout();
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&1));
+
+    layout.move_left(true);
+    Op::CompleteAnimations.apply(&mut layout);
+
+    assert_eq!(column_order(&layout), vec![1, 0, 2]);
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&1));
+}
+
+#[test]
+fn moving_a_column_without_focus_keeps_the_index_focused() {
+    let mut layout = three_column_layout();
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&1));
+
+    layout.move_left(false);
+    Op::CompleteAnimations.apply(&mut layout);
+
+    // The column still moves, but focus stays on the column index, which now holds
+    // the column that was to its left.
+    assert_eq!(column_order(&layout), vec![1, 0, 2]);
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&0));
+}
+
+#[test]
+fn moving_a_window_without_focus_keeps_the_tile_index() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::FocusWindowTop,
+    ]);
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&0));
+
+    layout.move_down(false);
+    Op::CompleteAnimations.apply(&mut layout);
+
+    // The tile index stays focused, so the window that moved into it takes focus.
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&1));
+    layout.verify_invariants();
+}
+
+#[test]
+fn moving_a_window_follows_focus_by_default() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::FocusWindowTop,
+    ]);
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&0));
+
+    layout.move_down(true);
+    Op::CompleteAnimations.apply(&mut layout);
+
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&0));
+    layout.verify_invariants();
+}
+
 #[test]
 fn dwindle_next_to_preserves_focus_when_not_activated() {
     for activate in [ActivateWindow::No, ActivateWindow::Smart] {
@@ -1750,10 +1855,10 @@ impl Op {
             Op::FocusWindowBottom => layout.focus_window_bottom(),
             Op::FocusWindowDownOrTop => layout.focus_window_down_or_top(),
             Op::FocusWindowUpOrBottom => layout.focus_window_up_or_bottom(),
-            Op::MoveColumnLeft => layout.move_left(),
-            Op::MoveColumnRight => layout.move_right(),
-            Op::MoveColumnToFirst => layout.move_column_to_first(),
-            Op::MoveColumnToLast => layout.move_column_to_last(),
+            Op::MoveColumnLeft => layout.move_left(true),
+            Op::MoveColumnRight => layout.move_right(true),
+            Op::MoveColumnToFirst => layout.move_column_to_first(true),
+            Op::MoveColumnToLast => layout.move_column_to_last(true),
             Op::MoveColumnLeftOrToMonitorLeft(id) => {
                 let name = format!("output{id}");
                 let Some(output) = layout.outputs().find(|o| o.name() == name).cloned() else {
@@ -1770,9 +1875,9 @@ impl Op {
 
                 layout.move_column_right_or_to_output(&output);
             }
-            Op::MoveColumnToIndex(index) => layout.move_column_to_index(index),
-            Op::MoveWindowDown => layout.move_down(),
-            Op::MoveWindowUp => layout.move_up(),
+            Op::MoveColumnToIndex(index) => layout.move_column_to_index(index, true),
+            Op::MoveWindowDown => layout.move_down(true),
+            Op::MoveWindowUp => layout.move_up(true),
             Op::MoveWindowDownOrToWorkspaceDown => layout.move_down_or_to_workspace_down(),
             Op::MoveWindowUpOrToWorkspaceUp => layout.move_up_or_to_workspace_up(),
             Op::ConsumeOrExpelWindowLeft { id } => {
@@ -1785,7 +1890,7 @@ impl Op {
             }
             Op::ConsumeWindowIntoColumn => layout.consume_into_column(),
             Op::ExpelWindowFromColumn => layout.expel_from_column(),
-            Op::SwapWindowInDirection(direction) => layout.swap_window_in_direction(direction),
+            Op::SwapWindowInDirection(direction) => layout.swap_window_in_direction(direction, true),
             Op::ToggleColumnTabbedDisplay => layout.toggle_column_tabbed_display(),
             Op::SetColumnDisplay(display) => layout.set_column_display(display),
             Op::CenterColumn => layout.center_column(),

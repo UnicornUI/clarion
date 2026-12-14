@@ -1815,7 +1815,7 @@ impl<W: LayoutElement> Workspace<W> {
         })
     }
 
-    pub fn move_left(&mut self) -> bool {
+    pub fn move_left(&mut self, focus: bool) -> bool {
         self.with_layout_transition(|this| {
             if this.active_layer().is_floating() {
                 this.floating.move_left();
@@ -1823,12 +1823,12 @@ impl<W: LayoutElement> Workspace<W> {
             } else if this.tiling_mode() == clarion_ipc::TilingMode::Dwindle {
                 this.dwindle.move_left()
             } else {
-                this.scrolling.move_left()
+                this.scrolling.move_left(focus)
             }
         })
     }
 
-    pub fn move_right(&mut self) -> bool {
+    pub fn move_right(&mut self, focus: bool) -> bool {
         self.with_layout_transition(|this| {
             if this.active_layer().is_floating() {
                 this.floating.move_right();
@@ -1836,39 +1836,39 @@ impl<W: LayoutElement> Workspace<W> {
             } else if this.tiling_mode() == clarion_ipc::TilingMode::Dwindle {
                 this.dwindle.move_right()
             } else {
-                this.scrolling.move_right()
+                this.scrolling.move_right(focus)
             }
         })
     }
 
-    pub fn move_column_to_first(&mut self) {
+    pub fn move_column_to_first(&mut self, focus: bool) {
         self.with_layout_transition(|this| {
             if this.active_layer().is_floating() {
                 return;
             }
-            this.scrolling.move_column_to_first();
+            this.scrolling.move_column_to_first(focus);
         })
     }
 
-    pub fn move_column_to_last(&mut self) {
+    pub fn move_column_to_last(&mut self, focus: bool) {
         self.with_layout_transition(|this| {
             if this.active_layer().is_floating() {
                 return;
             }
-            this.scrolling.move_column_to_last();
+            this.scrolling.move_column_to_last(focus);
         })
     }
 
-    pub fn move_column_to_index(&mut self, index: usize) {
+    pub fn move_column_to_index(&mut self, index: usize, focus: bool) {
         self.with_layout_transition(|this| {
             if this.active_layer().is_floating() {
                 return;
             }
-            this.scrolling.move_column_to_index(index);
+            this.scrolling.move_column_to_index(index, focus);
         })
     }
 
-    pub fn move_down(&mut self) -> bool {
+    pub fn move_down(&mut self, focus: bool) -> bool {
         self.with_layout_transition(|this| {
             if this.active_layer().is_floating() {
                 this.floating.move_down();
@@ -1876,12 +1876,12 @@ impl<W: LayoutElement> Workspace<W> {
             } else if this.tiling_mode() == clarion_ipc::TilingMode::Dwindle {
                 this.dwindle.move_down()
             } else {
-                this.scrolling.move_down()
+                this.scrolling.move_down(focus)
             }
         })
     }
 
-    pub fn move_up(&mut self) -> bool {
+    pub fn move_up(&mut self, focus: bool) -> bool {
         self.with_layout_transition(|this| {
             if this.active_layer().is_floating() {
                 this.floating.move_up();
@@ -1889,7 +1889,7 @@ impl<W: LayoutElement> Workspace<W> {
             } else if this.tiling_mode() == clarion_ipc::TilingMode::Dwindle {
                 this.dwindle.move_up()
             } else {
-                this.scrolling.move_up()
+                this.scrolling.move_up(focus)
             }
         })
     }
@@ -1934,7 +1934,7 @@ impl<W: LayoutElement> Workspace<W> {
         })
     }
 
-    pub fn swap_window_in_direction(&mut self, direction: ScrollDirection) {
+    pub fn swap_window_in_direction(&mut self, direction: ScrollDirection, focus: bool) {
         self.with_layout_transition(|this| {
             if this.active_layer().is_floating() {
                 return;
@@ -1950,7 +1950,7 @@ impl<W: LayoutElement> Workspace<W> {
                 }
                 return;
             }
-            this.scrolling.swap_window_in_direction(direction);
+            this.scrolling.swap_window_in_direction(direction, focus);
         })
     }
 

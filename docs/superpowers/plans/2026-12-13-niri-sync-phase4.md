@@ -44,7 +44,13 @@ Clarion 目前没有「只切输出、不动窗口焦点」的 core 原语，因
 行为测试 `instant_workspace_switch_does_not_start_an_animation`：即时切换一次 advance 即清除
 `workspace_switch` 并落在目标索引；动画路径仍从旧位置起步。
 
-### Task 5: 工作区内移动 `--focus`（`a855fd51`）
+### Task 5: 工作区内移动 `--focus`（`a855fd51`）— 已完成
+
+`move-column-left/right`、`move-column-to-first/last/index`、`move-window-up/down`、`swap-window-left/right`
+接受 `focus=false`：列移动不再调用 `order.move_active_to`，改用 `ColumnOrder::move_active_to_keep_index`
+（列 id 重新排序但 active 索引不变），窗口移动把 `focus` 传给 `ColumnPolicy::swap`，交换后原索引的
+tile 保持不透明。`focus=true`（默认）行为不变。Clarion 自己的浮动层与 BSP dwindle 模式忽略该标志
+（与 niri 对浮动层一致），滚动/dwindle 列内仍完整支持。
 
 ### Task 6: `focus-window-previous` scope/filter（`fd6b7ed1`）— 已完成（`df41af1`）
 
