@@ -421,3 +421,19 @@ IME/OSK）、dbus 信号单测、schema 测试；live 冒烟 OBS/portal 与锁�
 3. **移植原则**：非理念冲突 → 对齐 niri 并改 Clarion；理念冲突但目的相同 → 按 niri 行为做 Clarion 自己的实现。
 4. 本轮剩余待定：Phase 6（`block-out-from hide`、锁屏输入法）是否与 Phase 2–5 一起做，
    还是等前五阶段稳定后再开。
+
+## 10. live 冒烟结果（2026-12-14）
+
+合成器 `dd61931e…`（含 `ab0e750` 的 hide 修复），Shell `fd8793c8…`，均为 release 构建，
+安装在 `upstream/smithay-2bfaac35` 分支的 46 个提交之上。
+
+| 项 | 方法 | 结果 |
+| --- | --- | --- |
+| `block-out-from kind="hide"` | 空工作区上 hide / fill 两个绿色浮动窗口，`grim` 截图差分 | 移动 hide 窗口前后差分 **32 px**（≈噪声）；移动 fill 窗口 **710,320 px**（对照）；对 hide 窗口 `screenshot-window` 被拒绝（`window is hidden from screen capture`），fill 窗口截图 784×443 全黑 |
+| 服务端按键重复 | `/dev/uinput` 虚拟键盘注入 `KEY_A` 按住 1.2 s | 收 50 个 `a`；首个重复 **236.8 ms**（配置 240）；间隔中位 **20.0 ms**（配置 50/s）；松开后 0 个残留 |
+| ScreenCast V2 | 直接调 `org.gnome.Mutter.ScreenCast` 新建会话，`dbus-monitor` 抓信号 | V1 `node-id=156`；V2 `node-id=156 / node-serial=582`；`pw-dump` 中该节点 `object.serial=582`，非 0 回退；接口 `Version=5` |
+| spawnserver | `spawn` / `spawn-sh` / 不存在二进制 | 正常执行、`XDG_ACTIVATION_TOKEN` 存在、scope 名 `clarion-spawn-<pid>.scope`（无 `app-`）、失败报错清晰、无残留 helper/僵尸 |
+| Phase 4 动作面 | `--skip-animation`、`--focus=false`、新工作区、`focus-window-previous` scope/filter | 全部按设计生效；MRU 受 `recent-windows.debounce-ms`（750 ms）影响，快速切换不更新 MRU |
+
+未做 live（缺硬件/需交互）：锁屏输入法层与锁屏 popup（需锁屏 + IME）、`drm-lease`（需头显）、
+HDR（需 HDR 显示/内容）。这些不阻塞合入，记录为后续人工验证项。
