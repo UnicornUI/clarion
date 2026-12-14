@@ -530,14 +530,44 @@ impl PipeWire {
 
                                 let _span = clarion_tracy_span!("sending PipeWireStreamAdded");
                                 async_io::block_on(async {
-                                    let res = mutter_screen_cast::Stream::pipe_wire_stream_added(
-                                        &signal_ctx,
-                                        id,
-                                    )
-                                    .await;
+                                    let res_v1 =
+                                        mutter_screen_cast::Stream::pipe_wire_stream_added(
+                                            &signal_ctx,
+                                            id,
+                                        )
+                                        .await;
 
-                                    if let Err(err) = res {
+                                    if let Err(err) = &res_v1 {
                                         warn!("error sending PipeWireStreamAdded: {err:?}");
+                                    }
+
+                                    // V2 carries the node serial-id and is sent alongside V1 for
+                                    // backward compatibility. The serial is required, so it falls
+                                    // back to 0 like Mutter does.
+                                    let serial = stream
+                                        .properties()
+                                        .get("object.serial")
+                                        .and_then(|s| s.parse().ok())
+                                        .unwrap_or(0);
+
+                                    trace!("sending PipeWireStreamAddedV2 with serial {serial}");
+
+                                    let props = mutter_screen_cast::PipeWireStreamProperties {
+                                        node_id: id,
+                                        node_serial: serial,
+                                    };
+                                    let res_v2 =
+                                        mutter_screen_cast::Stream::pipe_wire_stream_added_v2(
+                                            &signal_ctx,
+                                            props,
+                                        )
+                                        .await;
+
+                                    if let Err(err) = &res_v2 {
+                                        warn!("error sending PipeWireStreamAddedV2: {err:?}");
+                                    }
+
+                                    if res_v1.is_err() && res_v2.is_err() {
                                         stop_cast();
                                     }
                                 });

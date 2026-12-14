@@ -84,6 +84,18 @@ pub enum StreamTargetId {
     Window { id: u64 },
 }
 
+/// Properties of the PipeWire stream node, sent with `PipeWireStreamAddedV2`.
+#[derive(Debug, SerializeDict, Type, Value)]
+#[zvariant(signature = "dict")]
+pub struct PipeWireStreamProperties {
+    /// The id of the node.
+    #[zvariant(rename = "node-id")]
+    pub node_id: u32,
+    /// The unique object serial of the node.
+    #[zvariant(rename = "node-serial")]
+    pub node_serial: u64,
+}
+
 #[derive(Debug, SerializeDict, Type, Value)]
 #[zvariant(signature = "dict")]
 struct StreamParameters {
@@ -147,7 +159,7 @@ impl ScreenCast {
 
     #[zbus(property)]
     async fn version(&self) -> i32 {
-        4
+        5
     }
 }
 
@@ -301,6 +313,12 @@ impl Stream {
     pub async fn pipe_wire_stream_added(ctxt: &SignalEmitter<'_>, node_id: u32)
         -> zbus::Result<()>;
 
+    #[zbus(signal)]
+    pub async fn pipe_wire_stream_added_v2(
+        ctxt: &SignalEmitter<'_>,
+        properties: PipeWireStreamProperties,
+    ) -> zbus::Result<()>;
+
     #[zbus(property)]
     async fn parameters(&self) -> StreamParameters {
         match &self.target {
@@ -446,6 +464,36 @@ mod tests {
         )
         .unwrap();
         (connection, peer)
+    }
+
+    #[test]
+    fn v2_stream_properties_serialise_the_node_id_and_serial() {
+        // PipeWireStreamAddedV2 carries a{sv} with node-id and node-serial.
+        let value = Value::new(PipeWireStreamProperties {
+            node_id: 7,
+            node_serial: 42,
+        });
+        assert_eq!(value.value_signature().to_string(), "a{sv}");
+        let Value::Dict(dict) = value else {
+            panic!("expected a dictionary");
+        };
+        let mut entries = dict.iter().map(|(key, value)| {
+            (
+                String::try_from(key.try_clone().unwrap()).unwrap(),
+                value.try_clone().unwrap(),
+            )
+        });
+        let (first_key, first) = entries.next().unwrap();
+        let (second_key, second) = entries.next().unwrap();
+        let unwrap_value = |value: Value<'static>| match value {
+            Value::Value(inner) => *inner,
+            other => other,
+        };
+        assert_eq!(first_key, "node-id");
+        assert_eq!(unwrap_value(first), Value::from(7u32));
+        assert_eq!(second_key, "node-serial");
+        assert_eq!(unwrap_value(second), Value::from(42u64));
+        assert!(entries.next().is_none());
     }
 
     #[test]
