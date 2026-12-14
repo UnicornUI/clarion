@@ -166,7 +166,7 @@ Clarion 还有两个结构性差异，决定了若干上游提交在本仓库「
 | `af0f7f38` | winit 模拟断电 | 分歧 | winit 的 `set_monitors_active` 是空操作，Clarion 用 DPMS | 低 |
 | `00ba46c5` | estimated vblank 从 Tty 提到核心 | 已具备（更强） | `clarion-timing::scheduling::OutputScheduler` + `src/output_schedule.rs:200` | — |
 | `e057f86b` | 帧入队失败时重置 buffer age | 已具备 | `src/backend/tty.rs` 的 `Err` 分支已调用 `reset_buffer_ages` | — |
-| `902dc26d` | 更多错误路径丢弃 vblank_frame | 待评估 | Clarion tty 结构不同 | 低 |
+| `902dc26d` | 更多错误路径丢弃 vblank_frame | 不做（已具备） | Clarion 在每个非提交早退路径都已 `drop(vblank_frame)`，只在 `submit_kms_frame` 返回前保留 | — |
 | `46747f7a` | 不可见被截屏窗口继续收到帧回调 | 需适配 | 目的相同：clarion 的 `send_frame_callbacks` 对 cast target 也要求 primary scanout；按 niri 语义在 Clarion 里实现 per-cast-target 回调，不照抄 `ignore_primary_output` | 中 |
 
 ### 4.4 输入、绑定与动作
@@ -214,7 +214,7 @@ Clarion 还有两个结构性差异，决定了若干上游提交在本仓库「
 | `310929eb` | 配置文件消失时失效缓存属性 | 缺失 | `src/utils/watcher.rs:171` 返回 `Missing` 但不清 `last_props` → 同名同属性重建可能不重载 | 中低 |
 | `d298b16b` | tty 对异常重绘状态更稳 | 缺失（需适配） | Clarion tty 结构不同，按 niri 的判定补齐 | 低 |
 | `c8012064` | 重绘失败时不要让锁定失败 | 缺失（需适配） | 与 `835d6be8` 相邻，锁定路径需一并看 | 中 |
-| `81367d1c` | winit 用黑色而非透明清屏 | 待评估 | Clarion winit 有自己的背景策略 | 低 |
+| `81367d1c` | winit 用黑色而非透明清屏 | 已移植 | 两处 `render_output` 改用 `Color32F::BLACK`（窗口不透明） | — |
 
 ### 4.7 Smithay 与依赖
 
@@ -377,7 +377,7 @@ IME/OSK）、dbus 信号单测、schema 测试；live 冒烟 OBS/portal 与锁�
 | --- | --- |
 | `0c0faa57` focus-on-type | Clarion Shell 拥有启动台/总览搜索；只有在需要支持第三方 layer-shell 启动器时才做，属能力缺口而非理念冲突 |
 | `f693a784`、`af0f7f38` | 围绕「显示器断电」；Clarion 用 DPMS 熄屏，机制不存在。其目的（不活动时不浪费重绘）由 Phase 4 的 `Backend::is_active()` 覆盖 |
-| `81367d1c`、`902dc26d` | 待评估：winit 清屏色、tty vblank 丢弃，Clarion 结构与上游不同，先记录后决定 |
+| `81367d1c`、`902dc26d` | 已处理：`81367d1c` 移植（清屏改黑）；`902dc26d` 已具备（每条非提交路径都丢弃 `vblank_frame`） |
 | `ccca568b`、`2ee57ae7`、`00ba46c5`、`e057f86b`、`398026a8`、`7c3bbdf0`、`1bff2868` | 已具备，不动 |
 
 ---

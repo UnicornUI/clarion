@@ -10,7 +10,7 @@ use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::RenderElementStates;
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::backend::renderer::{Bind, DebugFlags, ImportDma, Renderer};
+use smithay::backend::renderer::{Bind, Color32F, DebugFlags, ImportDma, Renderer};
 use smithay::backend::winit::{self, WinitGraphicsBackend};
 use smithay::desktop::utils::OutputPresentationFeedback;
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
@@ -653,7 +653,7 @@ fn render_gles(
     let elements = scene.elements();
     let res = {
         let (renderer, mut framebuffer) = backend.bind()?;
-        damage_tracker.render_output(renderer, &mut framebuffer, 0, elements, [0.; 4])?
+        damage_tracker.render_output(renderer, &mut framebuffer, 0, elements, Color32F::BLACK)?
     };
     let rv = if let Some(damage) = res.damage {
         if config.debug.wait_for_frame_completion_before_queueing
@@ -769,7 +769,7 @@ pub(crate) fn render_native(
         &mut framebuffer,
         usize::from(native.target_valid),
         elements,
-        [0.; 4],
+        Color32F::BLACK,
     );
     renderer.clear_output_timing();
     renderer.set_completion_export_required(false);
