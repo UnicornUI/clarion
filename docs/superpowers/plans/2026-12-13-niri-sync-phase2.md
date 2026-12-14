@@ -360,4 +360,4 @@ cargo test -p clarion --lib
 cargo test --workspace
 ```
 
-每任务一个提交；分支 `upstream/smithay-2bfaac35`。
+每任务一个提交；分支 `upstream/smithay-2bfaac35`（已合并到 `feat/gpui-standalone`）。

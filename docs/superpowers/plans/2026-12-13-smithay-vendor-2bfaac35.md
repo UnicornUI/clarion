@@ -561,6 +561,6 @@ wl-mirror -b extcopy-dmabuf <output>
 
 ## 回滚
 
-- 本阶段落在一个独立分支上（例如 `upstream/smithay-2bfaac35`）。
+- 本阶段落在独立分支 `upstream/smithay-2bfaac35`，完成后已合并回 `feat/gpui-standalone`。
 - 回滚 = 恢复 `Cargo.toml` 的两个 rev 与 `[patch]`、`git checkout` vendor 树与 `Cargo.lock`。
 - 若只有某一处适配出问题（例如按键重复），可以保留 vendor 升级、单独回退该提交。

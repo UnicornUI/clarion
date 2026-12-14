@@ -8,7 +8,7 @@ rather than re-discovering the same gaps.
 
 | Item | Value |
 | --- | --- |
-| Clarion branch | `upstream/smithay-2bfaac35` |
+| Clarion branch | `feat/gpui-standalone` |
 | Last full sync record | `f61c759` (2026-11-17) |
 | Upstream reference | niri `main` `87b89442` (2026-12-12) |
 | Shared niri baseline | `7f81a7f7` (2026-11-10, previous sync) |
@@ -252,5 +252,5 @@ VT switch and lock/unlock.
 
 | Date | Reference | Smithay | Branch HEAD | Notes |
 | --- | --- | --- | --- | --- |
-| 2026-12-13 | niri `87b89442` | `2bfaac35` | `upstream/smithay-2bfaac35` | Phase 1: Smithay vendor bump, server-side key repeat, xdg-deco v2, SolidColor scanout. 86 upstream commits classified; 58 port items in 7 phases (`docs/niri-upstream-sync-2026-12-13.md`). |
+| 2026-12-14 | niri `87b89442` | `2bfaac35` | `feat/gpui-standalone` | Phases 1–7 ported (46 commits, fast-forwarded from the temporary `upstream/smithay-2bfaac35` branch): Smithay vendor bump, key repeat, 9 behaviour fixes, gesture rewrite, action/config surface, lock-screen/IME, `block-out-from hide`, `drm-lease`, spawnserver. 86 upstream commits classified; live smoke recorded in `docs/niri-upstream-sync-2026-12-13.md` §10. |
 | 2026-11-17 | niri-edge `7c0b45e2` | `65aa86fa` | `f61c759` | 105 upstream commits classified; ext-image-copy, input/binds, InputTime, a11y, touchpad, pinch, restore-window and Smithay pin done. Only `disable-pipewire-dmabuf` remains intentionally open. |

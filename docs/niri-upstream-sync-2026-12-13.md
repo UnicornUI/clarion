@@ -21,7 +21,8 @@
 > `focus-window-previous` 的 scope/filter、`skip-animation`、窗口/列移动的 `focus`、移窗/列到新工作区、
 > hotkey overlay 参数化绑定，以及 FFM `outputs-only`（早期判为阻塞的结论基于错误预期，实现后与 niri
 > 的 `active_monitor_idx` 语义一致）。`cargo test --workspace` 与 vendor 记录审计全绿；
-> 改动在分支 `upstream/smithay-2bfaac35`，pin 以 `docs/wiki/Development:-Upstream-Sync.md` 为准。
+> 改动先在临时分支 `upstream/smithay-2bfaac35` 上完成，已 fast-forward 合并回活跃分支
+> `feat/gpui-standalone`；pin 以 `docs/wiki/Development:-Upstream-Sync.md` 为准。
 > 下文 §1 的表格记录的是**分析时**（升级前）的状态。
 
 - **可以，而且应该改用 niri `main` 作为唯一的合成器行为上游**，同时**取消 niri-edge 这一层间接引用**。
@@ -425,7 +426,7 @@ IME/OSK）、dbus 信号单测、schema 测试；live 冒烟 OBS/portal 与锁�
 ## 10. live 冒烟结果（2026-12-14）
 
 合成器 `dd61931e…`（含 `ab0e750` 的 hide 修复），Shell `fd8793c8…`，均为 release 构建，
-安装在 `upstream/smithay-2bfaac35` 分支的 46 个提交之上。
+安装在 `feat/gpui-standalone` 上这轮 46 个提交之上。
 
 | 项 | 方法 | 结果 |
 | --- | --- | --- |

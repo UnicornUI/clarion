@@ -61,4 +61,4 @@
 - live 冒烟：`spawn "foot"`、`spawn-sh "echo hi >> /tmp/x"`、
   `spawn-at-startup`（systemd user service 下进入 transient scope）、
   bubblewrap/Steam/Flatpak 的 `xdg-dbus-proxy` 路径、退出合成器后子进程不残留。
-- 回滚：整分支弃用，不影响 `upstream/smithay-2bfaac35` 主干。
+- 回滚：按提交回退即可，不影响 `feat/gpui-standalone` 主干。
