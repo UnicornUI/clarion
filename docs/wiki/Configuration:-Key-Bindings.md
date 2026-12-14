@@ -253,6 +253,22 @@ binds {
 }
 ```
 
+#### Moving to a new workspace
+
+`move-window-to-new-workspace-below/above` and `move-column-to-new-workspace-below/above` move the
+focused window or column to a freshly created workspace next to the reference workspace (the focused
+one by default). They take an optional workspace reference and `focus`:
+
+```kdl
+binds {
+    Mod+Shift+Alt+Down { move-window-to-new-workspace-below; }
+    Mod+Shift+Alt+Up { move-column-to-new-workspace-above "work" focus=false; }
+}
+```
+
+An empty workspace at the top (with `empty-workspace-above-first`) or the bottom empty workspace is
+reused instead of adding a new one, so the bottom/above workspace does not multiply on repeated binds.
+
 #### Runtime visual-effect toggles
 
 `toggle-window-wobble`, `toggle-workspace-cube`, and `toggle-window-glide` can be used in binds or

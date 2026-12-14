@@ -57,7 +57,14 @@ tile 保持不透明。`focus=true`（默认）行为不变。Clarion 自己的�
 IPC 新增可 serde/clap 的 `RecentWindowsScope`/`RecentWindowsFilter`；config 复用 `MruScope`/`MruFilter`；
 input 按 scope/filter 过滤候选窗口。
 
-### Task 7: 移窗/列到新工作区（`c89265c7` + `4d768b78` + `2fbc6f3b`）
+### Task 7: 移窗/列到新工作区（`c89265c7` + `4d768b78` + `2fbc6f3b`）— 已完成
+
+`Monitor::add_or_reuse_empty_workspace_at` 抽出「顶部/底部空工作区复用」逻辑，插入路径也改用它；
+`Layout::add_workspace_for_move` + `move_to_new_workspace` / `move_column_to_new_workspace`
+在参考工作区上下插入空工作区并移动焦点窗口/列（`focus=false` 时用 `ActivateWindow::No`）。
+四个新动作 `move-window-to-new-workspace-below/above`、`move-column-to-new-workspace-below/above`
+带可选 reference 与 `focus` 属性；跨输出时走 `move_to_output` / `move_column_to_output`。
+测试覆盖 below/above × focus、底部空工作区复用、列移动；config 解析测试覆盖 reference/focus。
 
 ### Task 8: 忽略唤醒电源键（`04e36733`）— 已完成（`4fe5b76`）
 

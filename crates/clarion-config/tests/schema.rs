@@ -34,6 +34,10 @@ const ADDED_ACTION_FIELDS: &[&str] = &[
     "toggle-touchpad",
     "restore-window",
     "toggle-stage-manager",
+    "move-window-to-new-workspace-below",
+    "move-window-to-new-workspace-above",
+    "move-column-to-new-workspace-below",
+    "move-column-to-new-workspace-above",
 ];
 
 const ADDED_ACTION_TYPES: &[&str] = &[
@@ -47,6 +51,10 @@ const ADDED_ACTION_TYPES: &[&str] = &[
     "Action::ToggleTouchpad",
     "Action::RestoreWindow",
     "Action::ToggleStageManager",
+    "Action::MoveWindowToNewWorkspaceBelow",
+    "Action::MoveWindowToNewWorkspaceAbove",
+    "Action::MoveColumnToNewWorkspaceBelow",
+    "Action::MoveColumnToNewWorkspaceAbove",
 ];
 
 const ADDED_DEBUG_FIELDS: &[&str] = &["nested-show-host-cursor"];

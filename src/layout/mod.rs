@@ -2687,6 +2687,106 @@ impl<W: LayoutElement> Layout<W> {
         })
     }
 
+    /// Moves the focused window to a new workspace right below or above the reference workspace.
+    ///
+    /// Without a reference, uses the active workspace. A reference without an output means the
+    /// active output.
+    pub fn move_to_new_workspace(
+        &mut self,
+        reference: Option<(Option<Output>, usize)>,
+        below: bool,
+        focus: bool,
+    ) {
+        self.with_desktop_transition(|this| {
+            let Some((output, idx)) = this.add_workspace_for_move(reference, below) else {
+                return;
+            };
+
+            let activate = if focus {
+                ActivateWindow::Smart
+            } else {
+                ActivateWindow::No
+            };
+
+            if let Some(output) = output {
+                this.move_to_output(None, &output, Some(idx), activate);
+            } else {
+                let Some(monitor) = this.active_monitor() else {
+                    return;
+                };
+                // This animates the window and the view the same way as move-window-to-workspace,
+                // since the new workspace is a regular workspace by now.
+                monitor.move_to_workspace(None, idx, activate);
+            }
+        })
+    }
+
+    /// Moves the focused column to a new workspace right below or above the reference workspace.
+    ///
+    /// Without a reference, uses the active workspace. A reference without an output means the
+    /// active output.
+    pub fn move_column_to_new_workspace(
+        &mut self,
+        reference: Option<(Option<Output>, usize)>,
+        below: bool,
+        focus: bool,
+    ) {
+        self.with_desktop_transition(|this| {
+            let Some((output, idx)) = this.add_workspace_for_move(reference, below) else {
+                return;
+            };
+
+            if let Some(output) = output {
+                this.move_column_to_output(&output, Some(idx), focus);
+            } else {
+                let Some(monitor) = this.active_monitor() else {
+                    return;
+                };
+                monitor.move_column_to_workspace(idx, focus);
+            }
+        })
+    }
+
+    /// Adds a workspace right below or above the reference workspace to move the focused window
+    /// or column to.
+    ///
+    /// Returns the workspace's output (`None` for the active output) and index, or `None` if
+    /// there's nothing to move.
+    fn add_workspace_for_move(
+        &mut self,
+        reference: Option<(Option<Output>, usize)>,
+        below: bool,
+    ) -> Option<(Option<Output>, usize)> {
+        if let Some(InteractiveMoveState::Moving(_)) = &self.interactive_move {
+            return None;
+        }
+
+        let MonitorSet::Normal { monitors } = &mut self.monitor_set else {
+            return None;
+        };
+        let active_idx = selected_monitor_idx(monitors);
+
+        // Check this before adding a workspace so that we don't leave a stray empty one.
+        monitors[active_idx].active_window()?;
+
+        let (mon_idx, ref_idx) = match reference {
+            Some((Some(output), ref_idx)) => {
+                let mon_idx = monitors.iter().position(|mon| mon.output == output)?;
+                (mon_idx, ref_idx)
+            }
+            Some((None, ref_idx)) => (active_idx, ref_idx),
+            None => (active_idx, monitors[active_idx].active_workspace_idx()),
+        };
+
+        let mon = &mut monitors[mon_idx];
+        let ref_idx = ref_idx.min(mon.workspaces.len() - 1);
+        let idx = if below { ref_idx + 1 } else { ref_idx };
+        let new_idx = mon.add_or_reuse_empty_workspace_at(idx);
+
+        let output = (mon_idx != active_idx).then(|| mon.output.clone());
+        Some((output, new_idx))
+    }
+
     pub fn move_column_to_workspace_up(&mut self, activate: bool) {
         self.with_desktop_transition(|this| {
             let Some(monitor) = this.active_monitor() else {
@@ -5590,16 +5690,7 @@ impl<W: LayoutElement> Layout<W> {
                     let ws_idx = match insert_ws {
                         InsertWorkspace::Existing(ws_id) => mon.idx_of_ws(ws_id).unwrap(),
                         InsertWorkspace::NewAt(ws_idx) => {
-                            if mon.options.layout.empty_workspace_above_first && ws_idx == 0 {
-                                // Reuse the top empty workspace.
-                                0
-                            } else if mon.workspaces.len() - 1 <= ws_idx {
-                                // Reuse the bottom empty workspace.
-                                mon.workspaces.len() - 1
-                            } else {
-                                mon.add_workspace_at(ws_idx);
-                                ws_idx
-                            }
+                            mon.add_or_reuse_empty_workspace_at(ws_idx)
                         }
                     };
 

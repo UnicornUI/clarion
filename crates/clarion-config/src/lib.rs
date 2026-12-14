@@ -3125,4 +3125,41 @@ mod tests {
             Some(FloatOrInt(1.2))
         );
     }
+
+    #[test]
+    fn move_to_new_workspace_parses_reference_and_focus() {
+        use crate::binds::Action;
+
+        let config = Config::parse_mem(
+            r##"binds {
+                Mod+A { move-window-to-new-workspace-below; }
+                Mod+B { move-window-to-new-workspace-above "ws1" focus=false; }
+                Mod+C { move-column-to-new-workspace-below 2; }
+                Mod+D { move-column-to-new-workspace-above focus=false; }
+            }"##,
+        )
+        .unwrap();
+
+        let actions: Vec<_> = config
+            .binds
+            .0
+            .iter()
+            .map(|bind| bind.press_action().unwrap().clone())
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                Action::MoveWindowToNewWorkspaceBelow(None, true),
+                Action::MoveWindowToNewWorkspaceAbove(
+                    Some(crate::binds::WorkspaceReference::Name(String::from("ws1"))),
+                    false,
+                ),
+                Action::MoveColumnToNewWorkspaceBelow(
+                    Some(crate::binds::WorkspaceReference::Index(2)),
+                    true,
+                ),
+                Action::MoveColumnToNewWorkspaceAbove(None, false),
+            ]
+        );
+    }
 }

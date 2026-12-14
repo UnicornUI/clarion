@@ -76,6 +76,99 @@ fn three_column_layout() -> Layout<TestWindow> {
     )
 }
 
+fn workspace_window_ids(mon: &Monitor<TestWindow>) -> Vec<Vec<usize>> {
+    mon.workspaces
+        .iter()
+        .map(|ws| ws.windows().map(|win| *win.id()).collect())
+        .collect()
+}
+
+fn layout_for_new_workspace() -> Layout<TestWindow> {
+    // Two windows on one workspace, the second one focused.
+    check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+    ])
+}
+
+#[test]
+fn move_window_to_new_workspace_below_and_above() {
+    for (below, focus, expected, active) in [
+        (true, true, [[1], [2]], 1),
+        (true, false, [[1], [2]], 0),
+        (false, true, [[2], [1]], 0),
+        (false, false, [[2], [1]], 1),
+    ] {
+        let mut layout = layout_for_new_workspace();
+        layout.move_to_new_workspace(None, below, focus);
+        Op::CompleteAnimations.apply(&mut layout);
+
+        let mon = layout.active_monitor_ref().unwrap();
+        let expected = expected
+            .map(Vec::from)
+            .into_iter()
+            .chain([vec![]])
+            .collect::<Vec<_>>();
+        assert_eq!(workspace_window_ids(mon), expected, "below={below} focus={focus}");
+        assert_eq!(
+            mon.active_workspace_idx(),
+            active,
+            "below={below} focus={focus}"
+        );
+        if focus {
+            assert_eq!(layout.focus().map(LayoutElement::id), Some(&2));
+        }
+        layout.verify_invariants();
+    }
+}
+
+#[test]
+fn move_window_to_new_workspace_below_a_reference_reuses_the_bottom_workspace() {
+    let mut layout = layout_for_new_workspace();
+    // Below the bottom (empty) workspace: the empty workspace is reused instead of adding one.
+    layout.move_to_new_workspace(Some((None, 1)), true, true);
+    Op::CompleteAnimations.apply(&mut layout);
+
+    let mon = layout.active_monitor_ref().unwrap();
+    assert_eq!(workspace_window_ids(mon), vec![vec![1], vec![2], vec![]]);
+    assert_eq!(mon.active_workspace_idx(), 1);
+    layout.verify_invariants();
+}
+
+#[test]
+fn move_column_to_new_workspace_below_reuses_the_bottom_workspace() {
+    let mut options = Options::default();
+    options.layout.auto_stack_new_windows = false;
+    let mut layout = check_ops_with_options(
+        options,
+        [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(0),
+            },
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+        ],
+    );
+    // Focus the rightmost column.
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&1));
+
+    layout.move_column_to_new_workspace(None, true, true);
+    Op::CompleteAnimations.apply(&mut layout);
+
+    let mon = layout.active_monitor_ref().unwrap();
+    assert_eq!(workspace_window_ids(mon), vec![vec![0], vec![1], vec![]]);
+    assert_eq!(mon.active_workspace_idx(), 1);
+    assert_eq!(layout.focus().map(LayoutElement::id), Some(&1));
+    layout.verify_invariants();
+}
+
 #[test]
 fn moving_a_column_follows_focus_by_default() {
     let mut layout = three_column_layout();

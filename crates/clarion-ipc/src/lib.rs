@@ -812,6 +812,86 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
         focus: bool,
     },
+    /// Move the focused window to a new workspace below a workspace.
+    #[cfg_attr(
+        feature = "clap",
+        clap(about = "Move the focused window to a new workspace below the focused workspace")
+    )]
+    MoveWindowToNewWorkspaceBelow {
+        /// Reference (index or name) of the workspace below which to put the new window.
+        ///
+        /// If `None`, uses the focused workspace.
+        #[cfg_attr(feature = "clap", arg())]
+        reference: Option<WorkspaceReferenceArg>,
+
+        /// Whether the focus should follow the moved window.
+        ///
+        /// If `true` (the default), the focus will follow the window to the new workspace. If
+        /// `false`, the focus will remain on the original workspace.
+        #[serde(default = "default_true")]
+        #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
+        focus: bool,
+    },
+    /// Move the focused window to a new workspace above a workspace.
+    #[cfg_attr(
+        feature = "clap",
+        clap(about = "Move the focused window to a new workspace above the focused workspace")
+    )]
+    MoveWindowToNewWorkspaceAbove {
+        /// Reference (index or name) of the workspace below which to put the new window.
+        ///
+        /// If `None`, uses the focused workspace.
+        #[cfg_attr(feature = "clap", arg())]
+        reference: Option<WorkspaceReferenceArg>,
+
+        /// Whether the focus should follow the moved window.
+        ///
+        /// If `true` (the default), the focus will follow the window to the new workspace. If
+        /// `false`, the focus will remain on the original workspace.
+        #[serde(default = "default_true")]
+        #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
+        focus: bool,
+    },
+    /// Move the focused column to a new workspace below a workspace.
+    #[cfg_attr(
+        feature = "clap",
+        clap(about = "Move the focused column to a new workspace below the focused workspace")
+    )]
+    MoveColumnToNewWorkspaceBelow {
+        /// Reference (index or name) of the workspace below which to put the new column.
+        ///
+        /// If `None`, uses the focused workspace.
+        #[cfg_attr(feature = "clap", arg())]
+        reference: Option<WorkspaceReferenceArg>,
+
+        /// Whether the focus should follow the moved column.
+        ///
+        /// If `true` (the default), the focus will follow the column to the new workspace. If
+        /// `false`, the focus will remain on the original workspace.
+        #[serde(default = "default_true")]
+        #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
+        focus: bool,
+    },
+    /// Move the focused column to a new workspace above a workspace.
+    #[cfg_attr(
+        feature = "clap",
+        clap(about = "Move the focused column to a new workspace above the focused workspace")
+    )]
+    MoveColumnToNewWorkspaceAbove {
+        /// Reference (index or name) of the workspace below which to put the new column.
+        ///
+        /// If `None`, uses the focused workspace.
+        #[cfg_attr(feature = "clap", arg())]
+        reference: Option<WorkspaceReferenceArg>,
+
+        /// Whether the focus should follow the moved column.
+        ///
+        /// If `true` (the default), the focus will follow the column to the new workspace. If
+        /// `false`, the focus will remain on the original workspace.
+        #[serde(default = "default_true")]
+        #[cfg_attr(feature = "clap", arg(long, action = clap::ArgAction::Set, default_value_t = true))]
+        focus: bool,
+    },
     /// Move the focused column to the workspace below.
     MoveColumnToWorkspaceDown {
         /// Whether the focus should follow the target workspace.
@@ -3005,9 +3085,21 @@ mod canvas_cli_tests {
         action: Action,
     }
 
+    /// The action enum is large enough that building its clap parser in the default test
+    /// thread stack overflows, so parse on a thread with a roomier stack.
+    fn parse_cli(args: &[&str]) -> Command {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || Command::try_parse_from(args).unwrap())
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
     #[test]
     fn canvas_cli_accepts_negative_coordinates() {
-        let command = Command::try_parse_from(["clarion", "pan-canvas", "-200", "-100"]).unwrap();
+        let command = parse_cli(&["clarion", "pan-canvas", "-200", "-100"]);
         assert!(matches!(
             command.action,
             Action::PanCanvas { x: -200, y: -100 }
@@ -3016,17 +3108,16 @@ mod canvas_cli_tests {
 
     #[test]
     fn window_state_and_vt_actions_keep_their_cli_shape() {
-        let command = Command::try_parse_from(["clarion", "change-vt", "3"]).unwrap();
+        let command = parse_cli(&["clarion", "change-vt", "3"]);
         assert!(matches!(command.action, Action::ChangeVt { vt: 3 }));
 
-        let command =
-            Command::try_parse_from(["clarion", "set-window-fullscreen", "--id", "7"]).unwrap();
+        let command = parse_cli(&["clarion", "set-window-fullscreen", "--id", "7"]);
         assert!(matches!(
             command.action,
             Action::SetWindowFullscreen { id: Some(7) }
         ));
 
-        let command = Command::try_parse_from(["clarion", "unset-windowed-fullscreen"]).unwrap();
+        let command = parse_cli(&["clarion", "unset-windowed-fullscreen"]);
         assert!(matches!(
             command.action,
             Action::UnsetWindowedFullscreen { id: None }
