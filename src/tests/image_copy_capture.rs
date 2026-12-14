@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use clarion_config::{BlockOutFrom, Color, Config, WindowRule};
+use clarion_config::{BlockOutFrom, BlockOutTarget, Color, Config, WindowRule};
 use clarion_ipc::{Cast, CastKind, CastTarget};
 use smithay::backend::allocator::Fourcc;
 use smithay::reexports::wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -804,7 +804,7 @@ fn minimized_window_pauses_capture_and_resumes() {
 fn window_capture_respects_block_out_from_screen_capture() {
     let mut setup = window_setup();
     let rule = WindowRule {
-        block_out_from: Some(BlockOutFrom::ScreenCapture),
+        block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
         ..Default::default()
     };
     setup

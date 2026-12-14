@@ -112,6 +112,8 @@ They will be replaced with solid black rectangles.
 
 This can be useful for notifications.
 
+Set `kind="hide"` to hide the surface entirely instead of drawing a black rectangle.
+
 The same caveats and instructions apply as for the [`block-out-from` window rule](./Configuration:-Window-Rules.md#block-out-from), so check the documentation there.
 
 ![Screenshot showing a notification visible normally, but blocked out on OBS.](./img/layer-block-out-from-screencast.png)

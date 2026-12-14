@@ -8306,6 +8306,11 @@ impl Clarion {
         WindowScreenshotRenderElement<R>: RenderElement<R>,
         for<'a> R::Framebuffer<'a>: Texture,
     {
+        // A hidden window would render nothing; saving a fully transparent picture is odd.
+        if RenderTarget::ScreenCapture.should_hide(mapped.rules().block_out_from) {
+            anyhow::bail!("window is hidden from screen capture");
+        }
+
         if let Some(native) = renderer.as_native_renderer() {
             native.set_completion_export_required(false);
         }

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use clarion_config::{Action, BlockOutFrom, Config, Workspace, WorkspaceName};
+use clarion_config::{Action, BlockOutFrom, BlockOutTarget, Config, Workspace, WorkspaceName};
 use clarion_ipc::{DockEdge, DockTarget, MinimizeEffect, PositionChange, TilingMode};
 use smithay::desktop::Window;
 use smithay::output::Scale as OutputScale;
@@ -924,7 +924,7 @@ fn test_pixels(native: bool) {
                 // the normal window path: capturing Output first must not leak its image.
 
                 let rule = clarion_config::WindowRule {
-                    block_out_from: Some(BlockOutFrom::ScreenCapture),
+                    block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
                     ..Default::default()
                 };
                 f.clarion()

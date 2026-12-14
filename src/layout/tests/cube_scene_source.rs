@@ -36,7 +36,7 @@ fn cube_layout_with_privacy(
                 params: TestWindowParams {
                     is_floating: offset == 1,
                     rules: private.then(|| ResolvedWindowRules {
-                        block_out_from: Some(clarion_config::BlockOutFrom::ScreenCapture),
+                        block_out_from: Some(clarion_config::BlockOutFrom::fill(clarion_config::BlockOutTarget::ScreenCapture)),
                         ..Default::default()
                     }),
                     ..TestWindowParams::new(workspace * 10 + offset)

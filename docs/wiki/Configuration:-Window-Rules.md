@@ -530,6 +530,15 @@ To preview and set up this rule, check the `preview-render` option in the debug 
 > The window is **not** blocked out from third-party screenshot tools.
 > If you open some screenshot tool with preview while screencasting, blocked out windows **will be visible** on the screencast.
 
+By default, the window is replaced with a solid black rectangle.
+Set `kind="hide"` to hide it entirely instead, so the space behind it shows through:
+
+```kdl
+window-rule {
+    block-out-from "screencast" kind="hide"
+}
+```
+
 The built-in screenshot UI is not affected by this problem though.
 If you open the screenshot UI while screencasting, you will be able to select the area to screenshot while seeing all windows normally, but on a screencast the selection UI will display with windows blocked out.
 

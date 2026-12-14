@@ -1,7 +1,7 @@
 use std::cell::OnceCell;
 
 use anyhow::Context as _;
-use clarion_config::BlockOutFrom;
+use clarion_config::{BlockOutFrom, BlockOutTarget};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::{Kind, RenderElement};
 use smithay::backend::renderer::gles::GlesTexture;
@@ -377,8 +377,8 @@ mod tests {
         for (background, block_out, expected) in [
             (false, None, [2., 2., 2.]),
             (true, None, [2., 1.5, 1.5]),
-            (true, Some(BlockOutFrom::Screencast), [2., 1.25, 1.5]),
-            (true, Some(BlockOutFrom::ScreenCapture), [2., 1.25, 1.25]),
+            (true, Some(BlockOutFrom::fill(BlockOutTarget::Screencast)), [2., 1.25, 1.5]),
+            (true, Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)), [2., 1.25, 1.25]),
         ] {
             snapshot.contents_with_blocked_out_bg = background.then(Vec::new);
             snapshot.block_out_from = block_out;
@@ -393,7 +393,7 @@ mod tests {
         let mut snapshot = scale_test_snapshot();
         snapshot.texture.set(cached_texture_at(2.)).unwrap();
         snapshot.contents_with_blocked_out_bg = Some(Vec::new());
-        snapshot.block_out_from = Some(BlockOutFrom::Screencast);
+        snapshot.block_out_from = Some(BlockOutFrom::fill(BlockOutTarget::Screencast));
         assert_eq!(
             snapshot.texture_scale(RenderTarget::Output),
             Some(Scale::from(2.))
@@ -453,7 +453,7 @@ mod tests {
     fn a_failed_privacy_snapshot_never_uses_another_cache_or_retries_a_true_error() {
         let mut snapshot = scale_test_snapshot();
         snapshot.texture.set(cached_texture_at(2.0)).unwrap();
-        snapshot.block_out_from = Some(BlockOutFrom::ScreenCapture);
+        snapshot.block_out_from = Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture));
         assert!(
             snapshot_texture_or_retry(&snapshot.blocked_out_texture, 1.0.into(), || {
                 Err(anyhow::anyhow!("unsupported snapshot format"))

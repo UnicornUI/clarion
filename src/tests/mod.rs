@@ -29,6 +29,7 @@ mod mru_frame_callbacks;
 mod output_preview;
 mod pointer_outputs;
 mod popup_scale;
+mod privacy;
 mod power_key;
 mod qt_app_menu;
 mod remove_output;

@@ -299,7 +299,7 @@ mod resize_capture_regressions {
     #[test]
     #[ignore = "requires real DRM render node, Vulkan and GLES DMA-BUF producer"]
     fn frozen_resize_snapshot_survives_client_reuse_and_scale_change() {
-        use clarion_config::BlockOutFrom;
+        use clarion_config::{BlockOutFrom, BlockOutTarget};
         use smithay::backend::renderer::element::Kind;
         use smithay::backend::renderer::ImportDma;
 
@@ -356,7 +356,7 @@ mod resize_capture_regressions {
                         src: None,
                         dst: None,
                     }],
-                    block_out_from: Some(BlockOutFrom::ScreenCapture),
+                    block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
                     size: (16., 12.).into(),
                     texture: Default::default(),
                     texture_with_blocked_out_bg: Default::default(),
@@ -4516,7 +4516,7 @@ fn native_lazy_snapshot_composition_and_privacy_branches() {
         RenderTarget::ScreenCapture,
     ] {
         if target == RenderTarget::ScreenCapture {
-            snapshot.block_out_from = Some(clarion_config::BlockOutFrom::ScreenCapture);
+            snapshot.block_out_from = Some(clarion_config::BlockOutFrom::fill(clarion_config::BlockOutTarget::ScreenCapture));
         }
         let (texture, geo) = snapshot
             .texture(
@@ -4854,7 +4854,7 @@ fn native_frozen_snapshot_queues_copies_and_draws_without_cpu_wait() {
         if target == RenderTarget::ScreenCapture {
             // ScreenCapture blocking also masks screencasts. Enable it only
             // for the last draw so this test samples all three cache branches.
-            snapshot.block_out_from = Some(clarion_config::BlockOutFrom::ScreenCapture);
+            snapshot.block_out_from = Some(clarion_config::BlockOutFrom::fill(clarion_config::BlockOutTarget::ScreenCapture));
         }
         let (texture, _) = snapshot
             .texture(

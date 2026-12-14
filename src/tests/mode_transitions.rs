@@ -299,7 +299,7 @@ fn overview_handoff_respects_disabled_animations_and_output_changes() {
 
 #[test]
 fn layer_privacy_changes_clear_handoff_pixels_without_rearming_hot_corners() {
-    use clarion_config::{BlockOutFrom, LayerRule};
+    use clarion_config::{BlockOutFrom, BlockOutTarget, LayerRule};
     use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
     use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 
@@ -313,7 +313,7 @@ fn layer_privacy_changes_clear_handoff_pixels_without_rearming_hot_corners() {
                 layer: Some(clarion_ipc::Layer::Bottom),
                 ..Default::default()
             }],
-            block_out_from: Some(BlockOutFrom::ScreenCapture),
+            block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
             ..Default::default()
         });
         let mut f = setup_with_config(config);
@@ -844,8 +844,8 @@ fn dual_output_virtual_refresh_finishes_handoffs_and_retires_animation_timers() 
 
 #[test]
 fn overview_handoff_keeps_each_privacy_target_separate() {
-    use clarion_config::appearance::BlockOutFrom;
-    for privacy in [BlockOutFrom::Screencast, BlockOutFrom::ScreenCapture] {
+    use clarion_config::appearance::{BlockOutFrom, BlockOutTarget};
+    for privacy in [BlockOutFrom::fill(BlockOutTarget::Screencast), BlockOutFrom::fill(BlockOutTarget::ScreenCapture)] {
         let mut f = setup();
         f.clarion()
             .config
@@ -869,7 +869,7 @@ fn overview_handoff_keeps_each_privacy_target_separate() {
             before[0], before[1],
             "the protected red client must differ from cast output"
         );
-        if privacy == BlockOutFrom::Screencast {
+        if privacy == BlockOutFrom::fill(BlockOutTarget::Screencast) {
             assert_eq!(before[0], before[2]);
         } else {
             assert_ne!(before[0], before[2]);
@@ -966,7 +966,7 @@ fn privacy_rule_changes_release_previously_unprotected_snapshot_pixels() {
         .borrow_mut()
         .window_rules
         .push(clarion_config::WindowRule {
-            block_out_from: Some(clarion_config::appearance::BlockOutFrom::ScreenCapture),
+            block_out_from: Some(clarion_config::appearance::BlockOutFrom::fill(clarion_config::appearance::BlockOutTarget::ScreenCapture)),
             ..Default::default()
         });
     f.clarion().recompute_window_rules();
@@ -1340,7 +1340,7 @@ fn native_stage_handoff_preserves_pixels_and_privacy_targets() {
         ..Default::default()
     };
     config.window_rules.push(clarion_config::WindowRule {
-        block_out_from: Some(clarion_config::appearance::BlockOutFrom::ScreenCapture),
+        block_out_from: Some(clarion_config::appearance::BlockOutFrom::fill(clarion_config::appearance::BlockOutTarget::ScreenCapture)),
         ..Default::default()
     });
     let mut f = setup_with_config(config);

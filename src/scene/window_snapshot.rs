@@ -384,7 +384,7 @@ mod tests {
             contents: Vec::new(),
             contents_with_blocked_out_bg: Some(Vec::new()),
             blocked_out_contents: Vec::new(),
-            block_out_from: Some(clarion_config::BlockOutFrom::ScreenCapture),
+            block_out_from: Some(clarion_config::BlockOutFrom::fill(clarion_config::BlockOutTarget::ScreenCapture)),
             size: (360., 240.).into(),
             texture: Default::default(),
             texture_with_blocked_out_bg: Default::default(),
@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(snapshot.size, (360., 240.).into());
         assert_eq!(
             snapshot.block_out_from,
-            Some(clarion_config::BlockOutFrom::ScreenCapture),
+            Some(clarion_config::BlockOutFrom::fill(clarion_config::BlockOutTarget::ScreenCapture)),
         );
         assert!(snapshot.contents_with_blocked_out_bg.is_some());
     }

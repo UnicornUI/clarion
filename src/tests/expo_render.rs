@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use clarion_config::{BlockOutFrom, Config, LayerRule, Workspace, WorkspaceName};
+use clarion_config::{BlockOutFrom, BlockOutTarget, Config, LayerRule, Workspace, WorkspaceName};
 use smithay::output::Scale as OutputScale;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
@@ -28,7 +28,7 @@ fn test_expo_layers(native: bool) {
                 layer: Some(clarion_ipc::Layer::Bottom),
                 ..Default::default()
             }],
-            block_out_from: Some(BlockOutFrom::ScreenCapture),
+            block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
             ..Default::default()
         });
         let mut f = Fixture::with_config(config);

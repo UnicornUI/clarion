@@ -57,6 +57,19 @@ const ADDED_ACTION_TYPES: &[&str] = &[
     "Action::MoveColumnToNewWorkspaceAbove",
 ];
 
+const ADDED_PRIVACY_TYPES: &[&str] = &[
+    "BlockOutTarget",
+    "BlockOutTarget::Screencast",
+    "BlockOutTarget::ScreenCapture",
+    "BlockOutKind",
+    "BlockOutKind::Fill",
+    "BlockOutKind::Hide",
+];
+
+/// `BlockOutFrom` used to be a scalar enum; its bare variant types are gone now that it is a
+/// struct with a `target` and a `kind` property.
+const REMOVED_PRIVACY_TYPES: &[&str] = &["BlockOutFrom::Screencast", "BlockOutFrom::ScreenCapture"];
+
 const ADDED_DEBUG_FIELDS: &[&str] = &["nested-show-host-cursor"];
 
 const ADDED_TRIGGER_TYPES: &[&str] = &["Trigger::CompositorMod", "Trigger::Modifier"];
@@ -156,6 +169,7 @@ fn public_catalog_preserves_previous_editor_contract() {
                 && !ADDED_BOUND_ACTION_TYPES.contains(&spec.name)
                 && !ADDED_HOT_CORNER_TYPES.contains(&spec.name)
                 && !ADDED_OVERVIEW_TYPES.contains(&spec.name)
+                && !ADDED_PRIVACY_TYPES.contains(&spec.name)
                 && !(spec.module == "animations"
                     && matches!(
                         spec.name,
@@ -165,18 +179,19 @@ fn public_catalog_preserves_previous_editor_contract() {
         .collect();
     assert_eq!(
         schema::TYPES.len(),
-        before::TYPES.len()
-            + 4
-            + idle.len()
+        before::TYPES.len() + 4 + idle.len()
             + ADDED_ACTION_TYPES.len()
             + ADDED_RULE_TYPES.len()
             + ADDED_TRIGGER_TYPES.len()
             + ADDED_BOUND_ACTION_TYPES.len()
             + ADDED_HOT_CORNER_TYPES.len()
             + ADDED_OVERVIEW_TYPES.len()
+            + ADDED_PRIVACY_TYPES.len()
+            - REMOVED_PRIVACY_TYPES.len()
     );
-    assert_eq!(actual.len(), before::TYPES.len());
-    for (actual, previous) in actual.into_iter().zip(before::TYPES) {
+    let previous_types = before::TYPES.iter().filter(|spec| !REMOVED_PRIVACY_TYPES.contains(&spec.name));
+    assert_eq!(actual.len(), previous_types.clone().count());
+    for (actual, previous) in actual.into_iter().zip(previous_types) {
         if actual.module == "binds" && actual.name == "Action" {
             let added: Vec<_> = actual
                 .fields
@@ -430,6 +445,23 @@ fn public_catalog_preserves_previous_editor_contract() {
                     optional: true,
                 }]
             );
+            let block_out = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "block-out-from")
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                block_out,
+                [FieldSpec {
+                    name: "block-out-from",
+                    ty: "BlockOutFrom",
+                    kind: "child",
+                    scalar: false,
+                    repeated: false,
+                    optional: true,
+                }]
+            );
             let existing: Vec<_> = actual
                 .fields
                 .iter()
@@ -438,6 +470,7 @@ fn public_catalog_preserves_previous_editor_contract() {
                         && field.name != "pinch-sensitivity"
                         && field.name != "open-on-output"
                         && field.name != "grab-mouse-when-focused"
+                        && field.name != "block-out-from"
                 })
                 .collect();
             let previous_fields: Vec<_> = previous
@@ -447,7 +480,38 @@ fn public_catalog_preserves_previous_editor_contract() {
                     field.name != "variable-refresh-rate"
                         && field.name != "open-on-output"
                         && field.name != "grab-mouse-when-focused"
+                        && field.name != "block-out-from"
                 })
+                .collect();
+            assert_eq!(existing, previous_fields);
+            assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "layer_rule" && actual.name == "LayerRule" {
+            let block_out = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "block-out-from")
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                block_out,
+                [FieldSpec {
+                    name: "block-out-from",
+                    ty: "BlockOutFrom",
+                    kind: "child",
+                    scalar: false,
+                    repeated: false,
+                    optional: true,
+                }]
+            );
+            let existing: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name != "block-out-from")
+                .collect();
+            let previous_fields: Vec<_> = previous
+                .fields
+                .iter()
+                .filter(|field| field.name != "block-out-from")
                 .collect();
             assert_eq!(existing, previous_fields);
             assert_eq!(actual.variants, previous.variants);
@@ -652,6 +716,29 @@ fn public_catalog_preserves_previous_editor_contract() {
                 .collect();
             assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
             assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "appearance" && actual.name == "BlockOutFrom" {
+            assert_eq!(
+                actual.fields,
+                [
+                    FieldSpec {
+                        name: "target",
+                        ty: "BlockOutTarget",
+                        kind: "argument",
+                        scalar: true,
+                        repeated: false,
+                        optional: false,
+                    },
+                    FieldSpec {
+                        name: "kind",
+                        ty: "BlockOutKind",
+                        kind: "property",
+                        scalar: true,
+                        repeated: false,
+                        optional: true,
+                    },
+                ]
+            );
+            assert!(actual.variants.is_empty());
         } else if actual.module == "input" && actual.name == "FocusFollowsMouse" {
             let added = actual
                 .fields

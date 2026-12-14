@@ -2562,7 +2562,10 @@ mod tests {
                     excludes: [],
                     opacity: None,
                     block_out_from: Some(
-                        Screencast,
+                        BlockOutFrom {
+                            target: Screencast,
+                            kind: Fill,
+                        },
                     ),
                     shadow: ShadowRule {
                         off: false,
@@ -3127,6 +3130,36 @@ mod tests {
         assert_eq!(
             config.window_rules[0].pinch_sensitivity,
             Some(FloatOrInt(1.2))
+        );
+    }
+
+    #[test]
+    fn block_out_from_parses_target_and_kind() {
+        let config = Config::parse_mem(
+            r##"window-rule {
+                block-out-from "screencast"
+            }
+            window-rule {
+                block-out-from "screen-capture" kind="hide"
+            }
+            layer-rule {
+                match namespace="foo"
+                block-out-from "screencast" kind="hide"
+            }"##,
+        )
+        .unwrap();
+
+        assert_eq!(
+            config.window_rules[0].block_out_from,
+            Some(crate::BlockOutFrom::fill(crate::BlockOutTarget::Screencast))
+        );
+        assert_eq!(
+            config.window_rules[1].block_out_from,
+            Some(crate::BlockOutFrom::hide(crate::BlockOutTarget::ScreenCapture))
+        );
+        assert_eq!(
+            config.layer_rules[0].block_out_from,
+            Some(crate::BlockOutFrom::hide(crate::BlockOutTarget::Screencast))
         );
     }
 

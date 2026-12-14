@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use clarion_config::{BlockOutFrom, Config, WindowRule};
+use clarion_config::{BlockOutFrom, BlockOutTarget, Config, WindowRule};
 use smithay::backend::allocator::Fourcc;
 use smithay::output::Scale as OutputScale;
 use smithay::reexports::wayland_protocols::ext::background_effect::v1::client::{
@@ -267,7 +267,7 @@ fn test_layer_protocol(native: bool) {
         config.blur.passes = 2;
         config.blur.offset = 2.;
         config.window_rules.push(WindowRule {
-            block_out_from: Some(BlockOutFrom::ScreenCapture),
+            block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
             ..Default::default()
         });
         let mut f = Fixture::with_config(config);

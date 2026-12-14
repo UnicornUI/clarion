@@ -13,8 +13,8 @@
 > Clarion 没有那组 `unreachable!()` 状态机）；Phase 3 重写了手势落点（居中吸附 + 越界限制）。
 > 布局 harness 的 `6d9275d9`/`4cbe17ad`/`cc35f21f` 已对齐（harness 此前漏了解析默认宽度，生产两侧本就一致）。
 > Phase 5（配置/IPC/动作面 + overlay 对齐）已全部完成，内容并入 Phase 4 的执行记录。
-> Phase 6 进行中：锁屏输入法 layer surface、锁屏 popup、`PipeWireStreamAddedV2`、`drm-lease`
-> 已落地；只剩 `block-out-from kind="hide"`（见 `docs/superpowers/plans/2026-12-14-niri-sync-phase6.md`）。
+> Phase 6 已全部完成：锁屏输入法 layer surface、锁屏 popup、`PipeWireStreamAddedV2`、`drm-lease`
+> 与 `block-out-from kind="hide"`。剩余 Phase 7（spawnserver，独立分支）。
 > Phase 4 已全部完成：多 `open-on-output`、`grab-mouse-when-focused`、手写板 FFM、忽略唤醒电源键、
 > `focus-window-previous` 的 scope/filter、`skip-animation`、窗口/列移动的 `focus`、移窗/列到新工作区、
 > hotkey overlay 参数化绑定，以及 FFM `outputs-only`（早期判为阻塞的结论基于错误预期，实现后与 niri

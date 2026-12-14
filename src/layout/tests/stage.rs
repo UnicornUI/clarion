@@ -26,7 +26,7 @@ fn stage_layout_with_privacy(scale: f64, zoom: f64, block_capture: bool) -> Layo
         let mut params = TestWindowParams::new(id);
         if block_capture {
             let rules = ResolvedWindowRules {
-                block_out_from: Some(clarion_config::BlockOutFrom::ScreenCapture),
+                block_out_from: Some(clarion_config::BlockOutFrom::fill(clarion_config::BlockOutTarget::ScreenCapture)),
                 ..Default::default()
             };
             params.rules = Some(rules);

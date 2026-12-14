@@ -1343,6 +1343,10 @@ impl<W: LayoutElement> Tile<W> {
         focus_ring: bool,
         push: &mut dyn FnMut(TileRenderElement<R>),
     ) {
+        if ctx.target.should_hide(self.window.rules().block_out_from) {
+            return;
+        }
+
         self.scene()
             .render(ctx, location, xray_pos, focus_ring, push);
     }

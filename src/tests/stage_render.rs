@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use clarion_config::{BlockOutFrom, Config, LayerRule, Workspace, WorkspaceName};
+use clarion_config::{BlockOutFrom, BlockOutTarget, Config, LayerRule, Workspace, WorkspaceName};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Element;
 use smithay::output::Scale as OutputScale;
@@ -212,7 +212,7 @@ fn test_stage_layers(native: bool) {
                 layer: Some(clarion_ipc::Layer::Bottom),
                 ..Default::default()
             }],
-            block_out_from: Some(BlockOutFrom::ScreenCapture),
+            block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
             ..Default::default()
         });
         let mut f = Fixture::with_config(config);

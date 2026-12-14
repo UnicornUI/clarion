@@ -94,7 +94,8 @@ pub(crate) struct ClosingResources {
     buffer: ClosingBuffer,
     native_capture_buffers: Option<[(ClosingBuffer, Point<f64, Logical>); 2]>,
     buffer_with_blocked_out_bg: Option<ClosingBuffer>,
-    blocked_out_buffer: ClosingBuffer,
+    /// Blocked-out contents, or `None` when the window is hidden from every capture target.
+    blocked_out_buffer: Option<ClosingBuffer>,
     dmabuf: Option<smithay::backend::allocator::dmabuf::Dmabuf>,
 }
 
@@ -245,12 +246,18 @@ impl ClosingWindow {
             } else {
                 (None, Point::default())
             };
+        // Both block-out targets include screencasts, so the blocked-out copy is only ever
+        // needed when the window is not hidden outright.
         let (blocked_out_buffer, blocked_out_buffer_offset) =
-            render_to_texture(snapshot.blocked_out_contents)
-                .context("error rendering blocked-out contents")?;
+            if RenderTarget::Screencast.should_hide(snapshot.block_out_from) {
+                (None, Point::default())
+            } else {
+                let (buffer, offset) = render_to_texture(snapshot.blocked_out_contents)
+                    .context("error rendering blocked-out contents")?;
+                (Some(ClosingBuffer::Gles(buffer)), offset)
+            };
 
         let buffer = ClosingBuffer::Gles(buffer);
-        let blocked_out_buffer = ClosingBuffer::Gles(blocked_out_buffer);
 
         let particle_seed = fastrand::u64(..);
         let particles = if !has_custom_shader && effect == WindowCloseEffect::Explosion {
@@ -420,7 +427,7 @@ impl ClosingWindow {
 
         Ok(Self {
             resources: resources.register(ClosingResources {
-                blocked_out_buffer: buffer.clone(),
+                blocked_out_buffer: Some(buffer.clone()),
                 buffer_with_blocked_out_bg: None,
                 buffer,
                 native_capture_buffers,
@@ -576,6 +583,10 @@ impl ClosingWindow {
         view_rect: Rectangle<f64, Logical>,
         scale: Scale<f64>,
     ) -> Vec<ClosingWindowRenderElement> {
+        if ctx.target.should_hide(self.block_out_from) {
+            return Vec::new();
+        }
+
         let resources = self.resources.lease();
 
         let capture = if self.is_vulkan && ctx.target != RenderTarget::Output {
@@ -589,10 +600,11 @@ impl ClosingWindow {
         let (buffer, offset) = if let Some((buffer, offset)) = capture {
             (buffer, *offset)
         } else if ctx.target.should_block_out(self.block_out_from) {
-            (
-                &resources.blocked_out_buffer,
-                self.blocked_out_buffer_offset,
-            )
+            let Some(buffer) = resources.blocked_out_buffer.as_ref() else {
+                // Hidden windows returned above; this keeps the borrow safe if a target is added.
+                return Vec::new();
+            };
+            (buffer, self.blocked_out_buffer_offset)
         } else if ctx.target != RenderTarget::Output
             && resources.buffer_with_blocked_out_bg.is_some()
         {

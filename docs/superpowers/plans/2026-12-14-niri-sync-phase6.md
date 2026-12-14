@@ -13,9 +13,9 @@
 | 6.2 | `886f4294` | 已完成：锁屏显示输入法 layer surface（渲染 + 命中），只保留 IME 客户端 |
 | 6.3 | `2da4b28a` | 已完成：锁屏表面 popup 的约束/渲染/命中/反馈 |
 | 6.5 | `99e8152d` + `3c9833af` | 已完成：`drm-lease` 输出配置、运行中角色切换、断开撤销租约 |
-| 6.1 | `689c1e91` | **未做**（本轮收口点） |
+| 6.1 | `689c1e91` | 已完成：`BlockOutFrom { target, kind }`，`kind=hide` 在截图/cast 中完全不渲染 |
 
-## 6.1 的起点（下一会话）
+## 6.1 的落地记录
 
 `BlockOutFrom` 现在是 `DecodeScalar` 枚举（`Screencast`/`ScreenCapture`），niri 把它拆成
 `{ target: BlockOutTarget, kind: BlockOutKind::{Fill,Hide} }` 结构；`kind=hide` 时窗口/图层在
