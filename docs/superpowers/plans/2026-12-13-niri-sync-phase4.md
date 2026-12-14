@@ -28,7 +28,14 @@
 
 ### Task 2: `grab-mouse-when-focused`（`531038d8`）— 已完成（`c2729eb`）
 
-### Task 3: FFM `outputs-only`（`541d1389`）— 阻塞
+### Task 3: FFM `outputs-only`（`541d1389`）— 已完成
+
+`FocusFollowsMouse` 增加 `outputs_only: Option<bool>`；合成器在切换输出后立即返回，不再聚焦指针下
+的窗口/图层（该输出自身的活动窗口随输出选择接管焦点，与 niri 的 `active_monitor_idx` 语义一致）。
+测试：`src/tests/focus_follows_mouse.rs` 两个用例——outputs-only 时切到输出 2 但焦点停在输出 2 原本的
+活动窗口，关闭时聚焦指针下的窗口；config 解析覆盖 `outputs-only=true`/`max-scroll-amount`。
+
+早期「阻塞」的判断基于错误预期（以为窗口焦点应完全不变）；实现后确认 Clarion 与 niri 行为一致。
 
 配置字段与早退实现后测试暴露：`Layout::focus_output` 会通过 core 的 `select_output` 触发桌面过渡，
 把活动窗口切到新输出上的窗口；而 `activate_window` 又会把 selected output 切回窗口所在输出。

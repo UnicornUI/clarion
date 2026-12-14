@@ -632,6 +632,31 @@ fn public_catalog_preserves_previous_editor_contract() {
                 .collect();
             assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
             assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "input" && actual.name == "FocusFollowsMouse" {
+            let added = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "outputs-only")
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                added,
+                [FieldSpec {
+                    name: "outputs-only",
+                    ty: "bool",
+                    kind: "property",
+                    scalar: true,
+                    repeated: false,
+                    optional: true,
+                }]
+            );
+            let existing: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name != "outputs-only")
+                .collect();
+            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
+            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "binds"
             && matches!(
                 actual.name,

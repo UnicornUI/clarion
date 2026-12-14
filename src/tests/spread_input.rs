@@ -18,6 +18,7 @@ fn setup() -> (Fixture, Window, Window) {
     let mut config = Config::default();
     config.layout.auto_stack_new_windows = false;
     config.input.focus_follows_mouse = Some(clarion_config::input::FocusFollowsMouse {
+        outputs_only: None,
         max_scroll_amount: None,
     });
     let mut f = Fixture::with_config(config);

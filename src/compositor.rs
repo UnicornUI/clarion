@@ -8913,6 +8913,11 @@ impl Clarion {
             }
         }
 
+        // Skip focusing the window or layer under the pointer when only outputs should follow.
+        if let Some(true) = ffm.outputs_only {
+            return;
+        }
+
         if let Some(window) = &new_focus.window {
             if !self.layout.is_overview_open() && current_focus.window.as_ref() != Some(window) {
                 let (window, hit) = window;

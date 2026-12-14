@@ -14,6 +14,7 @@ mod explicit_sync;
 mod expo_render;
 mod fifo;
 mod floating;
+mod focus_follows_mouse;
 mod frame_scheduling;
 mod fullscreen;
 mod grab_mouse;

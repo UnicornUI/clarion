@@ -1669,6 +1669,7 @@ mod tests {
                 ),
                 focus_follows_mouse: Some(
                     FocusFollowsMouse {
+                        outputs_only: None,
                         max_scroll_amount: None,
                     },
                 ),
@@ -3124,6 +3125,19 @@ mod tests {
             config.window_rules[0].pinch_sensitivity,
             Some(FloatOrInt(1.2))
         );
+    }
+
+    #[test]
+    fn focus_follows_mouse_outputs_only_parses() {
+        let config = Config::parse_mem(
+            r##"input {
+                focus-follows-mouse outputs-only=true max-scroll-amount="50%"
+            }"##,
+        )
+        .unwrap();
+        let ffm = config.input.focus_follows_mouse.unwrap();
+        assert_eq!(ffm.outputs_only, Some(true));
+        assert_eq!(ffm.max_scroll_amount, Some(crate::utils::Percent(0.5)));
     }
 
     #[test]
