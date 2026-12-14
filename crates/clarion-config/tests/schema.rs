@@ -280,7 +280,10 @@ fn public_catalog_preserves_previous_editor_contract() {
                 .filter(|field| {
                     !matches!(
                         field.name,
-                        "sdr-white-level" | "hdr-peak-luminance" | "hdr-brightness"
+                        "sdr-white-level"
+                            | "hdr-peak-luminance"
+                            | "hdr-brightness"
+                            | "drm-lease"
                     )
                 })
                 .collect();
@@ -293,6 +296,23 @@ fn public_catalog_preserves_previous_editor_contract() {
                     .unwrap();
                 assert!(field.optional && field.scalar && !field.repeated);
             }
+            let drm_lease = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "drm-lease")
+                .copied()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                drm_lease,
+                [FieldSpec {
+                    name: "drm-lease",
+                    ty: "bool",
+                    kind: "child",
+                    scalar: false,
+                    repeated: false,
+                    optional: false,
+                }]
+            );
             assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "binds" && actual.name == "Trigger" {
             for (name, ty) in [
