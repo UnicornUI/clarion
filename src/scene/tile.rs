@@ -571,6 +571,12 @@ impl<W: LayoutElement> TileScene<'_, W> {
         focus_ring: bool,
         push: &mut dyn FnMut(TileRenderElement<R>),
     ) {
+        // Every layout renders through here (scrolling, floating, dwindle), so this is the one
+        // place that has to honour kind="hide". It also removes decorations and shadows.
+        if ctx.target.should_hide(self.window.rules().block_out_from) {
+            return;
+        }
+
         if self.render_genie(ctx.r(), xray_pos, push) {
             return;
         }
@@ -719,6 +725,11 @@ impl<W: LayoutElement> TileScene<'_, W> {
         xray_pos: XrayPos,
         push: &mut dyn FnMut(TileRenderElement<R>),
     ) -> bool {
+        // Minimized (parked) tiles call this directly, bypassing `render`.
+        if ctx.target.should_hide(self.window.rules().block_out_from) {
+            return false;
+        }
+
         if self.resources.effect_retirements.get().genie {
             return false;
         }
