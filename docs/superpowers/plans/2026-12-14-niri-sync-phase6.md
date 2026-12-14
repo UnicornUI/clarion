@@ -7,13 +7,32 @@
 
 把 niri 的隐私/锁屏/截屏相关行为对齐到 Clarion：
 
-| 任务 | 上游 | 内容 |
+| 任务 | 上游 | 状态 |
 | --- | --- | --- |
-| 6.4 | `f3c3c161` | ScreenCast 接口版本 5，同时发 `PipeWireStreamAdded` 与 `PipeWireStreamAddedV2`（带 `node-serial`） |
-| 6.2 | `886f4294` | 锁屏时显示输入法的 layer surface |
-| 6.3 | `2da4b28a` | 锁屏表面上的 popup |
-| 6.5 | `99e8152d` + `3c9833af` | `drm-lease` 输出配置 + 断开时撤销租约 |
-| 6.1 | `689c1e91` | `block-out-from kind="hide"`（比 `screencast` 更强：连客户端截图/mru 也隐藏） |
+| 6.4 | `f3c3c161` | 已完成：ScreenCast 接口版本 5，V1+V2 双发（`node-serial` 回退 0） |
+| 6.2 | `886f4294` | 已完成：锁屏显示输入法 layer surface（渲染 + 命中），只保留 IME 客户端 |
+| 6.3 | `2da4b28a` | 已完成：锁屏表面 popup 的约束/渲染/命中/反馈 |
+| 6.5 | `99e8152d` + `3c9833af` | 已完成：`drm-lease` 输出配置、运行中角色切换、断开撤销租约 |
+| 6.1 | `689c1e91` | **未做**（本轮收口点） |
+
+## 6.1 的起点（下一会话）
+
+`BlockOutFrom` 现在是 `DecodeScalar` 枚举（`Screencast`/`ScreenCapture`），niri 把它拆成
+`{ target: BlockOutTarget, kind: BlockOutKind::{Fill,Hide} }` 结构；`kind=hide` 时窗口/图层在
+**所有** target（含 Output 之外的截图、mru、关闭动画、stage/expo 预览、cast）中都不出现。
+落地顺序：
+
+1. `crates/clarion-config/src/appearance.rs` 改成结构体 + `BlockOutTarget`/`BlockOutKind`；
+   `layer_rule.rs`、`window_rule.rs` 的 `#[knuffel(child, unwrap(argument))]` 去掉 `unwrap`。
+2. 机械更新 ~30 个构造点（`src/**/tests`、`render_helpers/snapshot.rs`、`hardware_tests.rs`、
+   `src/scene/*`、`src/tests/*`）。
+3. `render_helpers/mod.rs::should_block_out` 改为先看 `kind==Hide`（任何 target 都返回 true），
+   再看 target 匹配；`snapshot.rs`/`closing_window.rs`/`layer/mapped.rs`/`window_snapshot.rs`
+   的隐藏路径跟随。
+4. 配置解析测试（`block-out-from "screencast" kind="hide"`）、schema `BlockOutFrom` TypeSpec、
+   parse 快照；`tests/fixtures/custom-fields-v1.txt` 若受影响一并更新。
+5. 验收：`image_copy_capture.rs`（hide 不出现在 cast 与截图）、`mode_transitions.rs`（锁屏/预览）、
+   `background_effect`、`expo_render`、`stage_render`。
 
 ## 约束
 
