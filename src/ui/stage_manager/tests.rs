@@ -7,6 +7,11 @@ fn tuning() -> StageRailTuning {
     StageRailTuning::default()
 }
 
+#[test]
+fn the_workspace_flight_is_eight_hundred_milliseconds() {
+    assert_eq!(tuning().fly_ms, 800);
+}
+
 fn area(height: f64) -> Rectangle<f64, Logical> {
     Rectangle::from_size(Size::from((1280., height)))
 }
@@ -28,10 +33,24 @@ fn an_outgoing_flight_slows_then_accelerates_into_the_rail() {
     let (threshold, angle) = flight_pose(&flight, WORKSPACE_FLIGHT_PHASE);
     assert!((threshold.size.w - flight.to.size.w * WORKSPACE_FLIGHT_OVERSHOOT).abs() < 0.01);
     assert!((threshold.size.h - flight.to.size.h * WORKSPACE_FLIGHT_OVERSHOOT).abs() < 0.01);
-    let expected =
-        flight.from.loc + (flight.to.loc - flight.from.loc).upscale(WORKSPACE_FLIGHT_PHASE.powi(3));
-    assert!((threshold.loc.x - expected.x).abs() < 0.01);
-    assert!((threshold.loc.y - expected.y).abs() < 0.01);
+    let from_pivot = flight_pivot(flight.from);
+    let to_pivot = flight_pivot(flight.to);
+    let actual_pivot = flight_pivot(threshold);
+    let straight =
+        from_pivot + (to_pivot - from_pivot).upscale(WORKSPACE_FLIGHT_PHASE.powi(3));
+    assert!(
+        actual_pivot.x > to_pivot.x && actual_pivot.x < from_pivot.x,
+        "the pivot moves left slowly during the shrink, not only at the end"
+    );
+    assert!(
+        (actual_pivot.y - straight.y).abs() > 0.5,
+        "the flight follows a curve, not the straight pivot line"
+    );
+    let (moving, _) = flight_pose(&flight, 0.9);
+    assert!(
+        flight_pivot(moving).x < actual_pivot.x - 1.,
+        "the pivot accelerates into the rail"
+    );
     assert!((angle + 0.6 * WORKSPACE_FLIGHT_PHASE.powi(3)).abs() < 0.01);
 
     let slow_speed = WORKSPACE_FLIGHT_PHASE.powi(3) / WORKSPACE_FLIGHT_PHASE;
@@ -53,6 +72,39 @@ fn an_outgoing_flight_slows_then_accelerates_into_the_rail() {
     assert_eq!(end.loc, flight.to.loc);
     assert_eq!(end.size, flight.to.size);
     assert!((end_angle - flight.to_angle).abs() < 0.01);
+}
+
+#[test]
+fn an_outgoing_flight_shrinks_around_the_middle_left_pivot() {
+    let flight = WorkspaceFlight {
+        core_id: 1,
+        from: Rectangle::new(Point::from((100., 100.)), size(200., 100.)),
+        to: Rectangle::new(Point::from((20., 240.)), size(20., 16.)),
+        from_angle: 0.,
+        to_angle: -0.6,
+        incoming: false,
+        workspace: Some(1),
+    };
+    let (pose, _) = flight_pose(&flight, 0.35);
+    assert!(pose.size.w < flight.from.size.w);
+    assert!(
+        pose.loc.x > flight.from.loc.x + 1.,
+        "the window must not stay anchored at its top-left corner: {:?} vs {:?}",
+        pose.loc,
+        flight.from.loc
+    );
+    let from_pivot = flight_pivot(flight.from);
+    let to_pivot = flight_pivot(flight.to);
+    let pivot = flight_pivot(pose);
+    let total = to_pivot.x - from_pivot.x;
+    assert!(
+        total < 0.,
+        "this fixture flies left, so the pivot must move left"
+    );
+    assert!(
+        pivot.x < from_pivot.x && pivot.x > from_pivot.x + total * 0.15,
+        "the pivot drifts left slowly during the shrink instead of staying fixed"
+    );
 }
 
 #[test]

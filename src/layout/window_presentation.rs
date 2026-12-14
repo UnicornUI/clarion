@@ -1,7 +1,7 @@
 //! Renderer-free window presentation state and geometry.
 //! Layout owns numeric trajectories; the scene samples them and owns all pixels.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use clarion_config::CornerRadius;
@@ -25,6 +25,10 @@ pub(crate) struct WindowPresentationState {
     pub(crate) view_size: Size<f64, Logical>,
     pub(crate) scale: f64,
     pub(crate) clock: Clock,
+    /// Stage Manager fade for this window's content. 1 is fully visible; the
+    /// workspace switch fades non-focused windows without creating per-window
+    /// offscreen textures.
+    pub(crate) stage_fade: Cell<f32>,
     pub(crate) options: Rc<Options>,
     pub(crate) border_config: clarion_config::FocusRing,
     pub(crate) focus_ring_config: clarion_config::FocusRing,

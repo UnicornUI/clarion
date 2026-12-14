@@ -64,6 +64,26 @@ fn workspace_rail_lists_each_workspace_with_its_own_windows() {
         live.len(),
         "the rail partitions the live windows by workspace"
     );
+    let focused = layout
+        .active_monitor_ref()
+        .unwrap()
+        .active_workspace_ref()
+        .active_window()
+        .unwrap()
+        .core_id();
+    assert_eq!(
+        active.focused,
+        Some(focused),
+        "the card names the focused member that the rail will texture and fly"
+    );
+    for card in &cards {
+        if let Some(focused) = card.focused {
+            assert!(
+                card.members.contains(&focused),
+                "the focused member is one of the workspace's live windows"
+            );
+        }
+    }
 }
 
 #[test]

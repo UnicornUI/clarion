@@ -210,6 +210,10 @@ fn rasterize_icon(path: &std::path::Path) -> Option<(MemoryRenderBuffer, Size<f6
 /// rendered once per frame, then sampled by the perspective mesh.
 #[derive(Debug)]
 pub(super) struct CardTexture {
+    /// Output that owns this card. The compositor plans every output in one
+    /// frame; keeping the owner here stops one output's prune from deleting a
+    /// rail/flight texture that another output is still drawing.
+    pub(super) output: Output,
     pub(super) core_id: u64,
     pub(super) id: Id,
     pub(super) commit: CommitCounter,
@@ -249,19 +253,19 @@ impl StageManagerUi {
         let mut meshed = false;
         if let Some(mut gles) = ctx.as_gles() {
             if MeshRenderElement::is_available(gles.renderer) {
-                self.render_cards_gles(plan, output_scale, windows, &mut gles, push);
+                self.render_cards_gles(plan, output, output_scale, windows, &mut gles, push);
                 meshed = true;
             }
         }
         if !meshed {
             if let Some(mut native) = ctx.as_native() {
-                self.render_cards_native(plan, output_scale, windows, &mut native, push);
+                self.render_cards_native(plan, output, output_scale, windows, &mut native, push);
                 meshed = true;
             }
         }
         // Renderers without mesh support fall back to a flat, clipped card.
         if !meshed {
-            self.render_cards_flat(plan, output_scale, windows, &mut ctx, push);
+            self.render_cards_flat(plan, output, output_scale, windows, &mut ctx, push);
         }
     }
 
@@ -297,22 +301,29 @@ impl StageManagerUi {
                 continue;
             }
             let icon_size = (card.geometry.size.h * 0.24).clamp(24., 48.);
-            let step = icon_size * 0.86;
-            // Icons sit partly outside the lower-left corner. For a group they
-            // form one left-to-right overlapping row, matching the rail's
-            // stacked-window identity instead of repeating an icon on every
-            // member thumbnail.
+            // Follow the card's projected bottom edge: the right side recedes
+            // vertically and compresses horizontally by the same affine the
+            // mesh uses, so the icon row does not read as a flat sticker on a
+            // tilted card.
+            let cos = card.angle.cos().abs().max(0.2);
+            let tan = card.angle.tan();
+            let step = icon_size * 0.86 * cos;
             let start_x = card.geometry.loc.x - icon_size * 0.30;
-            let y = card.geometry.loc.y + card.geometry.size.h - icon_size * 0.64;
+            let bottom_y = card.geometry.loc.y + card.geometry.size.h - icon_size * 0.64;
             for (index, app_id) in app_ids.iter().enumerate().rev() {
                 let Some((buffer, source)) = icons.badge(app_id) else {
                     continue;
                 };
+                let x = start_x + step * index as f64;
+                let y = bottom_y + (x - start_x) * tan * self.tuning.shear;
                 let location = Point::<f64, smithay::utils::Physical>::from((
-                    (start_x + step * index as f64) * output_scale,
+                    x * output_scale,
                     y * output_scale,
                 ));
-                let glyph = Size::from((icon_size.round() as i32, icon_size.round() as i32));
+                let glyph = Size::from((
+                    (icon_size * cos).round() as i32,
+                    icon_size.round() as i32,
+                ));
                 let alpha = plan.alpha * card.alpha;
                 if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
                     ctx.renderer,
@@ -332,6 +343,7 @@ impl StageManagerUi {
     fn render_cards_gles<R: ClarionRenderer>(
         &self,
         plan: &StageRailPlan,
+        output: &Output,
         output_scale: f64,
         windows: &dyn WindowLookup<Mapped>,
         ctx: &mut RenderCtx<'_, GlesRenderer>,
@@ -342,11 +354,11 @@ impl StageManagerUi {
                 continue;
             };
             let slot = card.texture_size;
-            self.ensure_texture(card.core_id);
+            self.ensure_texture(output, card.core_id);
             let mut textures = self.textures.borrow_mut();
             let Some(texture) = textures
                 .iter_mut()
-                .find(|texture| texture.core_id == card.core_id)
+                .find(|texture| texture.output == *output && texture.core_id == card.core_id)
             else {
                 continue;
             };
@@ -362,7 +374,10 @@ impl StageManagerUi {
             if stale {
                 let elements = collect_card_elements(
                     ctx,
-                    &card.members,
+                    CardMembers {
+                        members: &card.members,
+                        front: card.front,
+                    },
                     windows,
                     slot,
                     output_scale,
@@ -397,6 +412,11 @@ impl StageManagerUi {
             let Some((texture_id, src)) = &texture.last_gles else {
                 continue;
             };
+            if card.alpha <= 0.001 {
+                // The texture is prepared above; only the invisible mesh is
+                // skipped, so a landing card can fade in without a render hitch.
+                continue;
+            }
             push(StageRailRenderElement::Mesh(MeshRenderElement::new(
                 texture.id.clone(),
                 texture.commit,
@@ -413,6 +433,7 @@ impl StageManagerUi {
     fn render_cards_native<R: ClarionRenderer>(
         &self,
         plan: &StageRailPlan,
+        output: &Output,
         output_scale: f64,
         windows: &dyn WindowLookup<Mapped>,
         ctx: &mut RenderCtx<'_, NativeRenderer>,
@@ -423,11 +444,11 @@ impl StageManagerUi {
                 continue;
             };
             let slot = card.texture_size;
-            self.ensure_texture(card.core_id);
+            self.ensure_texture(output, card.core_id);
             let mut textures = self.textures.borrow_mut();
             let Some(texture) = textures
                 .iter_mut()
-                .find(|texture| texture.core_id == card.core_id)
+                .find(|texture| texture.output == *output && texture.core_id == card.core_id)
             else {
                 continue;
             };
@@ -443,7 +464,10 @@ impl StageManagerUi {
             if stale {
                 let elements = collect_card_elements(
                     ctx,
-                    &card.members,
+                    CardMembers {
+                        members: &card.members,
+                        front: card.front,
+                    },
                     windows,
                     slot,
                     output_scale,
@@ -470,7 +494,13 @@ impl StageManagerUi {
                         texture.commit.increment();
                     }
                     Err(error) => {
-                        tracing::warn!("stage card native offscreen render failed: {error:?}");
+                        if !crate::render_helpers::vulkan::native::NativeError::is_backpressure(
+                            error.as_ref(),
+                        ) {
+                            tracing::warn!(
+                                "stage card native offscreen render failed: {error:?}"
+                            );
+                        }
                         if texture.last_native.is_none() {
                             continue;
                         }
@@ -480,6 +510,11 @@ impl StageManagerUi {
             let Some((texture_id, used)) = &texture.last_native else {
                 continue;
             };
+            if card.alpha <= 0.001 {
+                // The texture is prepared above; only the invisible mesh is
+                // skipped, so a landing card can fade in without a render hitch.
+                continue;
+            }
             push(StageRailRenderElement::Mesh(MeshRenderElement::new_vulkan(
                 texture.id.clone(),
                 texture.commit,
@@ -496,6 +531,7 @@ impl StageManagerUi {
     fn render_cards_flat<R: ClarionRenderer>(
         &self,
         plan: &StageRailPlan,
+        _output: &Output,
         output_scale: f64,
         windows: &dyn WindowLookup<Mapped>,
         ctx: &mut RenderCtx<'_, R>,
@@ -503,7 +539,10 @@ impl StageManagerUi {
     ) {
         let clip_shader = ClippedSurfaceRenderElement::clip_program(ctx.renderer);
         for card in &plan.cards {
-            let Some(core_id) = card.members.first().copied() else {
+            if card.alpha <= 0.001 {
+                continue;
+            }
+            let Some(core_id) = card.front.or_else(|| card.members.first().copied()) else {
                 continue;
             };
             let Some(mapped) = windows.window(core_id) else {
@@ -597,10 +636,14 @@ impl StageManagerUi {
         }
     }
 
-    fn ensure_texture(&self, core_id: u64) {
+    fn ensure_texture(&self, output: &Output, core_id: u64) {
         let mut textures = self.textures.borrow_mut();
-        if !textures.iter().any(|texture| texture.core_id == core_id) {
+        if !textures
+            .iter()
+            .any(|texture| texture.output == *output && texture.core_id == core_id)
+        {
             textures.push(CardTexture {
+                output: output.clone(),
                 core_id,
                 id: Id::new(),
                 commit: CommitCounter::default(),
@@ -618,17 +661,26 @@ impl StageManagerUi {
     }
 }
 
+/// The members of one card plus the member that owns the visible surface.
+#[derive(Clone, Copy)]
+struct CardMembers<'a> {
+    members: &'a [u64],
+    front: Option<u64>,
+}
+
 /// Collect the card content scaled to the card size, clipped to rounded
 /// corners, for an offscreen render.
 fn collect_card_elements<R: ClarionRenderer>(
     ctx: &mut RenderCtx<'_, R>,
-    members: &[u64],
+    card_members: CardMembers<'_>,
     windows: &dyn WindowLookup<Mapped>,
     slot: Size<f64, Logical>,
     output_scale: f64,
     corner_radius: f64,
     drop_target: bool,
 ) -> Vec<StageCardElement<R>> {
+    let members = card_members.members;
+    let front = card_members.front;
     if slot.w < 1. || slot.h < 1. {
         return Vec::new();
     }
@@ -641,14 +693,9 @@ fn collect_card_elements<R: ClarionRenderer>(
         let Some(mapped) = windows.window(members[0]) else {
             return Vec::new();
         };
-        let mut elements = collect_one_card_element(
-            ctx,
-            mapped,
-            slot,
-            output_scale,
-            corner_radius,
-            Point::<i32, smithay::utils::Physical>::from((0, 0)),
-        );
+        let mut elements = Vec::new();
+        // The offscreen scene list is front-to-back: the drop overlay is the
+        // front-most element, then the window content.
         if drop_target {
             elements.extend(card_overlay_element(
                 ctx,
@@ -659,14 +706,40 @@ fn collect_card_elements<R: ClarionRenderer>(
                 true,
             ));
         }
+        elements.extend(collect_one_card_element(
+            ctx,
+            mapped,
+            slot,
+            output_scale,
+            corner_radius,
+            Point::<i32, smithay::utils::Physical>::from((0, 0)),
+        ));
         return elements;
     }
 
-    // A grouped card fans its member thumbnails like a hand of cards: every
-    // member keeps a full thumbnail but each one is offset a little, so the
-    // set reads as one stack instead of a grid. Later members sit on top.
-    let count = members.len() as f64;
-    let card = Size::from((slot.w * 0.92, slot.h * 0.92));
+    // A grouped card fans a small stack: only the focused member keeps its
+    // window content; the members behind it are cheap rounded plates. The
+    // stack depth is capped so the card cost cannot grow with the number of
+    // windows in the workspace. The focused member is drawn last so it is the
+    // visible surface card.
+    let front = front
+        .filter(|id| members.contains(id))
+        .or_else(|| members.first().copied());
+    let front_mapped = front.and_then(|id| windows.window(id));
+    let count = members.len().min(3) as f64;
+    // The stack cards take the front window's aspect instead of the workspace
+    // slot aspect. The focused card then reads as a window thumbnail (the
+    // window fills it exactly) and the plates behind share the same shape,
+    // rather than looking like a texture pasted inside a larger card.
+    let card = front_mapped
+        .map(|mapped| {
+            let size = mapped.size().to_f64();
+            let fit = (slot.w / size.w.max(1.))
+                .min(slot.h / size.h.max(1.))
+                .max(0.01);
+            Size::from((size.w * fit, size.h * fit))
+        })
+        .unwrap_or_else(|| Size::from((slot.w * 0.92, slot.h * 0.92)));
     if card.w < 1. || card.h < 1. {
         return Vec::new();
     }
@@ -674,24 +747,17 @@ fn collect_card_elements<R: ClarionRenderer>(
     let step_y = ((slot.h - card.h) / (count - 1.).max(1.)).min(card.h * 0.18);
     let start_x = (slot.w - card.w - step_x * (count - 1.)) / 2.;
     let start_y = (slot.h - card.h - step_y * (count - 1.)) / 2.;
-    let mut elements = Vec::new();
-    for (index, core_id) in members.iter().copied().enumerate() {
-        let Some(mapped) = windows.window(core_id) else {
-            continue;
-        };
-        let base = Point::<i32, smithay::utils::Physical>::from((
+    let base_for = |index: usize| {
+        Point::<i32, smithay::utils::Physical>::from((
             ((start_x + index as f64 * step_x) * output_scale).round() as i32,
             ((start_y + index as f64 * step_y) * output_scale).round() as i32,
-        ));
-        elements.extend(collect_one_card_element(
-            ctx,
-            mapped,
-            card,
-            output_scale,
-            corner_radius,
-            base,
-        ));
-    }
+        ))
+    };
+    let mut elements = Vec::new();
+    let plates = (count as usize).saturating_sub(1);
+    // The offscreen scene list is front-to-back. The focused window is the
+    // visible surface, so it goes first; its opaque plate sits behind it and
+    // covers the stack plates, which trail further down and right.
     if drop_target {
         elements.extend(card_overlay_element(
             ctx,
@@ -702,7 +768,119 @@ fn collect_card_elements<R: ClarionRenderer>(
             true,
         ));
     }
+    if let Some(mapped) = front_mapped {
+        elements.extend(collect_one_card_element(
+            ctx,
+            mapped,
+            card,
+            output_scale,
+            corner_radius,
+            base_for(0),
+        ));
+    }
+    if let Some(plate) = stack_plate_element(
+        ctx,
+        card,
+        output_scale,
+        corner_radius,
+        base_for(0),
+        true,
+    ) {
+        elements.push(plate);
+    }
+    for index in 1..=plates {
+        if let Some(plate) = stack_plate_element(
+            ctx,
+            card,
+            output_scale,
+            corner_radius,
+            base_for(index),
+            false,
+        ) {
+            elements.push(plate);
+        }
+    }
     elements
+}
+
+/// One rounded plate behind the focused window of a workspace card. The plate
+/// is generated into the small card texture, never into a window-sized
+/// texture, so stacked members cost almost nothing.
+fn stack_plate_element<R: ClarionRenderer>(
+    ctx: &mut RenderCtx<R>,
+    size: Size<f64, Logical>,
+    output_scale: f64,
+    corner_radius: f64,
+    base: Point<i32, smithay::utils::Physical>,
+    opaque: bool,
+) -> Option<StageCardElement<R>> {
+    let px_w = (size.w * output_scale).round().max(1.) as usize;
+    let px_h = (size.h * output_scale).round().max(1.) as usize;
+    let radius = (corner_radius * output_scale).clamp(0., px_w.min(px_h) as f64 / 2.);
+    let bytes = stack_plate_pixels(px_w, px_h, radius, output_scale, opaque);
+    let buffer = MemoryRenderBuffer::from_slice(
+        &bytes,
+        Fourcc::Argb8888,
+        (px_w as i32, px_h as i32),
+        1,
+        Transform::Normal,
+        None,
+    );
+    MemoryRenderBufferRenderElement::from_buffer(
+        ctx.renderer,
+        Point::<f64, smithay::utils::Physical>::from((f64::from(base.x), f64::from(base.y))),
+        &buffer,
+        Some(1.),
+        Some(Rectangle::from_size(Size::from((
+            px_w as f64,
+            px_h as f64,
+        )))),
+        Some(Size::from((
+            size.w.round() as i32,
+            size.h.round() as i32,
+        ))),
+        Kind::Unspecified,
+    )
+    .ok()
+    .map(StageCardElement::Image)
+}
+
+fn stack_plate_pixels(
+    width: usize,
+    height: usize,
+    radius: f64,
+    scale: f64,
+    opaque: bool,
+) -> Vec<u8> {
+    let width_f = width as f64;
+    let height_f = height as f64;
+    let border = (1.5 * scale).max(1.);
+    let fill_color = [0.10, 0.11, 0.14];
+    let border_color = [0.90, 0.90, 0.95];
+    let mut bytes = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let px = x as f64 + 0.5;
+            let py = y as f64 + 0.5;
+            let outer = rounded_rect_coverage(px, py, width_f, height_f, radius);
+            let inner = rounded_rect_coverage(
+                px,
+                py,
+                (width_f - border * 2.).max(1.),
+                (height_f - border * 2.).max(1.),
+                (radius - border).max(0.),
+            );
+            let mut out = [0_f32; 4];
+            // The focused front card must be opaque so the plates behind it
+            // cannot show through its letterboxed margins.
+            over(&mut out, fill_color, outer * if opaque { 1.0 } else { 0.92 });
+            over(&mut out, border_color, (outer - inner).max(0.) * 0.22);
+            let alpha = (out[3] * 255.).round().clamp(0., 255.) as u8;
+            let channel = |value: f32| (value * 255.).round().clamp(0., 255.) as u8;
+            bytes.extend_from_slice(&[channel(out[2]), channel(out[1]), channel(out[0]), alpha]);
+        }
+    }
+    bytes
 }
 
 fn card_overlay_element<R: ClarionRenderer>(

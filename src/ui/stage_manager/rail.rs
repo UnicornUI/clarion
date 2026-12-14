@@ -63,6 +63,9 @@ pub struct StageRailTuning {
     /// open. The mesh still moves every frame; only the window content is
     /// refreshed at this cadence.
     pub texture_interval_ms: u64,
+    /// Fade applied to the non-focused windows around a workspace flight:
+    /// out before the focused window collapses, in after it lands.
+    pub window_fade_ms: u64,
 }
 
 impl Default for StageRailTuning {
@@ -90,7 +93,7 @@ impl Default for StageRailTuning {
             stagger_max: 0.65,
             reveal_ms: 520,
             flip_ms: 260,
-            fly_ms: 1000,
+            fly_ms: 800,
             flight_curve: Curve::MACOS_EASE_OUT,
             collect_ms: 560,
             restore_ms: 560,
@@ -99,6 +102,7 @@ impl Default for StageRailTuning {
             hover_ms: 170,
             scroll_ms: 160,
             texture_interval_ms: 100,
+            window_fade_ms: 160,
         }
     }
 }

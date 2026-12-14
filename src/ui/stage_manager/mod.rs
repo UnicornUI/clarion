@@ -45,6 +45,12 @@ const WORKSPACE_FLIGHT_OVERSHOOT: f64 = 1.2;
 /// The rail settles in the first half of the window flight so the last beat
 /// contains only the window approaching a stationary card.
 const WORKSPACE_REFLOW_SHARE: f64 = 0.5;
+/// The receiving workspace card starts fading its stack and icons in during
+/// the final quarter of the flight, as the focused window approaches it.
+const WORKSPACE_LANDING_START: f64 = 0.75;
+/// Horizontal distance the receiving card travels while it fades in. The
+/// focused card leads the stack, so the trailing plates read as its shadow.
+const WORKSPACE_LANDING_SLIDE: f64 = 18.;
 
 fn workspace_card_key(id: u64) -> u64 {
     WORKSPACE_CARD_KEY | id
@@ -60,6 +66,10 @@ pub(crate) struct StageRailCard {
     pub(crate) workspace: Option<u64>,
     /// Live windows previewed inside this workspace card.
     pub(crate) members: Vec<u64>,
+    /// The member whose window content is rendered into the card texture.
+    /// The remaining members are cheap stacking plates, so the card cost does
+    /// not grow with the window count.
+    pub(crate) front: Option<u64>,
     /// The size used for the offscreen card texture. Hover lift only grows the
     /// mesh quad, so this stays at the rail slot size and the texture is not
     /// re-rendered once per hover frame.
@@ -96,10 +106,22 @@ impl StageRailPlan {
     }
 }
 
+/// One inactive workspace as the rail plan sees it: the source for the
+/// workspace card and its focused window.
+struct PlannedWorkspace {
+    id: u64,
+    size: Size<f64, Logical>,
+    members: Vec<u64>,
+    focused: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct StageRailIconCard {
     pub(crate) members: Vec<u64>,
     pub(crate) geometry: Rectangle<f64, Logical>,
+    /// Card rotation, so the icon row can follow the projected bottom edge
+    /// instead of staying a flat horizontal line.
+    pub(crate) angle: f64,
     pub(crate) alpha: f32,
 }
 
@@ -129,6 +151,49 @@ fn lerp_rect(
     )
 }
 
+/// Fraction of the window used as the flight pivot. The window shrinks around
+/// a point slightly left of its centre, so it reads as shrinking in place
+/// before the card travels left into the rail instead of collapsing into its
+/// top-left corner.
+const FLIGHT_PIVOT_X: f64 = 0.4;
+const FLIGHT_PIVOT_Y: f64 = 0.5;
+
+fn flight_pivot(rect: Rectangle<f64, Logical>) -> Point<f64, Logical> {
+    Point::from((
+        rect.loc.x + rect.size.w * FLIGHT_PIVOT_X,
+        rect.loc.y + rect.size.h * FLIGHT_PIVOT_Y,
+    ))
+}
+
+/// Smooth arc between the two pivots. The pivot moves slowly during the shrink
+/// (`progress^3`) and accelerates while the size approaches the card; the
+/// perpendicular control offset keeps the path curved instead of a straight
+/// line to the rail.
+fn flight_pivot_path(
+    from: Point<f64, Logical>,
+    to: Point<f64, Logical>,
+    progress: f64,
+) -> Point<f64, Logical> {
+    let movement = progress.powi(3);
+    let delta = to - from;
+    let distance = delta.x.hypot(delta.y);
+    let bow = (distance * 0.10).clamp(0., 32.);
+    let (perp_x, perp_y) = if distance > 0.001 {
+        (-delta.y / distance, delta.x / distance)
+    } else {
+        (0., 0.)
+    };
+    let control: Point<f64, Logical> = Point::from((
+        (from.x + to.x) / 2. + perp_x * bow,
+        (from.y + to.y) / 2. + perp_y * bow,
+    ));
+    let one = 1. - movement;
+    Point::from((
+        one * one * from.x + 2. * one * movement * control.x + movement * movement * to.x,
+        one * one * from.y + 2. * one * movement * control.y + movement * movement * to.y,
+    ))
+}
+
 fn outgoing_pose(
     from: Rectangle<f64, Logical>,
     to: Rectangle<f64, Logical>,
@@ -137,9 +202,12 @@ fn outgoing_pose(
     progress: f64,
 ) -> (Rectangle<f64, Logical>, f64) {
     let progress = progress.clamp(0., 1.);
-    // Position starts at zero velocity and accelerates into the rail; the
-    // size crosses the 120% threshold at `WORKSPACE_FLIGHT_PHASE`, where the
-    // remaining 20% takes the final 30% of the duration.
+    // Position starts slowly and accelerates into the rail; the size crosses
+    // the 120% threshold at `WORKSPACE_FLIGHT_PHASE`, where the remaining 20%
+    // takes the final 30% of the duration. The pivot follows a curved path
+    // from the window's middle-left to the card, so the shrink drifts left
+    // slowly and then sweeps into the target instead of collapsing in place
+    // or following a straight line.
     let movement = progress.powi(3);
     let size = if progress < WORKSPACE_FLIGHT_PHASE {
         let p = progress / WORKSPACE_FLIGHT_PHASE;
@@ -156,7 +224,13 @@ fn outgoing_pose(
                 + (to.size.h - to.size.h * WORKSPACE_FLIGHT_OVERSHOOT) * p,
         ))
     };
-    let loc = from.loc + (to.loc - from.loc).upscale(movement);
+    // Interpolate the pivot, not the top-left corner. Holding the top-left
+    // fixed made the window look like it was collapsing into that corner.
+    let pivot = flight_pivot_path(flight_pivot(from), flight_pivot(to), progress);
+    let loc = Point::from((
+        pivot.x - size.w * FLIGHT_PIVOT_X,
+        pivot.y - size.h * FLIGHT_PIVOT_Y,
+    ));
     (
         Rectangle::new(loc, size),
         from_angle + (to_angle - from_angle) * movement,
@@ -209,6 +283,10 @@ struct OutputState {
     workspace_flights: Vec<WorkspaceFlight>,
     workspace_swap: Option<Animation>,
     workspace_swap_source: Option<u64>,
+    /// Workspace card that started the flight. It fades out while the source
+    /// workspace's windows fade; it must not return as a ghost after the
+    /// switch either.
+    workspace_swap_origin: Option<u64>,
     /// Cards from the rail as it looked before the active workspace changed.
     /// They drive the rail reflow while `workspace_swap` is running.
     reflow_cards: Vec<StageRailCard>,
@@ -241,6 +319,7 @@ impl OutputState {
             workspace_flights: Vec::new(),
             workspace_swap: None,
             workspace_swap_source: None,
+            workspace_swap_origin: None,
             reflow_cards: Vec::new(),
             card_entries: HashMap::new(),
             scroll: 0.,
@@ -310,6 +389,7 @@ impl StageManagerUi {
                 state.workspace_flights.clear();
                 state.workspace_swap = None;
                 state.workspace_swap_source = None;
+                state.workspace_swap_origin = None;
                 state.reflow_cards.clear();
                 state.card_entries.clear();
                 state.scroll = state.scroll_target;
@@ -333,6 +413,9 @@ impl StageManagerUi {
 
     pub fn remove_output(&mut self, output: &Output) {
         self.outputs.borrow_mut().remove(output);
+        self.textures
+            .borrow_mut()
+            .retain(|texture| texture.output != *output);
     }
 
     /// The pointer moved inside `output`. Returns whether a redraw is needed.
@@ -618,6 +701,7 @@ impl StageManagerUi {
         incoming_angle: f64,
         source: u64,
         previous_cards: &[StageRailCard],
+        origin: Option<u64>,
     ) -> bool {
         if self.instant || (outgoing.is_empty() && incoming.is_empty()) {
             return false;
@@ -656,6 +740,7 @@ impl StageManagerUi {
             });
         }
         state.workspace_swap_source = Some(source);
+        state.workspace_swap_origin = origin;
         state.workspace_swap = Some(Animation::ease(
             self.clock.clone(),
             0.,
@@ -679,6 +764,7 @@ impl StageManagerUi {
             state.workspace_flights.clear();
             state.workspace_swap = None;
             state.workspace_swap_source = None;
+            state.workspace_swap_origin = None;
             state.reflow_cards.clear();
             state.card_entries.clear();
         }
@@ -843,10 +929,20 @@ impl StageManagerUi {
         };
         let area = monitor.working_area();
         let workspaces = layout.stage_manager_workspaces(output);
-        let windows: Vec<(u64, Size<f64, Logical>, Vec<u64>)> = workspaces
+        let inactive_workspaces: Vec<u64> = workspaces
+            .iter()
+            .filter(|workspace| !workspace.active)
+            .map(|workspace| workspace.id.get())
+            .collect();
+        let windows: Vec<PlannedWorkspace> = workspaces
             .into_iter()
             .filter(|workspace| !workspace.active)
-            .map(|workspace| (workspace.id.get(), workspace.size, workspace.members))
+            .map(|workspace| PlannedWorkspace {
+                id: workspace.id.get(),
+                size: workspace.size,
+                members: workspace.members,
+                focused: workspace.focused,
+            })
             .collect();
 
         let mut outputs = self.outputs.borrow_mut();
@@ -874,7 +970,7 @@ impl StageManagerUi {
         }
 
         let geometry_windows: Vec<(u64, Size<f64, Logical>)> =
-            windows.iter().map(|(id, size, _)| (*id, *size)).collect();
+            windows.iter().map(|workspace| (workspace.id, workspace.size)).collect();
         let geometry = rail_geometry(
             area,
             state.reveal,
@@ -889,8 +985,7 @@ impl StageManagerUi {
         let resting_angle = self.tuning.resting_angle;
         let mut cards = Vec::with_capacity(geometry.cards.len());
         for (id, rect, alpha) in geometry.cards {
-            let Some((_, _, members)) = windows.iter().find(|(workspace, _, _)| *workspace == id)
-            else {
+            let Some(workspace) = windows.iter().find(|workspace| workspace.id == id) else {
                 continue;
             };
             let card_key = workspace_card_key(id);
@@ -923,7 +1018,8 @@ impl StageManagerUi {
             cards.push(StageRailCard {
                 core_id: card_key,
                 workspace: Some(id),
-                members: members.clone(),
+                members: workspace.members.clone(),
+                front: workspace.focused,
                 texture_size: rect.size,
                 geometry: card_geometry,
                 angle: resting_angle * (1. - hover),
@@ -988,7 +1084,15 @@ impl StageManagerUi {
         if let Some(swap) = &state.workspace_swap {
             let t = swap.clamped_value().clamp(0., 1.);
             let reflow_t = (t / WORKSPACE_REFLOW_SHARE).clamp(0., 1.);
+            let landing_t =
+                ((t - WORKSPACE_LANDING_START) / (1. - WORKSPACE_LANDING_START)).clamp(0., 1.);
+            let landing = (landing_t * landing_t * (3. - 2. * landing_t)) as f32;
             let source = state.workspace_swap_source;
+            let origin = state.workspace_swap_origin;
+            let fade_share =
+                (self.tuning.window_fade_ms as f64 / self.tuning.fly_ms.max(1) as f64)
+                    .clamp(0.01, 1.);
+            let origin_fade = (t / fade_share).clamp(0., 1.);
             let old_cards = &state.reflow_cards;
             let top = cards
                 .iter()
@@ -996,10 +1100,22 @@ impl StageManagerUi {
                 .fold(f64::INFINITY, f64::min);
             let mut reflowed = Vec::with_capacity(cards.len() + old_cards.len());
             for mut card in cards.drain(..) {
+                if origin.is_some_and(|origin| card.workspace == Some(origin)) {
+                    // The clicked card is the origin of the incoming flight.
+                    // Fade it over the same interval as the outgoing windows
+                    // instead of keeping it as a ghost.
+                    card.alpha *= (1. - origin_fade) as f32;
+                    card.interactive = false;
+                    reflowed.push(card);
+                    continue;
+                }
                 if source.is_some_and(|source| card.workspace == Some(source)) {
-                    // The card that receives the outgoing windows is not shown
-                    // ahead of them; it appears when the flight lands.
-                    card.alpha = 0.;
+                    // The card receiving the outgoing windows fades its stack
+                    // and icons in as the focused window approaches, instead
+                    // of popping in after the flight.
+                    card.alpha = landing;
+                    card.geometry.loc.x +=
+                        (1. - landing as f64) * WORKSPACE_LANDING_SLIDE;
                     card.interactive = false;
                     reflowed.push(card);
                     continue;
@@ -1026,6 +1142,10 @@ impl StageManagerUi {
                 }
             }
             for old in old_cards {
+                if origin.is_some_and(|origin| old.workspace == Some(origin)) {
+                    // The clicked card already faded as the flight origin.
+                    continue;
+                }
                 if reflowed.iter().any(|card| card.workspace == old.workspace) {
                     continue;
                 }
@@ -1041,28 +1161,25 @@ impl StageManagerUi {
                 reflowed.push(ghost);
             }
             cards = reflowed;
+        } else {
+            state.workspace_swap_origin = None;
         }
-        cards.sort_by(|a, b| a.geometry.loc.y.total_cmp(&b.geometry.loc.y));
         let mut icon_cards = Vec::new();
         if let Some(swap) = &state.workspace_swap {
             let t = swap.clamped_value().clamp(0., 1.);
             let reflow_t = (t / WORKSPACE_REFLOW_SHARE).clamp(0., 1.);
             for card in &cards {
-                let Some(workspace) = card.workspace else {
+                let Some(_workspace) = card.workspace else {
                     continue;
                 };
-                // The receiving card is hidden until the flight lands. Keep its
-                // icon row in the plan at zero alpha so the icon resolver and
-                // raster cache are warm by the time the card appears.
-                let alpha = if state.workspace_swap_source == Some(workspace) {
-                    0.
-                } else {
-                    card.alpha
-                };
+                // The receiving card carries the landing alpha, so its icon
+                // row fades in together with the stack plates. Before that the
+                // alpha is zero, which still warms the icon resolver cache.
                 icon_cards.push(StageRailIconCard {
                     members: card.members.clone(),
                     geometry: card.geometry,
-                    alpha,
+                    angle: card.angle,
+                    alpha: card.alpha,
                 });
             }
             if let Some(incoming) = state
@@ -1079,6 +1196,7 @@ impl StageManagerUi {
                 icon_cards.push(StageRailIconCard {
                     members,
                     geometry: incoming.from,
+                    angle: incoming.from_angle,
                     alpha: (1. - reflow_t) as f32,
                 });
             }
@@ -1104,6 +1222,7 @@ impl StageManagerUi {
                     core_id: flight.core_id,
                     workspace: None,
                     members: vec![flight.core_id],
+                    front: Some(flight.core_id),
                     texture_size,
                     geometry,
                     angle,
@@ -1119,19 +1238,42 @@ impl StageManagerUi {
                     card.workspace.map(|_| StageRailIconCard {
                         members: card.members.clone(),
                         geometry: card.geometry,
+                        angle: card.angle,
                         alpha: card.alpha,
                     })
                 })
                 .collect();
         }
+        // The scene pass is front-to-back. Flight cards must stay above the
+        // rail cards they are landing on, so they sort first; within each
+        // group the established vertical order is unchanged. This runs after
+        // the flight cards are appended above.
+        cards.sort_by(|a, b| {
+            b.workspace
+                .is_none()
+                .cmp(&a.workspace.is_none())
+                .then_with(|| a.geometry.loc.y.total_cmp(&b.geometry.loc.y))
+        });
         // Only cards in the current plan may keep an offscreen texture. The
         // rail can show every workspace and a flight card for every moving
         // window; without this sweep each one ever shown would retain a GPU
         // buffer after it leaves the rail.
-        let live: HashSet<u64> = cards.iter().map(|card| card.core_id).collect();
-        self.textures
-            .borrow_mut()
-            .retain(|texture| live.contains(&texture.core_id));
+        let mut keep: HashSet<u64> = cards.iter().map(|card| card.core_id).collect();
+        if state.reveal <= 0.01 {
+            // The rail is fully hidden. Keep the small inactive-workspace card
+            // textures so revealing it again does not re-render every focused
+            // window; flight textures are still pruned because their window
+            // sizes are much larger.
+            keep.extend(
+                inactive_workspaces
+                    .iter()
+                    .map(|workspace| workspace_card_key(*workspace)),
+            );
+        }
+        self.textures.borrow_mut().retain(|texture| {
+            // Another output owns this texture; only prune this output's cards.
+            texture.output != *output || keep.contains(&texture.core_id)
+        });
         state.cards = cards.clone();
         if state
             .hover
@@ -1152,7 +1294,10 @@ impl StageManagerUi {
             icon_cards,
             refresh_textures: state.scroll_anim.is_none()
                 && state.reveal_anim.is_none()
-                && state.workspace_swap.is_none(),
+                && state.workspace_swap.is_none()
+                && state.hover_flips.is_empty()
+                && state.hover_lifts.is_empty()
+                && state.card_entries.is_empty(),
         }
     }
 

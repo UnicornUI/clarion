@@ -122,7 +122,7 @@ use wayland_server::protocol::wl_output::WlOutput;
 
 #[cfg(feature = "dbus")]
 use crate::a11y::A11y;
-use crate::animation::Clock;
+use crate::animation::{Animation, Clock, Curve};
 use crate::backend::tty::SurfaceDmabufFeedback;
 use crate::backend::{Backend, Headless, RenderResult, RendererBackendType, Tty, Winit};
 use crate::cursor::{CursorManager, CursorTextureCache, XCursor};
@@ -193,6 +193,45 @@ const CLEAR_COLOR_LOCKED: [f32; 4] = [0.3, 0.1, 0.1, 1.];
 // second, so with the worst timing the maximum interval between two frame callbacks for a surface
 // should be ~1.995 seconds.
 const FRAME_CALLBACK_THROTTLE: Option<Duration> = Some(Duration::from_millis(995));
+
+/// Pre-collapse fade: the non-focused windows of the outgoing workspace fade
+/// out before the focused window starts its flight into the rail.
+/// Which side of a workspace switch owns the single flight animation. Flying
+/// both directions at once doubles the offscreen texture work; one side is
+/// enough to read the transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StageSwapMode {
+    /// The target has windows: only its focused window flies out of the rail.
+    Incoming,
+    /// The target is empty: only the outgoing focused window flies into the rail.
+    Outgoing,
+}
+
+#[derive(Debug)]
+pub(crate) struct PendingStageSwap {
+    pub output: Output,
+    pub source: WorkspaceId,
+    pub target: WorkspaceId,
+    pub mode: StageSwapMode,
+    pub incoming_card: Rectangle<f64, Logical>,
+    pub incoming_angle: f64,
+    pub windows: Vec<u64>,
+    pub fade: Animation,
+    /// Incoming mode starts the flight immediately and only switches the
+    /// workspace when the outgoing windows finish fading. Outgoing mode starts
+    /// the flight after this fade instead.
+    pub started: bool,
+    pub incoming_focused: Option<u64>,
+}
+
+/// Post-expand fade: the non-focused windows of the incoming workspace fade
+/// in after the focused window has landed.
+#[derive(Debug)]
+pub(crate) struct StageWindowFade {
+    pub output: Output,
+    pub windows: Vec<u64>,
+    pub fade: Animation,
+}
 
 pub struct Clarion {
     pub config: Rc<RefCell<Config>>,
@@ -483,6 +522,14 @@ pub struct Clarion {
     /// Output whose workspace flight is still animating; its windows are
     /// unhidden when the animation finishes.
     pub workspace_swap_output: Option<Output>,
+    /// Non-focused windows of the workspace the flight is expanding into.
+    /// They fade in after the focused window lands.
+    pub(crate) workspace_swap_incoming_others: Vec<u64>,
+    /// A click that is fading the outgoing workspace's non-focused windows
+    /// before the focused window starts flying.
+    pub(crate) stage_pending_swap: Option<PendingStageSwap>,
+    /// The incoming workspace's non-focused windows fading in after a flight.
+    pub(crate) stage_window_fade: Option<StageWindowFade>,
     pub pending_mru_commit: Option<PendingMruCommit>,
 
     pub pick_window: Option<async_channel::Sender<Option<MappedId>>>,
@@ -3544,6 +3591,9 @@ impl Clarion {
             stage_manager_hide_timer: None,
             stage_manager_hide_deadline: None,
             workspace_swap_output: None,
+            workspace_swap_incoming_others: Vec::new(),
+            stage_pending_swap: None,
+            stage_window_fade: None,
             pending_mru_commit: None,
 
             pick_window: None,
@@ -3926,6 +3976,24 @@ impl Clarion {
             self.queue_redraw_all();
         }
         self.stage_manager_ui.remove_output(output);
+        if self
+            .stage_pending_swap
+            .as_ref()
+            .is_some_and(|pending| &pending.output == output)
+        {
+            self.stage_pending_swap = None;
+        }
+        if self
+            .stage_window_fade
+            .as_ref()
+            .is_some_and(|fade| &fade.output == output)
+        {
+            self.stage_window_fade = None;
+        }
+        if self.workspace_swap_output.as_ref() == Some(output) {
+            self.workspace_swap_output = None;
+            self.workspace_swap_incoming_others.clear();
+        }
     }
 
     pub fn output_resized(&mut self, output: &Output) {
@@ -5467,6 +5535,96 @@ impl Clarion {
                 overview_disabled,
             );
         }
+        self.advance_stage_manager_fades();
+    }
+
+    /// Drive the two Stage Manager window fades around a workspace flight.
+    /// The focused window flies; the other windows fade out before the collapse
+    /// and fade in after the expand, without creating per-window textures.
+    fn advance_stage_manager_fades(&mut self) {
+        let animations_off = self.config.borrow().animations.off;
+        if let Some(pending) = self.stage_pending_swap.take() {
+            let alpha = if animations_off {
+                0.
+            } else {
+                pending.fade.clamped_value().clamp(0., 1.) as f32
+            };
+            let fades: Vec<(u64, f32)> =
+                pending.windows.iter().map(|id| (*id, alpha)).collect();
+            self.layout.set_stage_fades(&pending.output, &fades);
+            if animations_off || pending.fade.is_clamped_done() {
+                self.layout.set_stage_fades(&pending.output, &[]);
+                let current = self
+                    .layout
+                    .monitor_for_output(&pending.output)
+                    .map(|monitor| monitor.active_workspace_ref().id());
+                if current == Some(pending.source) {
+                    if pending.started {
+                        self.finish_incoming_stage_switch(
+                            &pending.output,
+                            pending.target,
+                            pending.incoming_focused,
+                        );
+                    } else {
+                        let output = pending.output.clone();
+                        if !self.begin_stage_workspace_flight(
+                            &output,
+                            pending.target,
+                            pending.incoming_card,
+                            pending.incoming_angle,
+                            pending.mode,
+                        ) {
+                            // The flight could not start (for example a
+                            // vanished source); still honour the click with a
+                            // plain switch.
+                            let _ = self
+                                .layout
+                                .switch_workspace_on_output(&output, pending.target);
+                            self.layout.update_render_elements(None);
+                            self.queue_redraw_all();
+                        }
+                    }
+                } else {
+                    // The workspace changed while the fade ran; the click is
+                    // stale. The windows are already back at full opacity.
+                    if pending.started {
+                        self.stage_manager_ui
+                            .cancel_workspace_swap(&pending.output);
+                        self.layout.clear_stage_hidden(&pending.output);
+                        self.workspace_swap_incoming_others.clear();
+                        self.workspace_swap_output = None;
+                    }
+                    self.layout.update_render_elements(None);
+                    self.queue_redraw_all();
+                }
+            } else {
+                self.stage_pending_swap = Some(pending);
+            }
+        }
+        if let Some(fade) = self.stage_window_fade.take() {
+            let alpha = if animations_off {
+                1.
+            } else {
+                fade.fade.clamped_value().clamp(0., 1.) as f32
+            };
+            let fades: Vec<(u64, f32)> = fade.windows.iter().map(|id| (*id, alpha)).collect();
+            self.layout.set_stage_fades(&fade.output, &fades);
+            if animations_off || fade.fade.is_clamped_done() {
+                self.layout.set_stage_fades(&fade.output, &[]);
+                self.queue_redraw_all();
+            } else {
+                self.stage_window_fade = Some(fade);
+            }
+        }
+    }
+
+    fn cancel_stage_manager_fades(&mut self) {
+        if let Some(pending) = self.stage_pending_swap.take() {
+            self.layout.set_stage_fades(&pending.output, &[]);
+        }
+        if let Some(fade) = self.stage_window_fade.take() {
+            self.layout.set_stage_fades(&fade.output, &[]);
+        }
     }
 
     pub fn update_render_elements(&mut self, output: Option<&Output>) {
@@ -5474,6 +5632,30 @@ impl Clarion {
             if self.stage_manager_ui.workspace_swap_finished(&swap_output) {
                 self.layout.clear_stage_hidden(&swap_output);
                 self.workspace_swap_output = None;
+                let others = std::mem::take(&mut self.workspace_swap_incoming_others);
+                let fade_ms = self.stage_manager_ui.tuning().window_fade_ms;
+                if !others.is_empty()
+                    && fade_ms > 0
+                    && !self.config.borrow().animations.off
+                {
+                    let fades: Vec<(u64, f32)> =
+                        others.iter().map(|id| (*id, 0.)).collect();
+                    self.layout.set_stage_fades(&swap_output, &fades);
+                    self.stage_window_fade = Some(StageWindowFade {
+                        output: swap_output.clone(),
+                        windows: others,
+                        fade: Animation::ease(
+                            self.clock.clone(),
+                            0.,
+                            1.,
+                            0.,
+                            fade_ms,
+                            Curve::MACOS_EASE_OUT,
+                        ),
+                    });
+                } else {
+                    self.layout.set_stage_fades(&swap_output, &[]);
+                }
                 self.queue_redraw_all();
             }
         }
@@ -5563,12 +5745,142 @@ impl Clarion {
         let Some(id) = self.stage_manager_ui.workspace_at(output, pos) else {
             return false;
         };
+        // One workspace transition at a time. The delayed pre-fade and the
+        // flight itself must not be restarted by a second click.
+        if self.stage_pending_swap.is_some() || self.workspace_swap_output.is_some() {
+            return true;
+        }
         let target = WorkspaceId::specific(id);
         let target_card = self.stage_manager_ui.card_pose(output, id);
         if self.layout.stage_manager_uses_workspace_flight() {
             if let Some((incoming_card, incoming_angle)) = target_card {
-                if self.begin_stage_workspace_flight(output, target, incoming_card, incoming_angle)
+                let target_focus = self
+                    .layout
+                    .stage_manager_focused_window_rect(output, target);
+                // Only one side animates: a non-empty target flies its focused
+                // window out of the rail, an empty target flies the outgoing
+                // focused window into it.
+                let mode = if target_focus.is_some() {
+                    StageSwapMode::Incoming
+                } else {
+                    StageSwapMode::Outgoing
+                };
+                let source = self
+                    .layout
+                    .monitor_for_output(output)
+                    .map(|monitor| monitor.active_workspace_ref().id());
+                let outgoing = source
+                    .map(|source| {
+                        self.layout
+                            .stage_manager_workspace_rects(output, source)
+                            .into_iter()
+                            .map(|(id, _)| id)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let outgoing_focus = source.and_then(|source| {
+                    self.layout
+                        .stage_manager_focused_window_rect(output, source)
+                        .map(|(id, _)| id)
+                });
+                let fade_windows: Vec<u64> = match mode {
+                    // The whole outgoing workspace disappears; nothing on the
+                    // source side is animated.
+                    StageSwapMode::Incoming => outgoing,
+                    // The focused window flies out; only the rest fade first.
+                    StageSwapMode::Outgoing => outgoing
+                        .into_iter()
+                        .filter(|id| Some(*id) != outgoing_focus)
+                        .collect(),
+                };
+                let fade_ms = self.stage_manager_ui.tuning().window_fade_ms;
+                let incoming_focused = target_focus.map(|(id, _)| id);
+                if mode == StageSwapMode::Incoming {
+                    // Start the incoming flight before switching, so the user
+                    // does not wait for the outgoing windows to finish fading.
+                    // The switch happens when the fade is done; the flight is
+                    // already in progress.
+                    if let Some(source) = source {
+                        if self.begin_incoming_stage_swap(
+                            output,
+                            target,
+                            incoming_card,
+                            incoming_angle,
+                            source,
+                        ) {
+                            self.cancel_stage_manager_fades();
+                            if !fade_windows.is_empty()
+                                && fade_ms > 0
+                                && !self.config.borrow().animations.off
+                            {
+                                self.stage_pending_swap = Some(PendingStageSwap {
+                                    output: output.clone(),
+                                    source,
+                                    target,
+                                    mode,
+                                    incoming_card,
+                                    incoming_angle,
+                                    windows: fade_windows,
+                                    fade: Animation::ease(
+                                        self.clock.clone(),
+                                        1.,
+                                        0.,
+                                        0.,
+                                        fade_ms,
+                                        Curve::MACOS_EASE_OUT,
+                                    ),
+                                    started: true,
+                                    incoming_focused,
+                                });
+                                self.queue_redraw_all();
+                            } else {
+                                self.finish_incoming_stage_switch(
+                                    output,
+                                    target,
+                                    incoming_focused,
+                                );
+                            }
+                            return true;
+                        }
+                    }
+                }
+                if !fade_windows.is_empty()
+                    && fade_ms > 0
+                    && !self.config.borrow().animations.off
                 {
+                    self.cancel_stage_manager_fades();
+                    let Some(source) = source else {
+                        return true;
+                    };
+                    self.stage_pending_swap = Some(PendingStageSwap {
+                        output: output.clone(),
+                        source,
+                        target,
+                        mode,
+                        incoming_card,
+                        incoming_angle,
+                        windows: fade_windows,
+                        fade: Animation::ease(
+                            self.clock.clone(),
+                            1.,
+                            0.,
+                            0.,
+                            fade_ms,
+                            Curve::MACOS_EASE_OUT,
+                        ),
+                        started: false,
+                        incoming_focused: None,
+                    });
+                    self.queue_redraw_all();
+                    return true;
+                }
+                if self.begin_stage_workspace_flight(
+                    output,
+                    target,
+                    incoming_card,
+                    incoming_angle,
+                    mode,
+                ) {
                     return true;
                 }
             }
@@ -5581,13 +5893,87 @@ impl Clarion {
         true
     }
 
+    /// Start the incoming flight while the source workspace is still active.
+    /// The layout switch is deferred until the outgoing windows have faded, so
+    /// the fly-in never waits for the fade and the fade is not a hard cut.
+    fn begin_incoming_stage_swap(
+        &mut self,
+        output: &Output,
+        target: WorkspaceId,
+        incoming_card: Rectangle<f64, Logical>,
+        incoming_angle: f64,
+        source: WorkspaceId,
+    ) -> bool {
+        let Some((focused, focused_rect)) = self
+            .layout
+            .stage_manager_focused_window_rect(output, target)
+        else {
+            return false;
+        };
+        let previous_cards = self.stage_manager_ui.snapshot_cards(output);
+        if !self.stage_manager_ui.begin_workspace_swap(
+            output,
+            &[],
+            &[(focused, focused_rect)],
+            incoming_card,
+            incoming_angle,
+            incoming_card,
+            incoming_angle,
+            source.get(),
+            &previous_cards,
+            Some(target.get()),
+        ) {
+            return false;
+        }
+        self.layout.update_render_elements(None);
+        self.queue_redraw_all();
+        true
+    }
+
+    /// Complete the deferred layout switch for an incoming flight whose
+    /// animation has already started.
+    fn finish_incoming_stage_switch(
+        &mut self,
+        output: &Output,
+        target: WorkspaceId,
+        incoming_focused: Option<u64>,
+    ) {
+        let incoming_all = self.layout.stage_manager_workspace_rects(output, target);
+        if !self
+            .layout
+            .switch_workspace_on_output_instant(output, target)
+        {
+            self.stage_manager_ui.cancel_workspace_swap(output);
+            self.layout.set_stage_fades(output, &[]);
+            self.layout.clear_stage_hidden(output);
+            self.workspace_swap_output = None;
+            self.workspace_swap_incoming_others.clear();
+            self.queue_redraw_all();
+            return;
+        }
+        self.layout.set_stage_fades(output, &[]);
+        let hidden: Vec<u64> = incoming_all.iter().map(|(id, _)| *id).collect();
+        self.layout.set_stage_hidden(output, &hidden);
+        let others: Vec<u64> = incoming_all
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| Some(*id) != incoming_focused)
+            .collect();
+        self.workspace_swap_incoming_others = others;
+        self.workspace_swap_output = Some(output.clone());
+        self.layout.update_render_elements(None);
+        self.queue_redraw_all();
+    }
+
     fn begin_stage_workspace_flight(
         &mut self,
         output: &Output,
         target: WorkspaceId,
         incoming_card: Rectangle<f64, Logical>,
         incoming_angle: f64,
+        mode: StageSwapMode,
     ) -> bool {
+        self.cancel_stage_manager_fades();
         let Some(source) = self
             .layout
             .monitor_for_output(output)
@@ -5595,11 +5981,15 @@ impl Clarion {
         else {
             return false;
         };
-        let outgoing = self.layout.stage_manager_workspace_rects(output, source);
+        let outgoing_all = self.layout.stage_manager_workspace_rects(output, source);
+        let outgoing_focus: Option<(u64, Rectangle<f64, Logical>)> = self
+            .layout
+            .stage_manager_focused_window_rect(output, source);
         let previous_cards = self.stage_manager_ui.snapshot_cards(output);
         if let Some(previous) = self.workspace_swap_output.take() {
             self.stage_manager_ui.cancel_workspace_swap(&previous);
             self.layout.clear_stage_hidden(&previous);
+            self.workspace_swap_incoming_others.clear();
         }
         if !self
             .layout
@@ -5608,7 +5998,19 @@ impl Clarion {
             return false;
         }
         self.layout.update_render_elements(None);
-        let incoming = self.layout.stage_manager_workspace_rects(output, target);
+        let incoming_all = self.layout.stage_manager_workspace_rects(output, target);
+        let incoming_focus: Option<(u64, Rectangle<f64, Logical>)> = self
+            .layout
+            .stage_manager_focused_window_rect(output, target);
+        let (outgoing_flight, incoming_flight) = match mode {
+            StageSwapMode::Incoming => (Vec::new(), incoming_focus.into_iter().collect()),
+            StageSwapMode::Outgoing => (outgoing_focus.into_iter().collect(), Vec::new()),
+        };
+        let incoming_others: Vec<u64> = incoming_all
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| !incoming_flight.iter().any(|(focused, _)| focused == id))
+            .collect();
         let plan = self.stage_manager_ui.plan_for_switch(
             output,
             &self.layout,
@@ -5620,28 +6022,31 @@ impl Clarion {
             .find(|card| card.workspace == Some(source.get()))
             .map(|card| (card.geometry, card.angle))
             .unwrap_or((incoming_card, incoming_angle));
-        let mut hidden: Vec<u64> = outgoing.iter().map(|(id, _)| *id).collect();
-        hidden.extend(incoming.iter().map(|(id, _)| *id));
+        let mut hidden: Vec<u64> = outgoing_all.iter().map(|(id, _)| *id).collect();
+        hidden.extend(incoming_all.iter().map(|(id, _)| *id));
         hidden.sort_unstable();
         hidden.dedup();
         self.layout.set_stage_hidden(output, &hidden);
         self.layout.update_render_elements(None);
         if !self.stage_manager_ui.begin_workspace_swap(
             output,
-            &outgoing,
-            &incoming,
+            &outgoing_flight,
+            &incoming_flight,
             outgoing_card,
             outgoing_angle,
             incoming_card,
             incoming_angle,
             source.get(),
             &previous_cards,
+            None,
         ) {
             self.layout.clear_stage_hidden(output);
+            self.workspace_swap_incoming_others.clear();
             self.layout.update_render_elements(None);
             self.queue_redraw_all();
             return true;
         }
+        self.workspace_swap_incoming_others = incoming_others;
         self.workspace_swap_output = Some(output.clone());
         self.queue_redraw_all();
         true
@@ -5808,6 +6213,8 @@ impl Clarion {
             || self.screenshot_ui.are_animations_ongoing()
             || self.window_mru_ui.are_animations_ongoing_on(output)
             || self.stage_manager_ui.are_animations_ongoing_on(output)
+            || self.stage_pending_swap.is_some()
+            || self.stage_window_fade.is_some()
             || self.output_state[output].screen_transition.is_some()
             || (!idle
                 && (self.cursor_animation_visible_on_output(output)

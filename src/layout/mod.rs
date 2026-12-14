@@ -383,6 +383,10 @@ pub struct StageWorkspaceCard {
     pub name: String,
     /// All live windows in the workspace, in their stable layout order.
     pub members: Vec<u64>,
+    /// The workspace's focused window, when one is live. The rail textures
+    /// only this member and draws the rest as stacking plates, and the
+    /// workspace switch only flies this one window.
+    pub focused: Option<u64>,
     /// The workspace's full desktop size; the rail keeps its aspect ratio.
     pub size: Size<f64, Logical>,
 }
@@ -3763,6 +3767,44 @@ impl<W: LayoutElement> Layout<W> {
             .collect()
     }
 
+    /// The focused window of one workspace, with its live render rectangle.
+    /// Workspace flights animate only this window; the rest are shown or hidden
+    /// around it so the animation cost cannot grow with the window count.
+    pub fn stage_manager_focused_window_rect(
+        &self,
+        output: &Output,
+        id: WorkspaceId,
+    ) -> Option<(u64, Rectangle<f64, Logical>)> {
+        let monitor = self.monitor_for_output(output)?;
+        let index = monitor.idx_of_ws(id)?;
+        let workspace = &monitor.workspaces[index];
+        let window = workspace.active_window()?;
+        if workspace.is_minimized(window.id()) {
+            return None;
+        }
+        workspace
+            .window_render_rect(window.id())
+            .map(|rect| (window.core_id(), rect))
+    }
+
+    /// Apply Stage Manager fade factors to the output's windows. Windows not
+    /// listed return to fully opaque, so a completed fade cannot linger.
+    pub fn set_stage_fades(&mut self, output: &Output, fades: &[(u64, f32)]) {
+        let Some(monitor) = self.monitor_for_output_mut(output) else {
+            return;
+        };
+        for workspace in &mut monitor.workspaces {
+            for tile in workspace.tiles_mut() {
+                let core_id = tile.window().core_id();
+                let fade = fades
+                    .iter()
+                    .find(|(id, _)| *id == core_id)
+                    .map_or(1., |(_, fade)| *fade);
+                tile.set_stage_fade(fade);
+            }
+        }
+    }
+
     pub fn set_stage_hidden(&mut self, output: &Output, hidden: &[u64]) {
         if let Some(monitor) = self.monitor_for_output_mut(output) {
             monitor.set_stage_hidden(hidden.to_vec(), Vec::new());
@@ -3806,12 +3848,17 @@ impl<W: LayoutElement> Layout<W> {
                 } else {
                     monitor.working_area().size
                 };
+                let focused = workspace
+                    .active_window()
+                    .filter(|window| !workspace.is_minimized(window.id()))
+                    .map(LayoutElement::core_id);
                 StageWorkspaceCard {
                     id: workspace.id(),
                     index,
                     active: index == active_idx,
                     name,
                     members,
+                    focused,
                     size,
                 }
             })

@@ -4,6 +4,7 @@ use smithay::utils::{Logical, Point};
 use super::client::ClientId;
 use super::Fixture;
 use crate::layout::workspace::WorkspaceId;
+use crate::layout::LayoutElement;
 
 fn add_window(f: &mut Fixture, client: ClientId) {
     let window = f.client(client).create_window();
@@ -135,8 +136,18 @@ fn workspace_rail_lists_a_workspace_and_clicking_it_switches() {
     );
     f.clarion().stage_manager_ui.update_config(false);
     assert!(f.clarion().stage_manager_click(&output, center));
+    assert!(
+        f.clarion().stage_pending_swap.is_some(),
+        "the outgoing windows fade before the incoming flight"
+    );
+    let fade_ms = f.clarion().stage_manager_ui.tuning().window_fade_ms;
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10));
+    f.clarion().advance_animations();
     assert!(f.clarion().workspace_swap_output.is_some());
-    let (flying, has_departing_card, has_hidden_returning_card) = {
+    let (flying, target_absent, has_hidden_returning_card) = {
         let clarion = f.clarion();
         let plan = clarion.stage_manager_ui.plan(
             &output,
@@ -144,19 +155,23 @@ fn workspace_rail_lists_a_workspace_and_clicking_it_switches() {
             clarion.config.borrow().animations.off,
         );
         (
-            plan.cards.iter().filter(|card| !card.interactive).count(),
             plan.cards
                 .iter()
-                .any(|card| !card.interactive && card.workspace == Some(target.get())),
+                .filter(|card| card.workspace.is_none() && !card.interactive)
+                .count(),
+            !plan
+                .cards
+                .iter()
+                .any(|card| card.workspace == Some(target.get())),
             plan.cards.iter().any(|card| {
                 !card.interactive && card.workspace == Some(source.get()) && card.alpha <= 0.01
             }),
         )
     };
-    assert!(flying >= 2, "both workspaces contribute flight cards");
+    assert_eq!(flying, 1, "only the incoming focused window flies");
     assert!(
-        has_departing_card,
-        "the clicked workspace card leaves the rail"
+        target_absent,
+        "the clicked workspace is active and no longer a rail card"
     );
     assert!(
         has_hidden_returning_card,
@@ -262,7 +277,7 @@ fn an_empty_workspace_still_flies_the_target_windows_in() {
         f.clarion().workspace_swap_output.is_some(),
         "an empty source must still use the workspace flight"
     );
-    let incoming_flights = {
+    let flights = {
         let clarion = f.clarion();
         clarion
             .stage_manager_ui
@@ -273,16 +288,479 @@ fn an_empty_workspace_still_flies_the_target_windows_in() {
             )
             .cards
             .iter()
-            .filter(|card| !card.interactive)
-            .count()
+            .filter(|card| card.workspace.is_none() && !card.interactive)
+            .cloned()
+            .collect::<Vec<_>>()
     };
-    assert!(
-        incoming_flights >= 2,
-        "the target workspace windows fly from the card"
+    assert_eq!(
+        flights.len(),
+        1,
+        "only the focused target window flies; the rest wait for the fade-in"
     );
+    let flight = &flights[0];
+    assert_eq!(flight.members.len(), 1);
+    assert_eq!(flight.front, flight.members.first().copied());
     f.clarion_complete_animations();
     f.clarion().update_render_elements(None);
     assert!(f.clarion().workspace_swap_output.is_none());
+}
+
+#[test]
+fn a_workspace_switch_only_flies_the_focused_window() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    let client = f.add_client();
+    // Two more windows join the active workspace. Its focused window is the
+    // newest one; the older windows must fade out before the flight and never
+    // get a flight texture of their own.
+    add_window(&mut f, client);
+    add_window(&mut f, client);
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+
+    let target = f
+        .clarion()
+        .layout
+        .stage_manager_workspaces(&output)
+        .into_iter()
+        .find(|card| !card.active)
+        .unwrap();
+    let target = WorkspaceId::specific(target.id.get());
+    let source = f
+        .clarion()
+        .layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .active_workspace_ref()
+        .id();
+    let focused = f
+        .clarion()
+        .layout
+        .stage_manager_focused_window_rect(&output, source)
+        .expect("the active workspace has a focused window")
+        .0;
+    let target_focused = f
+        .clarion()
+        .layout
+        .stage_manager_focused_window_rect(&output, target)
+        .expect("the target workspace has a focused window")
+        .0;
+    let source_windows = f
+        .clarion()
+        .layout
+        .stage_manager_workspace_rects(&output, source);
+    assert_eq!(source_windows.len(), 3);
+
+    f.clarion()
+        .stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    let clarion = f.clarion();
+    let plan = clarion.stage_manager_ui.plan(
+        &output,
+        &clarion.layout,
+        clarion.config.borrow().animations.off,
+    );
+    let card = plan
+        .cards
+        .iter()
+        .find(|card| card.workspace == Some(target.get()))
+        .expect("the inactive workspace is a card");
+    assert!(
+        card.front.is_some_and(|front| card.members.contains(&front)),
+        "the workspace card textures its focused member"
+    );
+    let center: Point<f64, Logical> =
+        Point::from((card.geometry.loc.x + card.geometry.size.w / 2., card.geometry.loc.y + card.geometry.size.h / 2.));
+    f.clarion().stage_manager_ui.update_config(false);
+
+    let swap_started = f.clarion().clock.now_unadjusted();
+    assert!(f.clarion().stage_manager_click(&output, center));
+    assert!(
+        f.clarion().stage_pending_swap.is_some(),
+        "the outgoing windows fade while the flight is already running"
+    );
+    assert!(
+        f.clarion().workspace_swap_output.is_none(),
+        "the workspace does not switch until the pre-fade finishes"
+    );
+
+    let fade_ms = f.clarion().stage_manager_ui.tuning().window_fade_ms;
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10));
+    f.clarion().advance_animations();
+    assert!(f.clarion().stage_pending_swap.is_none());
+    assert!(
+        f.clarion().workspace_swap_output.is_some(),
+        "the focused window starts flying after the fade"
+    );
+
+    let flights = {
+        let clarion = f.clarion();
+        clarion
+            .stage_manager_ui
+            .plan(
+                &output,
+                &clarion.layout,
+                clarion.config.borrow().animations.off,
+            )
+            .cards
+            .iter()
+            .filter(|card| card.workspace.is_none() && !card.interactive)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        flights.len(),
+        1,
+        "only the incoming focused window flies"
+    );
+    assert_eq!(
+        flights[0].members.first(),
+        Some(&target_focused),
+        "the incoming workspace's focused window owns the flight"
+    );
+    assert!(
+        flights
+            .iter()
+            .all(|flight| flight.members.first() != Some(&focused)),
+        "the outgoing focused window only fades; it gets no flight card"
+    );
+    assert!(flights.iter().all(|flight| flight.members.len() == 1));
+    {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let last_flight = plan
+            .cards
+            .iter()
+            .rposition(|card| card.workspace.is_none())
+            .expect("flight cards are present");
+        let first_card = plan
+            .cards
+            .iter()
+            .position(|card| card.workspace.is_some());
+        assert!(
+            first_card.is_none_or(|first| last_flight < first),
+            "flight cards must stay above the workspace cards while landing"
+        );
+    }
+    // The receiving card fades its plates and icons in during the landing
+    // quarter instead of popping in after the flight.
+    let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
+    f.clarion()
+        .clock
+        .set_unadjusted(swap_started + std::time::Duration::from_millis(fly_ms * 9 / 10));
+    let (card_alpha, icon_alpha, landing_x) = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is in the landing phase");
+        let icons = plan
+            .icon_cards
+            .iter()
+            .find(|icons| icons.members == card.members)
+            .expect("the receiving card keeps its icon row");
+        assert_eq!(
+            icons.geometry.loc.x, card.geometry.loc.x,
+            "the icons slide in with the receiving card"
+        );
+        (card.alpha, icons.alpha, card.geometry.loc.x)
+    };
+    assert!(
+        card_alpha > 0. && card_alpha < 1.,
+        "the receiving card fades in before the flight ends"
+    );
+    assert!(
+        icon_alpha > 0. && icon_alpha < 1.,
+        "the icons fade in together with the stack"
+    );
+
+    f.clarion_complete_animations();
+    f.clarion().update_render_elements(None);
+    assert!(f.clarion().workspace_swap_output.is_none());
+    let source_card = {
+        let clarion = f.clarion();
+        clarion
+            .stage_manager_ui
+            .plan(
+                &output,
+                &clarion.layout,
+                clarion.config.borrow().animations.off,
+            )
+            .cards
+            .into_iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the source workspace is back in the rail")
+    };
+    assert_eq!(source_card.members.len(), 3);
+    assert!(
+        source_card
+            .front
+            .is_some_and(|front| source_card.members.contains(&front)),
+        "the rail card keeps its focused member as the textured front"
+    );
+    assert!(
+        landing_x > source_card.geometry.loc.x,
+        "the receiving card slides in from the right as it fades"
+    );
+}
+
+#[test]
+fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    let source = f
+        .clarion()
+        .layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .active_workspace_ref()
+        .id();
+    let source_index = f
+        .clarion()
+        .layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .idx_of_ws(source)
+        .unwrap();
+    let target = f
+        .clarion()
+        .layout
+        .stage_manager_workspaces(&output)
+        .into_iter()
+        .find(|card| !card.active)
+        .unwrap();
+    let target = WorkspaceId::specific(target.id.get());
+    let target_windows = f
+        .clarion()
+        .layout
+        .stage_manager_workspace_rects(&output, target);
+    assert_eq!(target_windows.len(), 1);
+    for (id, _) in target_windows {
+        let window = f
+            .clarion()
+            .layout
+            .windows()
+            .find(|(_, window)| window.core_id() == id)
+            .map(|(_, window)| window.window.clone())
+            .expect("the target window is live");
+        f.clarion().layout.move_to_workspace(
+            Some(&window),
+            source_index,
+            crate::layout::ActivateWindow::No,
+        );
+    }
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+    assert!(
+        f.clarion()
+            .layout
+            .stage_manager_workspace_rects(&output, target)
+            .is_empty(),
+        "the target workspace is empty"
+    );
+    let source_focus = f
+        .clarion()
+        .layout
+        .stage_manager_focused_window_rect(&output, source)
+        .expect("the source keeps a focused window")
+        .0;
+    assert_eq!(
+        f.clarion()
+            .layout
+            .stage_manager_workspace_rects(&output, source)
+            .len(),
+        2
+    );
+
+    f.clarion()
+        .stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    let clarion = f.clarion();
+    let plan = clarion.stage_manager_ui.plan(
+        &output,
+        &clarion.layout,
+        clarion.config.borrow().animations.off,
+    );
+    let card = plan
+        .cards
+        .iter()
+        .find(|card| card.workspace == Some(target.get()))
+        .expect("the empty workspace still has a rail card");
+    let center: Point<f64, Logical> = Point::from((
+        card.geometry.loc.x + card.geometry.size.w / 2.,
+        card.geometry.loc.y + card.geometry.size.h / 2.,
+    ));
+    f.clarion().stage_manager_ui.update_config(false);
+
+    assert!(f.clarion().stage_manager_click(&output, center));
+    assert!(
+        f.clarion().stage_pending_swap.is_some(),
+        "the non-focused outgoing windows fade first"
+    );
+    let fade_ms = f.clarion().stage_manager_ui.tuning().window_fade_ms;
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10));
+    f.clarion().advance_animations();
+    assert!(f.clarion().stage_pending_swap.is_none());
+    assert!(f.clarion().workspace_swap_output.is_some());
+    assert!(
+        f.clarion().workspace_swap_incoming_others.is_empty(),
+        "an empty target has no incoming windows to fade in"
+    );
+    let flights = {
+        let clarion = f.clarion();
+        clarion
+            .stage_manager_ui
+            .plan(
+                &output,
+                &clarion.layout,
+                clarion.config.borrow().animations.off,
+            )
+            .cards
+            .iter()
+            .filter(|card| card.workspace.is_none() && !card.interactive)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(flights.len(), 1, "only the outgoing focused window flies");
+    assert_eq!(flights[0].members.first(), Some(&source_focus));
+
+    f.clarion_complete_animations();
+    f.clarion().update_render_elements(None);
+    assert!(f.clarion().workspace_swap_output.is_none());
+    assert_eq!(
+        f.clarion()
+            .layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .active_workspace_ref()
+            .id(),
+        target
+    );
+}
+
+#[test]
+fn the_incoming_workspace_others_fade_in_after_the_focused_window_lands() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    let target = f
+        .clarion()
+        .layout
+        .stage_manager_workspaces(&output)
+        .into_iter()
+        .find(|card| !card.active)
+        .unwrap();
+    let target = WorkspaceId::specific(target.id.get());
+    let target_index = f
+        .clarion()
+        .layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .idx_of_ws(target)
+        .unwrap();
+    let client = f.add_client();
+    let before: Vec<u64> = f
+        .clarion()
+        .layout
+        .windows()
+        .map(|(_, window)| window.core_id())
+        .collect();
+    add_window(&mut f, client);
+    add_window(&mut f, client);
+    let newcomers: Vec<_> = f
+        .clarion()
+        .layout
+        .windows()
+        .map(|(_, window)| (window.core_id(), window.window.clone()))
+        .filter(|(id, _)| !before.contains(id))
+        .collect();
+    for (_, window) in newcomers {
+        f.clarion().layout.move_to_workspace(
+            Some(&window),
+            target_index,
+            crate::layout::ActivateWindow::No,
+        );
+    }
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+    assert_eq!(
+        f.clarion()
+            .layout
+            .stage_manager_workspace_rects(&output, target)
+            .len(),
+        3
+    );
+
+    f.clarion()
+        .stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    let clarion = f.clarion();
+    let plan = clarion.stage_manager_ui.plan(
+        &output,
+        &clarion.layout,
+        clarion.config.borrow().animations.off,
+    );
+    let card = plan
+        .cards
+        .iter()
+        .find(|card| card.workspace == Some(target.get()))
+        .expect("the inactive workspace is a card");
+    let center: Point<f64, Logical> = Point::from((
+        card.geometry.loc.x + card.geometry.size.w / 2.,
+        card.geometry.loc.y + card.geometry.size.h / 2.,
+    ));
+    f.clarion().stage_manager_ui.update_config(false);
+    assert!(f.clarion().stage_manager_click(&output, center));
+    assert!(
+        f.clarion().stage_pending_swap.is_some(),
+        "the outgoing focused window fades before the incoming flight"
+    );
+    assert!(f.clarion().workspace_swap_output.is_none());
+    let fade_ms = f.clarion().stage_manager_ui.tuning().window_fade_ms;
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10));
+    f.clarion().advance_animations();
+    assert!(f.clarion().stage_pending_swap.is_none());
+    assert!(f.clarion().workspace_swap_output.is_some());
+
+    f.clarion_complete_animations();
+    f.clarion().update_render_elements(None);
+    assert!(f.clarion().workspace_swap_output.is_none());
+    let fade = f
+        .clarion()
+        .stage_window_fade
+        .as_ref()
+        .expect("the two non-focused incoming windows fade in");
+    assert_eq!(fade.windows.len(), 2);
+    assert!(f
+        .clarion()
+        .layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .stage_hidden()
+        .is_empty(),
+        "the hidden set is released before the fade"
+    );
+
+    f.clarion_complete_animations();
+    assert!(f.clarion().stage_window_fade.is_none());
 }
 
 #[test]

@@ -324,11 +324,21 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 
 Stage Manager 的左侧浮动 rail 是 workspace 列表，不是窗口组列表。
 `Layout::stage_manager_workspaces(output)` 返回每个 workspace 的 id、名称、完整 live window
-列表和该 workspace 的 view size；成员按 workspace 的稳定布局顺序（从左到右）排列，
-不能把 active window 提前，也不能按 app id 重排图标；rail 用 workspace view size 决定卡片宽高比，
-`StageRailCard::members` 是 workspace 内所有窗口，离屏卡片按现有 member fan 规则把它们
-错位层叠成一张 workspace 预览；每次 plan 只保留当前 cards 对应的 `CardTexture`，离开 rail 的
-workspace/飞行卡纹理必须 prune，不能累积。点击卡片调用 `Layout::switch_workspace_on_output`，
+列表、focused window 和该 workspace 的 view size；成员按 workspace 的稳定布局顺序（从左到右）排列，
+不能把 active window 提前，也不能按 app id 重排图标；rail 用 workspace view size 决定卡片宽高比。
+`StageRailCard::members` 仍是 workspace 内所有窗口，但只有 `front`（该 workspace 的 focused
+window）会进入卡片纹理；其余成员只画最多两层圆角 plate 和图标行，不再渲染它们的窗口内容，
+所以卡片纹理成本与窗口数无关。`stage_fade` 小于 1 的窗口必须跳过 background effect（blur/xray），
+否则窗口内容淡出后背景模糊会留下尾帧；完整的窗口仍然照常渲染背景效果。`front` 画在栈顶（左上），plate 向右下偏移并先绘制（z 在
+`front` 下面），不能把 focused 卡放在栈底。离屏卡片的元素列表是 **front-to-back**（第一个最前），
+所以顺序必须是 focused 窗口内容 → 不透明 front 底板 → 后面的 plate；反过来写会让底板盖住
+窗口，整张卡变黑。front 底板必须**不透明**，否则后面 plate 会从窗口内容的 letterbox 透明边
+透出来，看起来像盖了一层半透明黑卡。多窗口 stack 的卡片尺寸用 **front 窗口的 fit rect**
+（不是 slot 的 0.92 倍），窗口内容正好铺满卡片，后面的 plate 也用同一尺寸；否则 top 卡会像
+“把窗口纹理贴在一张大卡片上”，和后面的纯色卡观感不一致。卡片 `front` 由 `StageWorkspaceCard::focused` 提供，
+必须保证它属于 `members`，否则回退到第一个成员。`CardTexture` 按 output 归属，plan 只 prune 本 output
+的卡片；rail 完全隐藏时保留 inactive workspace 的小卡片纹理，避免下次 reveal 重渲染，active
+workspace 的纹理仍然 prune。点击卡片调用 `Layout::switch_workspace_on_output`，
 只切换 workspace，保留该 workspace 原有的 scrolling/Dwindle/floating、窗口位置和焦点。
 把正在拖动的窗口放到 workspace 卡片上调用
 `Layout::move_interactive_window_to_workspace`：先取消原拖动，再把该窗口移到目标
@@ -337,7 +347,9 @@ between-workspace 位移；必须在移动后 `stop_move_animations()`，否则�
 窗口越过活动输出、向右上角飞出的单帧。
 
 每张卡左下角的屏幕空间图标行由 `render_app_icons` 绘制，主题缓存 `AppIconCache` 每秒检查
-GTK/KDE 当前图标主题，系统主题切换后无需重启合成器或 Shell 就会重建图标。图标按 app_id
+GTK/KDE 当前图标主题，系统主题切换后无需重启合成器或 Shell 就会重建图标。图标行必须
+跟随卡片 mesh 的底边：横向按 `cos(angle)` 压缩、纵向按 `tan(angle) * shear` 抬升，
+图标本身也横向压缩；否则卡片有透视而图标是一条水平直线，会显得浮在卡外。图标按 app_id
 稳定排序，不能按当前焦点窗口顺序绘制，否则切换 workspace 后图标会重排；接收卡在飞行期间
 隐藏时仍以 0 alpha 保留在 `icon_cards` 里，用于预热图标缓存，落地首帧就能显示。
 workspace 卡片为空时绘制一个可点击的纯色占位，不把空 workspace 从 rail 中隐藏；
@@ -346,7 +358,10 @@ workspace 卡片为空时绘制一个可点击的纯色占位，不把空 worksp
 台前调度 rail 的槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
 宽 workspace 的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
 离屏卡片纹理按静止槽位尺寸（`StageRailCard::texture_size`）渲染；hover 的 `grow` 只放大
-mesh quad，不能让它每帧改变 `rendered_size`。
+mesh quad，不能让它每帧改变 `rendered_size`。`refresh_textures` 在 hover flip/lift 和
+card entry 期间必须为 false；`alpha <= 0.001` 的卡片不要渲染离屏纹理（图标预热仍可保留）。
+Vulkan 离屏分配返回 backpressure 时不要打 warning（用 `NativeError::is_backpressure`），
+否则分配等待期间每帧每卡写日志会放大卡顿。
 
 ## 依赖注意事项
 
@@ -443,17 +458,30 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   概览风格/缩放/背景色、工作区阴影与窗口增强（弹性窗口/窗口立体展开），
   不再列出实时工作区/窗口清单；窗口与动效页含“工作区切换动画”下拉
   （关闭 / 工作区滑动 / Cube 翻转），映射到已有的 workspace-switch 与 cube 配置。
-  “工作区滑动”在台前调度开启时走 workspace 飞行动画：旧 workspace 的窗口收进
-  其 rail 卡片，目标 workspace 的窗口从被点击卡片展开到原布局位置；飞行卡片的角度
-  从舞台姿态过渡到静止 rail 卡片的角度（返程反向），落点与随后绘制的卡片一致；
-  rail 图标只在卡片槽位淡入/淡出，不挂在飞行卡片上移动。收纳不是原地缩放：前 70%
-  时间窗口一边缩小一边慢速移向 rail，缩到卡片尺寸的 120%；最后 30% 时间移动加速，
-  同时只剩 20% 尺寸变化（绝对缩放速度反而变慢）。恢复是反过程：前 30% 快速离开卡片、
-  尺寸从 100% 增至 120%，后 70% 慢速到位并放大到完整窗口。飞行总时长默认 1000ms。
+  “工作区滑动”在台前调度开启时走 workspace 飞行动画，而且**一次只做一侧**（`StageSwapMode`）：
+  目标 workspace 非空时只飞 incoming focused window（`Incoming`）。它的飞行在**点击时立即开始**
+  （`begin_incoming_stage_swap`），当前 workspace 的窗口同时用 `window_fade_ms`（默认 160ms，
+  `Layout::set_stage_fades`，不建纹理）淡出；淡出结束后才切换布局
+  （`finish_incoming_stage_switch`），飞行继续。目标 workspace 为空时只飞 outgoing focused
+  window（`Outgoing`），当前 workspace 的非 focused 窗口先淡出。这样每次切换只产生一张飞行纹理，
+  与窗口数无关，而且飞入不会等待旧窗口淡出。目标 workspace 的
+  其他窗口在 focused 窗口落地后淡入。接收卡在飞行最后 25%
+  （`WORKSPACE_LANDING_START`）用同一个 landing alpha 淡入层叠 plate 和图标行，同时沿
+  `WORKSPACE_LANDING_SLIDE` 从右向左滑入；图标卡复用卡片的 geometry，所以图标和后面的
+  plate 一起形成 focused 卡带入的尾影。它的离屏纹理在飞行开始时预渲染（alpha 0 只跳过
+  mesh push，不跳过纹理准备），所以落地淡入不会临时渲染。
+  飞行卡在 plan 中排在 workspace 卡之前，确保它始终盖在接收卡上方。飞行卡片的角度从舞台姿态过渡到静止
+  rail 卡片的角度（返程反向），落点与随后绘制的卡片一致；
+  rail 图标只在卡片槽位淡入/淡出，不挂在飞行卡片上移动。收纳以窗口自身 40%/50% 的
+  pivot（`FLIGHT_PIVOT_X/Y`，中间偏左）为锚点：前 70% 缓慢左移并收缩到卡片尺寸的
+  120%（pivot 用 `progress^3`，不是静止），最后 30% 移动加速、尺寸变化变慢（只剩 20%）。
+  pivot 走 `flight_pivot_path` 的二次贝塞尔弧线（法向 bow，最多 32px），不是直线；
+  不能插值 top-left，否则窗口会往左上角塌陷。恢复是反过程：前 30% 离开卡片、
+  尺寸从 100% 增至 120%，后 70% 到达窗口位置后放大到完整窗口。飞行总时长默认 800ms。
   “工作区切换曲线”里有平滑（默认，`ease-out`）、标准（`ease-in-out`）和线性；
   平滑曲线让恢复末段的窗口放大减速，避免字体在最后一帧发虚闪烁（写入
   `animations.workspace-switch.curve`，台前调度飞行复用该曲线）。飞行卡始终使用
-  `StageRailTuning.radius` 的固定圆角，不做圆角大小动画；飞行卡纹理必须使用固定的
+  `StageRailTuning.radius` 的固定圆角，不做圆角大小动画；focused 飞行卡纹理必须使用固定的
   最大槽位，不能按每帧几何尺寸逐档重建；大窗口从 rail 恢复时每 8px 重绘会触发
   `Vulkan OffscreenAllocation is pending`，表现为侧面飞回桌面末尾卡顿。纹理分配失败时
   必须复用该卡片上一帧的纹理，不能直接丢弃卡片；否则恢复末尾会缺帧/跳变。

@@ -139,6 +139,7 @@ impl<W: LayoutElement> Tile<W> {
                 view_size,
                 scale,
                 clock,
+                stage_fade: std::cell::Cell::new(1.),
                 options,
                 border_config: border_config.into(),
                 focus_ring_config,
@@ -766,7 +767,7 @@ impl<W: LayoutElement> Tile<W> {
             radius,
             window_radius,
             scale: self.presentation.scale,
-            alpha: 1. - expanded as f32,
+            alpha: (1. - expanded as f32) * self.presentation.stage_fade.get().clamp(0., 1.),
             time: self.decoration_time(),
             geometry_changed: self.are_transitions_ongoing(),
         };
@@ -913,6 +914,12 @@ impl<W: LayoutElement> Tile<W> {
         if let Some(anim) = &mut self.move_y_animation {
             anim.is_between_workspaces = true;
         }
+    }
+
+    /// Stage Manager window fade. Content is multiplied by this at render time;
+    /// no offscreen tile texture is needed, so fading many windows is cheap.
+    pub fn set_stage_fade(&self, fade: f32) {
+        self.presentation.stage_fade.set(fade.clamp(0., 1.));
     }
 
     pub fn animate_alpha(&mut self, from: f64, to: f64, config: clarion_config::Animation) {

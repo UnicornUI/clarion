@@ -264,6 +264,7 @@ fn native_window_snapshot_deferral_is_atomic_and_parent_flag_survives() {
         view_size: (500., 400.).into(),
         scale: 1.,
         clock: clock.clone(),
+        stage_fade: std::cell::Cell::new(1.),
         border_config: options.layout.border.into(),
         focus_ring_config: options.layout.focus_ring,
         options: Rc::new(options),

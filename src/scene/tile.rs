@@ -132,6 +132,10 @@ impl<W: LayoutElement> TileScene<'_, W> {
     ) {
         let _span = clarion_tracy_span!("Tile::render_inner");
 
+        let stage_fade = self.stage_fade.get().clamp(0., 1.);
+        if stage_fade <= 0.001 {
+            return;
+        }
         let decorations = self.resources.decorations.borrow();
         let scale = Scale::from(self.scale);
         let fullscreen_progress = self.fullscreen_progress();
@@ -145,7 +149,7 @@ impl<W: LayoutElement> TileScene<'_, W> {
             // Interpolate towards alpha = 1. at fullscreen.
             let p = fullscreen_progress as f32;
             alpha * (1. - p) + 1. * p
-        };
+        } * stage_fade;
 
         // This is here rather than in render_offset() because render_offset() is currently assumed
         // by the code to be temporary. So, for example, interactive move will try to "grab" the
@@ -551,16 +555,22 @@ impl<W: LayoutElement> TileScene<'_, W> {
         decorations.render_shadow(ctx.renderer, location, expanded_progress < 1., push);
 
         let surface_anim_scale = animated_window_size / window_size;
-        self.window.render_background_effect(
-            ctx.r(),
-            area,
-            self.scale,
-            clip_to_geometry,
-            surface_anim_scale,
-            radius,
-            xray_pos,
-            &mut |elem| push(elem.into()),
-        );
+        // The framebuffer effect renders the blurred backdrop behind the
+        // window and has no stage-fade alpha. Remove it as soon as the window
+        // starts fading, otherwise the blur is left behind for a frame (or the
+        // whole fade) after the window content has disappeared.
+        if stage_fade >= 0.999 {
+            self.window.render_background_effect(
+                ctx.r(),
+                area,
+                self.scale,
+                clip_to_geometry,
+                surface_anim_scale,
+                radius,
+                xray_pos,
+                &mut |elem| push(elem.into()),
+            );
+        }
     }
 
     pub fn render<R: ClarionRenderer>(
@@ -966,10 +976,15 @@ impl<W: LayoutElement> TileScene<'_, W> {
 
         let scale = Scale::from(self.scale);
 
+        let stage_fade = self.stage_fade.get().clamp(0., 1.);
+        if stage_fade <= 0.001 {
+            return;
+        }
         let tile_alpha = self
             .alpha_animation
             .as_ref()
-            .map_or(1., AlphaAnimation::value) as f32;
+            .map_or(1., AlphaAnimation::value) as f32
+            * stage_fade;
 
         let mut pushed = false;
         self.window().set_offscreen_data(None);
