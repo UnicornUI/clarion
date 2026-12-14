@@ -36,7 +36,13 @@ Clarion 目前没有「只切输出、不动窗口焦点」的 core 原语，因
 
 - [ ] 先在 `clarion-core` 增加 select-output-without-window-focus 动作，再接 config 字段
 
-### Task 4: 工作区切换 `skip-animation`（`17111dbd`）
+### Task 4: 工作区切换 `skip-animation`（`17111dbd`）— 已完成
+
+`focus-workspace-down` / `focus-workspace-up` / `focus-workspace <ref>` / `focus-workspace-previous`
+都接受 `skip-animation=true`；IPC 同名可选布尔字段（缺省 false），config 用 knuffel property，
+`Monitor::activate_workspace_maybe_animated` 以 `Animation { off: true, .. }` 跳过切换动画。
+行为测试 `instant_workspace_switch_does_not_start_an_animation`：即时切换一次 advance 即清除
+`workspace_switch` 并落在目标索引；动画路径仍从旧位置起步。
 
 ### Task 5: 工作区内移动 `--focus`（`a855fd51`）
 

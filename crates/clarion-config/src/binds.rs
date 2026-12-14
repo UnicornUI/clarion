@@ -379,14 +379,17 @@ pub enum Action {
     #[knuffel(skip)]
     CenterWindowById(u64),
     CenterVisibleColumns,
-    FocusWorkspaceDown,
+    FocusWorkspaceDown(#[knuffel(property(name = "skip-animation"), default)] bool),
     #[knuffel(skip)]
     FocusWorkspaceDownUnderMouse,
-    FocusWorkspaceUp,
+    FocusWorkspaceUp(#[knuffel(property(name = "skip-animation"), default)] bool),
     #[knuffel(skip)]
     FocusWorkspaceUpUnderMouse,
-    FocusWorkspace(#[knuffel(argument)] WorkspaceReference),
-    FocusWorkspacePrevious,
+    FocusWorkspace(
+        #[knuffel(argument)] WorkspaceReference,
+        #[knuffel(property(name = "skip-animation"), default)] bool,
+    ),
+    FocusWorkspacePrevious(#[knuffel(property(name = "skip-animation"), default)] bool),
     MoveWindowToWorkspaceDown(#[knuffel(property(name = "focus"), default = true)] bool),
     MoveWindowToWorkspaceUp(#[knuffel(property(name = "focus"), default = true)] bool),
     MoveWindowToWorkspace(
@@ -783,12 +786,19 @@ impl From<clarion_ipc::Action> for Action {
             clarion_ipc::Action::CenterWindow { id: None } => Self::CenterWindow,
             clarion_ipc::Action::CenterWindow { id: Some(id) } => Self::CenterWindowById(id),
             clarion_ipc::Action::CenterVisibleColumns {} => Self::CenterVisibleColumns,
-            clarion_ipc::Action::FocusWorkspaceDown {} => Self::FocusWorkspaceDown,
-            clarion_ipc::Action::FocusWorkspaceUp {} => Self::FocusWorkspaceUp,
-            clarion_ipc::Action::FocusWorkspace { reference } => {
-                Self::FocusWorkspace(WorkspaceReference::from(reference))
+            clarion_ipc::Action::FocusWorkspaceDown { skip_animation } => {
+                Self::FocusWorkspaceDown(skip_animation)
             }
-            clarion_ipc::Action::FocusWorkspacePrevious {} => Self::FocusWorkspacePrevious,
+            clarion_ipc::Action::FocusWorkspaceUp { skip_animation } => {
+                Self::FocusWorkspaceUp(skip_animation)
+            }
+            clarion_ipc::Action::FocusWorkspace {
+                reference,
+                skip_animation,
+            } => Self::FocusWorkspace(WorkspaceReference::from(reference), skip_animation),
+            clarion_ipc::Action::FocusWorkspacePrevious { skip_animation } => {
+                Self::FocusWorkspacePrevious(skip_animation)
+            }
             clarion_ipc::Action::MoveWindowToWorkspaceDown { focus } => {
                 Self::MoveWindowToWorkspaceDown(focus)
             }

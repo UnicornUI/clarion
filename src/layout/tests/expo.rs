@@ -460,7 +460,7 @@ fn closing_expo_retargets_workspace_switches_without_a_geometry_jump() {
         };
         let incoming_progress = closing.value();
         let incoming_velocity = closing.velocity();
-        layout.switch_workspace(2);
+        layout.switch_workspace(2, true);
         let selected = layout.active_workspace().unwrap().id();
         layout.advance_animations();
         assert_eq!(rects(&layout), before, "scale={scale}");

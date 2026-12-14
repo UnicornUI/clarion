@@ -76,7 +76,7 @@ fn cube_projection_forces_two_complete_face_sources_without_changing_2d_culling(
     ] {
         for scale in [1., 1.25, 1.5, 2.] {
             let mut layout = cube_layout(scale, mode);
-            layout.switch_workspace(1);
+            layout.switch_workspace(1, true);
             let now = layout.clock.now_unadjusted();
             layout.clock.set_unadjusted(now + Duration::from_millis(1));
             layout.advance_animations();
@@ -431,7 +431,7 @@ fn cube_production_scene_pixels_privacy_exit_and_renderer_epoch_match_gles() {
                 .unwrap()
             }};
         }
-        layout.switch_workspace(1);
+        layout.switch_workspace(1, true);
         let start = layout.clock.now_unadjusted();
         for millis in [1, 400, 600] {
             layout

@@ -162,6 +162,35 @@ fn idle_drag_workspace_gesture_only_schedules_its_internal_animation() {
 }
 
 #[test]
+fn instant_workspace_switch_does_not_start_an_animation() {
+    // Keep a window on the first workspace so it is not cleaned up as empty.
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+    ]);
+    layout.active_monitor().unwrap().add_workspace_bottom();
+
+    layout.switch_workspace(1, false);
+    assert_eq!(layout.active_monitor_ref().unwrap().active_workspace_idx(), 1);
+
+    // A disabled switch is already done, so a single advance clears it and lands
+    // the render position on the destination workspace.
+    Op::CompleteAnimations.apply(&mut layout);
+    let monitor = layout.active_monitor_ref().unwrap();
+    assert!(monitor.workspace_switch.is_none());
+    assert_eq!(monitor.workspace_render_idx(), 1.);
+
+    // The animated path still starts from the previous workspace position.
+    layout.switch_workspace(0, true);
+    let monitor = layout.active_monitor_ref().unwrap();
+    assert_eq!(monitor.active_workspace_idx(), 0);
+    assert!(monitor.workspace_switch.is_some());
+    assert_eq!(monitor.workspace_render_idx(), 1.);
+}
+
+#[test]
 fn idle_drag_view_gesture_only_schedules_its_internal_animation() {
     let mut options = Options::default();
     options.layout.auto_stack_new_windows = false;

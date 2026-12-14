@@ -585,7 +585,7 @@ fn minimizing_last_window_keeps_workspace_and_ipc_identity_and_can_close_hidden(
         assert!(layout.tile_pos_in_workspace_view.is_none());
     });
     assert_eq!(ids, vec![(w.id, Some(ws_id), true)]);
-    f.clarion().layout.switch_workspace(1);
+    f.clarion().layout.switch_workspace(1, true);
     f.clarion_complete_animations();
     assert!(f.clarion().layout.find_workspace_by_id(ws_id).is_some());
     f.clarion_state()

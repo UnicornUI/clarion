@@ -687,7 +687,7 @@ impl ExtWorkspaceHandler for State {
             if let Some(output) = output {
                 self.clarion.layout.focus_output(&output);
             }
-            self.clarion.layout.switch_workspace(index);
+            self.clarion.layout.switch_workspace(index, true);
             // No mouse warp: assuming the layer-shell bar workspaces use-case.
 
             // FIXME: granular

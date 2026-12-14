@@ -123,7 +123,7 @@ impl Layout {
                 });
         }
         for workspace in 0..3 {
-            rv.layout.switch_workspace(workspace);
+            rv.layout.switch_workspace(workspace, true);
             for id in workspace * 2..workspace * 2 + 2 {
                 rv.add_window(TestWindow::freeform(id), Some(PresetSize::Proportion(0.4)));
             }
@@ -183,10 +183,10 @@ impl Layout {
                 });
         }
         for idx in 0..3 {
-            rv.layout.switch_workspace(idx);
+            rv.layout.switch_workspace(idx, true);
             rv.add_window(TestWindow::freeform(idx), Some(PresetSize::Proportion(0.6)));
         }
-        rv.layout.switch_workspace(0);
+        rv.layout.switch_workspace(0, true);
         rv.add_step(500, |l| l.layout.toggle_expo());
         rv.add_step(1500, |l| {
             let mon = l.layout.monitors().next().unwrap();
@@ -283,7 +283,7 @@ impl Layout {
     pub fn workspace_cube(args: Args) -> Self {
         let mut rv = Self::new(args);
         rv.add_window(TestWindow::freeform(0), Some(PresetSize::Proportion(0.6)));
-        rv.add_step(500, |layout| layout.layout.switch_workspace_down());
+        rv.add_step(500, |layout| layout.layout.switch_workspace_down(true));
         rv
     }
 

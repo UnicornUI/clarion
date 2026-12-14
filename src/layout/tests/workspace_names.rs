@@ -32,7 +32,7 @@ fn name_accessor_borrows_the_single_core_string_and_lookup_uses_stable_identity(
         assert_eq!(&*borrowed, "Editor");
     }
     assert_eq!(layout.find_workspace_by_name("EDITOR").unwrap().1.id(), id);
-    layout.switch_workspace(0);
+    layout.switch_workspace(0, true);
     let other = layout.active_workspace().unwrap().id();
     assert_ne!(other, id);
     layout.set_workspace_name("editor".into(), None);

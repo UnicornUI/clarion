@@ -1948,7 +1948,7 @@ impl<W: LayoutElement> Layout<W> {
                                     == workspace_idx as f64
                                     || mon.workspace_gesture_value().ceil()
                                         == workspace_idx as f64 => {}
-                            _ => mon.switch_workspace(workspace_idx),
+                            _ => mon.switch_workspace(workspace_idx, true),
                         }
 
                         return;
@@ -1985,7 +1985,7 @@ impl<W: LayoutElement> Layout<W> {
                                     == workspace_idx as f64
                                     || mon.workspace_gesture_value().ceil()
                                         == workspace_idx as f64 => {}
-                            _ => mon.switch_workspace(workspace_idx),
+                            _ => mon.switch_workspace(workspace_idx, true),
                         }
 
                         return;
@@ -2714,48 +2714,48 @@ impl<W: LayoutElement> Layout<W> {
         })
     }
 
-    pub fn switch_workspace_up(&mut self) {
+    pub fn switch_workspace_up(&mut self, animate: bool) {
         self.with_desktop_transition(|this| {
             let Some(monitor) = this.active_monitor() else {
                 return;
             };
-            monitor.switch_workspace_up();
+            monitor.switch_workspace_up(animate);
         })
     }
 
-    pub fn switch_workspace_down(&mut self) {
+    pub fn switch_workspace_down(&mut self, animate: bool) {
         self.with_desktop_transition(|this| {
             let Some(monitor) = this.active_monitor() else {
                 return;
             };
-            monitor.switch_workspace_down();
+            monitor.switch_workspace_down(animate);
         })
     }
 
-    pub fn switch_workspace(&mut self, idx: usize) {
+    pub fn switch_workspace(&mut self, idx: usize, animate: bool) {
         self.with_desktop_transition(|this| {
             let Some(monitor) = this.active_monitor() else {
                 return;
             };
-            monitor.switch_workspace(idx);
+            monitor.switch_workspace(idx, animate);
         })
     }
 
-    pub fn switch_workspace_auto_back_and_forth(&mut self, idx: usize) {
+    pub fn switch_workspace_auto_back_and_forth(&mut self, idx: usize, animate: bool) {
         self.with_desktop_transition(|this| {
             let Some(monitor) = this.active_monitor() else {
                 return;
             };
-            monitor.switch_workspace_auto_back_and_forth(idx);
+            monitor.switch_workspace_auto_back_and_forth(idx, animate);
         })
     }
 
-    pub fn switch_workspace_previous(&mut self) {
+    pub fn switch_workspace_previous(&mut self, animate: bool) {
         self.with_desktop_transition(|this| {
             let Some(monitor) = this.active_monitor() else {
                 return;
             };
-            monitor.switch_workspace_previous();
+            monitor.switch_workspace_previous(animate);
         })
     }
 
@@ -6263,7 +6263,7 @@ impl<W: LayoutElement> Layout<W> {
                 if let Some((idx, ws)) = this.find_workspace_by_id(initial) {
                     if let Some(output) = ws.current_output().cloned() {
                         this.focus_output(&output);
-                        this.switch_workspace(idx);
+                        this.switch_workspace(idx, true);
                     }
                 }
             }
@@ -6387,11 +6387,11 @@ impl<W: LayoutElement> Layout<W> {
                     if let Some(out) = ws.current_output().cloned() {
                         self.focus_output(&out);
                     }
-                    self.switch_workspace(idx);
+                    self.switch_workspace(idx, true);
                     return;
                 }
             }
-            self.switch_workspace_previous();
+            self.switch_workspace_previous(true);
         } else {
             let space = self
                 .active_workspace()
@@ -6400,7 +6400,7 @@ impl<W: LayoutElement> Layout<W> {
                 .borrow_mut()
                 .apply(clarion_core::CoreEvent::RememberScratchpadReturn { space });
             let (scratch_idx, _) = self.ensure_scratchpad_workspace();
-            self.switch_workspace(scratch_idx);
+            self.switch_workspace(scratch_idx, true);
         }
     }
 
@@ -6420,7 +6420,7 @@ impl<W: LayoutElement> Layout<W> {
                 // Move the scratchpad's active window before changing output focus.
                 self.move_to_output(None, &out, Some(idx), ActivateWindow::Smart);
                 self.focus_output(&out);
-                self.switch_workspace(idx);
+                self.switch_workspace(idx, true);
             } else {
                 let target_idx = self
                     .active_monitor()
@@ -6428,7 +6428,7 @@ impl<W: LayoutElement> Layout<W> {
                     .unwrap_or(0);
 
                 self.move_to_workspace(None, target_idx, ActivateWindow::Smart);
-                self.switch_workspace(target_idx);
+                self.switch_workspace(target_idx, true);
             }
         } else {
             let space = self
@@ -6700,7 +6700,7 @@ impl<W: LayoutElement> Layout<W> {
                 if let Some((idx, ws)) = this.find_workspace_by_id(initial) {
                     if let Some(output) = ws.current_output().cloned() {
                         this.focus_output(&output);
-                        this.switch_workspace(idx);
+                        this.switch_workspace(idx, true);
                     }
                 }
             }

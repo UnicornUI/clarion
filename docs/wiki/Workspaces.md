@@ -4,6 +4,14 @@ Clarion has dynamic workspaces that can move between monitors.
 
 Each monitor contains an independent set of workspaces arranged vertically.
 You can switch between workspaces on a monitor with `focus-workspace-down` and `focus-workspace-up`.
+Set `skip-animation=true` on any of the `focus-workspace*` actions to switch instantly:
+
+```kdl
+binds {
+    Mod+Page_Down { focus-workspace-down; }
+    Mod+Shift+Page_Down { focus-workspace-down skip-animation=true; }
+}
+```
 Empty workspaces "in the middle" automatically disappear when you switch away from them.
 
 There's always one empty workspace at the end (at the bottom) of every monitor.

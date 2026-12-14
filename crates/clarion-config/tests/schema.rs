@@ -215,14 +215,30 @@ fn public_catalog_preserves_previous_editor_contract() {
                 .iter()
                 .filter(|name| {
                     **name != "minimize-window"
-                        && **name != "focus-window-previous"
+                        && !matches!(
+                            **name,
+                            "focus-window-previous"
+                                | "focus-workspace-down"
+                                | "focus-workspace-up"
+                                | "focus-workspace-previous"
+                        )
                         && !ADDED_ACTION_FIELDS.contains(name)
                 })
                 .collect();
             let previous_variants: Vec<_> = previous
                 .variants
                 .iter()
-                .filter(|name| **name != "focus-window-previous")
+                // These were plain variants before gaining properties, so they are
+                // no longer listed as bare variants in the generated catalog.
+                .filter(|name| {
+                    !matches!(
+                        **name,
+                        "focus-window-previous"
+                            | "focus-workspace-down"
+                            | "focus-workspace-up"
+                            | "focus-workspace-previous"
+                    )
+                })
                 .collect();
             assert_eq!(variants, previous_variants);
             assert_eq!(
@@ -556,6 +572,39 @@ fn public_catalog_preserves_previous_editor_contract() {
                 .fields
                 .iter()
                 .filter(|field| field.name != "stage-manager")
+                .collect();
+            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
+            assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "binds"
+            && matches!(
+                actual.name,
+                "Action::FocusWorkspaceDown"
+                    | "Action::FocusWorkspaceUp"
+                    | "Action::FocusWorkspace"
+                    | "Action::FocusWorkspacePrevious"
+            )
+        {
+            let skip: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name == "skip-animation")
+                .copied()
+                .collect();
+            assert_eq!(
+                skip,
+                [FieldSpec {
+                    name: "skip-animation",
+                    ty: "bool",
+                    kind: "property",
+                    scalar: true,
+                    repeated: false,
+                    optional: true,
+                }]
+            );
+            let existing: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name != "skip-animation")
                 .collect();
             assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
             assert_eq!(actual.variants, previous.variants);

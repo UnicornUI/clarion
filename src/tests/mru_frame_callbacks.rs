@@ -252,7 +252,7 @@ fn faded_mru_preview_receives_real_frame_callback_on_same_or_other_output() {
         let (mut f, client, surface, server) = setup(home);
         let output = f.clarion_output(1);
         // The window is not in the final frame directly; only its preview is.
-        f.clarion().layout.switch_workspace_down();
+        f.clarion().layout.switch_workspace_down(true);
         f.clarion_complete_animations();
         // Drain activation/configure changes, whose one-shot callback allowance
         // intentionally bypasses visibility and is unrelated to this regression.

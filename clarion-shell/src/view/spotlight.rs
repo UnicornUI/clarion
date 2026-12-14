@@ -412,9 +412,15 @@ fn core_action(id: &str) -> Option<clarion_ipc::Action> {
         "column.center-visible" => Ipc::CenterVisibleColumns {},
         // Workspaces. Moving a window or column follows the focus, the way a
         // keyboard gesture would.
-        "workspace.focus-down" => Ipc::FocusWorkspaceDown {},
-        "workspace.focus-up" => Ipc::FocusWorkspaceUp {},
-        "workspace.focus-previous" => Ipc::FocusWorkspacePrevious {},
+        "workspace.focus-down" => Ipc::FocusWorkspaceDown {
+            skip_animation: false,
+        },
+        "workspace.focus-up" => Ipc::FocusWorkspaceUp {
+            skip_animation: false,
+        },
+        "workspace.focus-previous" => Ipc::FocusWorkspacePrevious {
+            skip_animation: false,
+        },
         "workspace.move-down" => Ipc::MoveWorkspaceDown {},
         "workspace.move-up" => Ipc::MoveWorkspaceUp {},
         "workspace.window-down" => Ipc::MoveWindowToWorkspaceDown { focus: true },
