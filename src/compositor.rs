@@ -89,7 +89,7 @@ use smithay::wayland::image_capture_source::{
     ImageCaptureSource, ImageCaptureSourceState, OutputCaptureSourceState,
 };
 use smithay::wayland::image_copy_capture::{CaptureFailureReason, Frame, ImageCopyCaptureState};
-use smithay::wayland::input_method::InputMethodManagerState;
+use smithay::wayland::input_method::{InputMethodManagerState, InputMethodSeat};
 use smithay::wayland::keyboard_shortcuts_inhibit::{
     KeyboardShortcutsInhibitState, KeyboardShortcutsInhibitor,
 };
@@ -4368,6 +4368,59 @@ impl Clarion {
         if self.exit_confirm_dialog.is_open() {
             return rv;
         } else if self.is_locked() {
+            // Some layer surfaces are shown on the lock screen, e.g. the input method's
+            // on-screen keyboard. They are hit-tested before the lock surface.
+            if let Some(client) = self.seat.input_method().client() {
+                let layers = layer_map_for_output(output);
+                let im_layer_under = |layer, popup| {
+                    layers.layers_on(layer).rev().find_map(|layer_surface| {
+                        let mapped = self.mapped_layer_surfaces.get(layer_surface)?;
+                        if mapped.surface().wl_surface().client().as_ref() != Some(&client) {
+                            return None;
+                        }
+                        if mapped.place_within_backdrop() {
+                            return None;
+                        }
+
+                        let mut layer_pos_within_output = layers
+                            .layer_geometry(layer_surface)
+                            .unwrap()
+                            .loc
+                            .to_f64();
+                        layer_pos_within_output += mapped.bob_offset();
+
+                        let surface_type = if popup {
+                            WindowSurfaceType::POPUP
+                        } else {
+                            WindowSurfaceType::TOPLEVEL
+                        } | WindowSurfaceType::SUBSURFACE;
+
+                        layer_surface
+                            .surface_under(pos_within_output - layer_pos_within_output, surface_type)
+                            .map(|(surface, pos_within_layer)| {
+                                (
+                                    (
+                                        surface,
+                                        pos_within_layer.to_f64()
+                                            + layer_pos_within_output
+                                            + output_pos_in_global_space.to_f64(),
+                                    ),
+                                    layer_surface.clone(),
+                                )
+                            })
+                    })
+                };
+                let hit = im_layer_under(Layer::Overlay, true)
+                    .or_else(|| im_layer_under(Layer::Overlay, false))
+                    .or_else(|| im_layer_under(Layer::Top, true))
+                    .or_else(|| im_layer_under(Layer::Top, false));
+                if let Some((surface, layer)) = hit {
+                    rv.surface = Some(surface);
+                    rv.layer = Some(layer);
+                    return rv;
+                }
+            }
+
             let Some(state) = self.output_state.get(output) else {
                 return rv;
             };
@@ -5593,6 +5646,12 @@ impl Clarion {
             mapped_windows: &self.layout,
             layers: crate::scene::SceneLayers {
                 mapped: &self.mapped_layer_surfaces,
+                // On the lock screen only the input method's own layers are shown and hit-tested.
+                lock_screen_client: if self.is_locked() {
+                    self.seat.input_method().client()
+                } else {
+                    None
+                },
             },
             effects: crate::scene::OutputEffects {
                 backdrop_buffer: &state.backdrop_buffer,
@@ -5669,6 +5728,7 @@ impl Clarion {
     pub fn fill_xray_elements(&self, ctx: RenderCtx<GlesRenderer>, output: &Output) {
         crate::scene::SceneLayers {
             mapped: &self.mapped_layer_surfaces,
+            lock_screen_client: None,
         }
         .fill_xray_elements(output, &self.output_state[output].xray, ctx);
     }
@@ -5680,6 +5740,7 @@ impl Clarion {
     ) {
         crate::scene::SceneLayers {
             mapped: &self.mapped_layer_surfaces,
+            lock_screen_client: None,
         }
         .fill_xray_elements(output, &self.output_state[output].xray, ctx);
     }
@@ -5691,6 +5752,7 @@ impl Clarion {
     pub fn has_blocked_out_background_layers(&self, output: &Output) -> bool {
         crate::scene::SceneLayers {
             mapped: &self.mapped_layer_surfaces,
+            lock_screen_client: None,
         }
         .has_blocked_background(output)
     }

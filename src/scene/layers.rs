@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 
 use smithay::desktop::{layer_map_for_output, LayerMap, LayerSurface};
+use smithay::reexports::wayland_server::Resource as _;
 use smithay::output::Output;
 use smithay::utils::{Logical, Rectangle};
 use smithay::wayland::shell::wlr_layer::Layer;
@@ -12,8 +13,24 @@ use crate::render_helpers::renderer::ClarionRenderer;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
 
+/// Whether a layer surface may be rendered while the session is locked.
+///
+/// Without a lock-screen client (unlocked, or no input method), every layer is eligible.
+/// When the input method owns a client, only that client's layers are shown.
+pub(crate) fn layer_visible_while_locked(
+    lock_screen_client: Option<&smithay::reexports::wayland_server::Client>,
+    layer_client: Option<&smithay::reexports::wayland_server::Client>,
+) -> bool {
+    match lock_screen_client {
+        None => true,
+        Some(lock_client) => layer_client == Some(lock_client),
+    }
+}
+
 pub(crate) struct SceneLayers<'a> {
     pub mapped: &'a HashMap<LayerSurface, MappedLayer>,
+    /// While locked, only render layer surfaces from this client (the input method).
+    pub lock_screen_client: Option<smithay::reexports::wayland_server::Client>,
 }
 
 impl SceneLayers<'_> {
@@ -36,6 +53,13 @@ impl SceneLayers<'_> {
             let mapped = self.mapped.get(surface)?;
 
             if for_backdrop != mapped.place_within_backdrop() {
+                return None;
+            }
+
+            if !layer_visible_while_locked(
+                self.lock_screen_client.as_ref(),
+                mapped.surface().wl_surface().client().as_ref(),
+            ) {
                 return None;
             }
 

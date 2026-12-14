@@ -38,7 +38,7 @@ pub use elements::{
     OutputRenderElements, PointerRenderElements, WindowImageCopyCaptureRenderElement,
     WindowScreenshotRenderElement,
 };
-pub(crate) use layers::SceneLayers;
+pub(crate) use layers::{layer_visible_while_locked, SceneLayers};
 pub(crate) use pointer::{SceneDndIcon, ScenePointer};
 use smithay::backend::renderer::element::utils::{
     Relocate, RelocateRenderElement, RescaleRenderElement,
@@ -218,6 +218,7 @@ impl OutputScene<'_> {
             pointer: include_pointer && self.pointer.visible,
             screen_transition: self.transitions_allowed && state.screen_transition.is_some(),
             locked: self.locked,
+            lock_screen_layers: self.layers.lock_screen_client.is_some(),
             screenshot_ui: self.ui.screenshot.is_open(),
             desktop_above_top: mon.is_some_and(|mon| mon.desktop_above_top()),
             stage: mon.is_some_and(|mon| mon.stage()),

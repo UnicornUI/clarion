@@ -22,6 +22,7 @@ mod gtk_shell;
 mod hot_corners;
 mod image_copy_capture;
 mod layer_shell;
+mod lock_screen_layers;
 mod minimized;
 mod mode_transitions;
 mod mru_frame_callbacks;

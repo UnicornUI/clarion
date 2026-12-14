@@ -8,6 +8,8 @@ pub struct SceneInputs {
     pub pointer: bool,
     pub screen_transition: bool,
     pub locked: bool,
+    /// Show the input method's layer surfaces on the lock screen (e.g. an on-screen keyboard).
+    pub lock_screen_layers: bool,
     pub screenshot_ui: bool,
     pub desktop_above_top: bool,
     pub stage: bool,
@@ -23,6 +25,7 @@ impl Default for SceneInputs {
             pointer: false,
             screen_transition: false,
             locked: false,
+            lock_screen_layers: false,
             screenshot_ui: false,
             desktop_above_top: false,
             stage: false,
@@ -89,6 +92,11 @@ impl ScenePlan {
         plan.push(ExitDialog);
         plan.push(ConfigNotification);
         if inputs.locked {
+            if inputs.lock_screen_layers {
+                // Only the input method's own layers are rendered by these passes while locked.
+                plan.push(OverlayLayer);
+                plan.push(TopLayer);
+            }
             plan.push(LockSurface);
             plan.push(LockBackdrop);
             return plan;
@@ -174,6 +182,7 @@ mod tests {
                 overview_backdrop: flags & 32 != 0,
                 explicit_backdrop_wallpaper: flags & 64 != 0,
                 stage_rail: flags & 512 != 0,
+                lock_screen_layers: flags & 128 != 0,
             });
             assert!(plan.passes().iter().all(|p| matches!(
                 p,
@@ -182,8 +191,20 @@ mod tests {
                     | ScenePass::ConfigNotification
                     | ScenePass::LockSurface
                     | ScenePass::LockBackdrop
+                    | ScenePass::OverlayLayer
+                    | ScenePass::TopLayer
             )));
             assert_eq!(plan.passes().last(), Some(&ScenePass::LockBackdrop));
+
+            // The input method layers draw below the lock surface, which stays below the backdrop.
+            let index = |pass| plan.passes().iter().position(|p| *p == pass);
+            if flags & 128 != 0 {
+                assert_eq!(index(ScenePass::OverlayLayer), index(ScenePass::TopLayer).map(|i| i - 1));
+                assert_eq!(index(ScenePass::TopLayer), index(ScenePass::LockSurface).map(|i| i - 1));
+            } else {
+                assert!(index(ScenePass::OverlayLayer).is_none());
+                assert!(index(ScenePass::TopLayer).is_none());
+            }
         }
     }
 
@@ -266,6 +287,7 @@ mod tests {
                 overview_backdrop: flags & 64 != 0,
                 explicit_backdrop_wallpaper: flags & 128 != 0,
                 stage_rail: flags & 512 != 0,
+                lock_screen_layers: flags & 4 != 0 && flags & 1 != 0,
             });
             let passes = plan.passes();
             assert!(passes.len() <= 32);
