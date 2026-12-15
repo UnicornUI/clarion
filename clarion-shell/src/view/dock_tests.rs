@@ -1785,6 +1785,32 @@ fn hovering_a_tile_reveals_its_name_and_leaving_hides_it(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn an_open_dock_popup_clears_the_hover_tooltip(cx: &mut TestAppContext) {
+    let mut fixture = Fixture::new(cx, false);
+    fixture.view.update(&mut fixture.visual, |view, cx| {
+        view.dock_motion.tooltip_name = Some(APP_ID.to_owned());
+        cx.notify();
+    });
+    fixture.visual.update(|window, _| window.refresh());
+    fixture.visual.run_until_parked();
+    assert!(fixture.visual.debug_bounds("dock-tooltip").is_some());
+
+    // Any Dock popup (the right-click menu, a folder/overflow/trash menu or a
+    // hover preview) is mutually exclusive with the tooltip.
+    fixture.host.update(cx, |host, cx| {
+        host.handle(Action::Panel(Panel::Dock(APP_ID.into())), cx)
+    });
+    fixture.visual.run_until_parked();
+    fixture.visual.update(|window, _| window.refresh());
+    fixture.visual.run_until_parked();
+    fixture.view.read_with(&fixture.visual, |view, _| {
+        assert!(view.dock_motion.tooltip_name.is_none());
+        assert!(view.dock_motion.tooltip_armed.is_none());
+    });
+    assert!(fixture.visual.debug_bounds("dock-tooltip").is_none());
+}
+
+#[gpui::test]
 fn the_drag_leaves_a_shadowed_placeholder_and_lifts_the_icon(cx: &mut TestAppContext) {
     let mut fixture = Fixture::with_apps(cx, false, &[APP_A, APP_B, APP_C]);
     let a = fixture

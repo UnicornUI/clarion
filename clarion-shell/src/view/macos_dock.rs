@@ -2,11 +2,10 @@
 //! Floating macOS Dock. The shadow canvas is outside the tray's layout budget.
 use super::dock_folder::FolderEntryDrag;
 use super::*;
+use crate::app::panels::{Arrow, ArrowEdge, DOCK_ARROW};
 
 /// Hover tooltip text size.
 const TOOLTIP_TEXT_SIZE: f32 = 13.;
-/// Inner horizontal padding of the hover tooltip.
-const TOOLTIP_PAD: f32 = 10.;
 /// The shortest and longest hover tooltip, in logical pixels. The label grows
 /// with the application name between these bounds.
 const TOOLTIP_MIN_W: f32 = 64.;
@@ -18,10 +17,12 @@ pub(super) const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_
 /// suppress the tooltip entirely, so the preview is the only hover result;
 /// the rest also leaves a quick secondary click to the Dock.
 pub(super) const PREVIEW_DELAY: std::time::Duration = std::time::Duration::from_millis(600);
+/// Horizontal padding of the tooltip text inside the shared popup body.
+const TOOLTIP_PAD: f32 = 14.;
 /// The gap between the hovered tile and its label. Magnification lifts and
 /// widens the icon, so the label clears the enlarged tile rather than touching
 /// its resting edge.
-const TOOLTIP_GAP: f32 = 14.;
+const TOOLTIP_GAP: f32 = 6.;
 
 /// A hover preview owns the pointer on exactly one output. Every other Dock
 /// keeps its own resting hover state instead of magnifying the same app.
@@ -1820,13 +1821,13 @@ impl ShellView {
                 let (ph_x, ph_y) = if !vertical {
                     (
                         slot.origin_main,
-                        metrics.cross_padding + metrics.inset - slot.lift + slide,
+                        metrics.cross_padding + metrics.inset - slot.lift + frame.slide,
                     )
                 } else if left {
                     (metrics.inset - slide, slot.origin_main)
                 } else {
                     (
-                        metrics.cross_padding + metrics.inset - slot.lift + slide,
+                        metrics.cross_padding + metrics.inset - slot.lift + frame.slide,
                         slot.origin_main,
                     )
                 };
@@ -1874,13 +1875,13 @@ impl ShellView {
                         let (x, y) = if !vertical {
                             (
                                 slot.origin_main,
-                                metrics.cross_padding + metrics.inset - slot.lift + slide,
+                                metrics.cross_padding + metrics.inset - slot.lift + frame.slide,
                             )
                         } else if left {
                             (metrics.inset - slide, slot.origin_main)
                         } else {
                             (
-                                metrics.cross_padding + metrics.inset - slot.lift + slide,
+                                metrics.cross_padding + metrics.inset - slot.lift + frame.slide,
                                 slot.origin_main,
                             )
                         };
@@ -1910,13 +1911,13 @@ impl ShellView {
                     let (ph_x, ph_y) = if !vertical {
                         (
                             slot.origin_main,
-                            metrics.cross_padding + metrics.inset - slot.lift + slide,
+                            metrics.cross_padding + metrics.inset - slot.lift + frame.slide,
                         )
                     } else if left {
                         (metrics.inset - slide, slot.origin_main)
                     } else {
                         (
-                            metrics.cross_padding + metrics.inset - slot.lift + slide,
+                            metrics.cross_padding + metrics.inset - slot.lift + frame.slide,
                             slot.origin_main,
                         )
                     };
@@ -2858,7 +2859,100 @@ impl ShellView {
                 r.size,
             )
         };
-        let glass = if p.frosted() {
+        // The hover label waits out `TOOLTIP_DELAY` before it appears. While it
+        // is armed keep asking for frames so the delay elapses even if the
+        // pointer stops moving.
+        let now = frame.now;
+        let mut active = frame.active;
+        active |= self.dock_motion.tick_tooltip(now);
+        if self.state.panel.is_some() {
+            // A right-click/left-click Dock popup, a folder/overflow/trash
+            // menu or a hover preview owns the pointer. The tooltip must not
+            // coexist with it, and must not pop back when that popup closes.
+            self.dock_motion.hover_tooltip(None, now);
+        }
+        let tooltip_slot = frame
+            .slots
+            .iter()
+            .min_by(|a, b| {
+                let a = a.origin_main + a.size / 2.;
+                let b = b.origin_main + b.size / 2.;
+                (a - frame.pointer.value)
+                    .abs()
+                    .total_cmp(&(b - frame.pointer.value).abs())
+            })
+            .copied();
+        let tooltip_meta = if self.state.panel.is_some() {
+            None
+        } else {
+            self.dock_motion.tooltip_name.clone().and_then(|name| {
+                // The tooltip follows the live magnified tile: its centre comes
+                // from the hovered slot, and the facing edge includes the lift, so
+                // the card/arrow moves with the icon instead of staying on the
+                // resting tray edge.
+                let slot = tooltip_slot?;
+                let viewport = window.viewport_size();
+                let viewport_w = f32::from(viewport.width);
+                let viewport_h = f32::from(viewport.height);
+                let text = crate::view::measure_label(&name, TOOLTIP_TEXT_SIZE, window);
+                let body_width = text + TOOLTIP_PAD * 2. + 1.;
+                let body_height = 30.;
+                let (edge, width, height) = if !vertical {
+                    (
+                        ArrowEdge::Bottom,
+                        (body_width + 1.).clamp(TOOLTIP_MIN_W, TOOLTIP_MAX_W),
+                        body_height + DOCK_ARROW + 1.,
+                    )
+                } else if left {
+                    (
+                        ArrowEdge::Left,
+                        (body_width + DOCK_ARROW + 1.).clamp(TOOLTIP_MIN_W, TOOLTIP_MAX_W),
+                        body_height + 1.,
+                    )
+                } else {
+                    (
+                        ArrowEdge::Right,
+                        (body_width + DOCK_ARROW + 1.).clamp(TOOLTIP_MIN_W, TOOLTIP_MAX_W),
+                        body_height + 1.,
+                    )
+                };
+                let center = slot.origin_main + slot.size / 2.;
+                let (tooltip_x, tooltip_y) = if !vertical {
+                    (
+                        (center - width / 2.).clamp(2., (viewport_w - width - 2.).max(2.)),
+                        (metrics.cross_padding + metrics.inset - slot.lift + frame.slide
+                            - height
+                            - TOOLTIP_GAP)
+                            .clamp(2., (viewport_h - height - 2.).max(2.)),
+                    )
+                } else if left {
+                    (
+                        (metrics.inset - frame.slide + slot.size + TOOLTIP_GAP)
+                            .min((viewport_w - width - 2.).max(2.)),
+                        (center - height / 2.).clamp(2., (viewport_h - height - 2.).max(2.)),
+                    )
+                } else {
+                    (
+                        (metrics.cross_padding + metrics.inset - slot.lift + frame.slide
+                            - width
+                            - TOOLTIP_GAP)
+                            .max(2.),
+                        (center - height / 2.).clamp(2., (viewport_h - height - 2.).max(2.)),
+                    )
+                };
+                let (bx, by, bw, bh) = super::popup_body(edge, width, height);
+                let arrow = Arrow {
+                    edge,
+                    offset: if !vertical {
+                        center - (tooltip_x + bx)
+                    } else {
+                        center - (tooltip_y + by)
+                    },
+                };
+                Some((name, width, height, tooltip_x, tooltip_y, arrow, (bx, by, bw, bh)))
+            })
+        };
+        let mut glass = if p.frosted() {
             quantize(frame.tray_regions.clone())
                 .into_iter()
                 .map(shift)
@@ -2866,13 +2960,27 @@ impl ShellView {
         } else {
             Vec::new()
         };
+        // The tooltip now uses the same popup card and pointer tail as the
+        // hover preview. Add the whole rounded body + wedge to this surface's
+        // glass region so the frost follows the same outline.
+        if p.frosted() {
+            if let Some((_, width, height, tooltip_x, tooltip_y, arrow, _)) = &tooltip_meta {
+                let tooltip_rect = Bounds::new(
+                    point(px(*tooltip_x), px(*tooltip_y)),
+                    size(px(*width), px(*height)),
+                );
+                glass.extend(
+                    super::popup_region(
+                        Some(*arrow),
+                        tooltip_rect,
+                        crate::app::panels::DOCK_MENU_RADIUS,
+                    )
+                    .into_iter()
+                    .map(shift),
+                );
+            }
+        }
         let regions: Vec<Bounds<Pixels>> = quantize(regions).into_iter().map(shift).collect();
-        // The hover label waits out `TOOLTIP_DELAY` before it appears. While it
-        // is armed keep asking for frames so the delay elapses even if the
-        // pointer stops moving.
-        let now = frame.now;
-        let mut active = frame.active;
-        active |= self.dock_motion.tick_tooltip(now);
         let dragging = cx.has_active_drag()
             || self.dock_motion.drag.is_some()
             || self.dock_motion.folder_drag.is_some();
@@ -2978,70 +3086,36 @@ impl ShellView {
                         ),
                     )),
             );
-        let tooltip = self.dock_motion.tooltip_name.clone().map(|name| {
-            // Size the label to the application name so the container grows with
-            // it, and place it next to the hovered tile on the side away from the
-            // screen edge.
-            let size = metrics.icon_size;
-            let viewport = window.viewport_size();
-            let viewport_w = f32::from(viewport.width);
-            let viewport_h = f32::from(viewport.height);
-            // A resting minimum keeps short names from looking cramped; a ceiling
-            // keeps a long name from spanning the output.
-            let text = crate::view::measure_label(&name, TOOLTIP_TEXT_SIZE, window);
-            let width = (text + TOOLTIP_PAD * 2.).clamp(TOOLTIP_MIN_W, TOOLTIP_MAX_W);
-            let height = 26.;
-            let center = frame.pointer.value.clamp(
-                metrics.main_padding + size / 2.,
-                (metrics.main_padding + metrics.length - size / 2.)
-                    .max(metrics.main_padding + size / 2.),
-            );
-            let (tooltip_x, tooltip_y) = if !vertical {
-                (
-                    (center - width / 2.).clamp(2., (viewport_w - width - 2.).max(2.)),
-                    (tray_y - height - TOOLTIP_GAP).max(2.),
-                )
-            } else if left {
-                (
-                    (tray_x + tray_w + TOOLTIP_GAP).min((viewport_w - width - 2.).max(2.)),
-                    (center - height / 2.).clamp(2., (viewport_h - height - 2.).max(2.)),
-                )
-            } else {
-                (
-                    (tray_x - width - TOOLTIP_GAP).max(2.),
-                    (center - height / 2.).clamp(2., (viewport_h - height - 2.).max(2.)),
-                )
-            };
-            div()
-                .id("dock-tooltip")
-                .debug_selector(|| "dock-tooltip".into())
-                .absolute()
-                .left(px(tooltip_x))
-                .top(px(tooltip_y))
-                .w(px(width))
-                .h(px(height))
-                .flex()
-                .items_center()
-                .justify_center()
-                .px(px(TOOLTIP_PAD))
-                .overflow_hidden()
-                .rounded(px(8.))
-                .border_1()
-                .border_color(p.line)
-                .bg(p.panel)
-                .text_color(p.fg)
-                .text_size(px(TOOLTIP_TEXT_SIZE))
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .shadow(vec![BoxShadow {
-                    inset: false,
-                    color: p.shadow,
-                    offset: point(px(0.), px(4.)),
-                    blur_radius: px(12.),
-                    spread_radius: px(0.),
-                }])
-                .child(name)
-        });
+        let tooltip = tooltip_meta.as_ref().map(
+            |(name, width, height, tooltip_x, tooltip_y, arrow, (bx, by, bw, bh))| {
+                div()
+                    .id("dock-tooltip")
+                    .debug_selector(|| "dock-tooltip".into())
+                    .absolute()
+                    .left(px(*tooltip_x))
+                    .top(px(*tooltip_y))
+                    .w(px(*width))
+                    .h(px(*height))
+                    .child(super::popup_shape(*arrow, *width, *height, p))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(*bx + TOOLTIP_PAD))
+                            .top(px(*by))
+                            .w(px((*bw - TOOLTIP_PAD * 2.).max(0.)))
+                            .h(px(*bh))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .overflow_hidden()
+                            .text_color(p.fg)
+                            .text_size(px(TOOLTIP_TEXT_SIZE))
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(name.clone()),
+                    )
+            },
+        );
         div()
             .id("dock-surface")
             .debug_selector(|| "dock-surface".into())
