@@ -40,7 +40,7 @@ pub(crate) const DOCK_ARROW: f32 = 9.;
 /// macOS does not centre the card under the icon: the card stays readable and
 /// the arrow sits near its lower-left corner, sliding only when the body hits
 /// an output edge.
-pub(crate) const DOCK_POPUP_ARROW_INSET: f32 = 50.;
+pub(crate) const DOCK_POPUP_ARROW_INSET: f32 = 96.;
 /// Clearance between the pointer tip and the icon's screen-facing edge. The
 /// card body sits one `DOCK_ARROW` further out, so a magnified icon still
 /// leaves just a small visual gap under the card.
@@ -72,6 +72,14 @@ pub(crate) const DOCK_CARD_HEADER: f32 = 28.;
 pub(crate) const DOCK_CARD_PAD: f32 = 8.;
 pub(crate) const DOCK_CARD_INNER_GAP: f32 = 6.;
 pub(crate) const DOCK_CARD_BORDER: f32 = 1.;
+/// The preview card stays concentric with the popup body: its inset is the
+/// body's horizontal padding and its corners shrink by the same amount.
+pub(crate) const DOCK_CARD_RADIUS: f32 = DOCK_MENU_RADIUS - DOCK_MENU_PAD;
+/// Thumbnail corners follow the card's inner edge.
+pub(crate) const DOCK_CARD_THUMB_RADIUS: f32 = DOCK_CARD_RADIUS - DOCK_CARD_PAD - DOCK_CARD_BORDER;
+/// Header controls sit on the card's content edge, so their hit shape uses the
+/// radius left inside that edge.
+pub(crate) const DOCK_CARD_ACTION_RADIUS: f32 = DOCK_CARD_RADIUS - DOCK_CARD_PAD - DOCK_CARD_BORDER;
 pub(crate) const DOCK_CARD_GAP: f32 = 8.;
 pub(crate) const DOCK_CARD_ASPECT: f32 = 1.6;
 /// The hover preview shows at most eight window cards; a pathological window
@@ -267,7 +275,7 @@ pub(crate) fn dock_live_preview_rects(
         };
     let body_y = popup.origin.y;
     let row_x = body_x + px(DOCK_MENU_PAD);
-    let row_y = body_y + px(DOCK_MENU_PAD_Y);
+    let row_y = body_y + px(DOCK_MENU_PAD);
     let thumb_width = (metrics.card_width - 2. * (DOCK_CARD_PAD + DOCK_CARD_BORDER)).max(0.);
     let thumb_height = thumb_width / DOCK_CARD_ASPECT;
     let thumb_dx = px(DOCK_CARD_PAD + DOCK_CARD_BORDER);
@@ -340,7 +348,7 @@ pub(crate) fn dock_menu_metrics(
         let width = DOCK_MENU_WIDTH.min(available);
         let card_width = (width - 2. * DOCK_MENU_PAD).max(0.);
         let card_gap = DOCK_CARD_GAP;
-        let content_height = 2. * DOCK_MENU_PAD_Y
+        let content_height = 2. * DOCK_MENU_PAD
             + windows * dock_text_card_height()
             + (windows - 1.).max(0.) * card_gap;
         return DockMenuMetrics {
@@ -360,7 +368,7 @@ pub(crate) fn dock_menu_metrics(
     let (row_width, card_width, card_gap) = dock_card_row(windows as usize, inner);
     DockMenuMetrics {
         width,
-        content_height: 2. * DOCK_MENU_PAD_Y + dock_card_height(card_width),
+        content_height: 2. * DOCK_MENU_PAD + dock_card_height(card_width),
         card_width,
         card_gap,
         row_width,
@@ -1572,7 +1580,7 @@ mod tests {
         // belong to the click menu.
         assert_eq!(
             metrics.content_height,
-            2. * DOCK_MENU_PAD_Y + dock_card_height(metrics.card_width)
+            2. * DOCK_MENU_PAD + dock_card_height(metrics.card_width)
         );
     }
 
@@ -1657,7 +1665,7 @@ mod tests {
         let content = metrics.content_height;
         // The hover preview is the card row; the window is the content plus
         // the body's two-point border and the triangle.
-        let expected = 2. * DOCK_MENU_PAD_Y + dock_card_height(metrics.card_width);
+        let expected = 2. * DOCK_MENU_PAD + dock_card_height(metrics.card_width);
         assert!((content - expected).abs() < 0.01);
         for position in [
             DockPosition::Bottom,
@@ -1889,7 +1897,7 @@ mod tests {
         hover.prefs.dock_hover_thumbnails = false;
         let available = dock_menu_available_width(&hover, 1440., 900.);
         let metrics = dock_menu_metrics(&hover, id, available);
-        let expected = 2. * DOCK_MENU_PAD_Y + 2. * dock_text_card_height() + DOCK_CARD_GAP;
+        let expected = 2. * DOCK_MENU_PAD + 2. * dock_text_card_height() + DOCK_CARD_GAP;
         assert!((metrics.content_height - expected).abs() < 0.01);
         assert!((metrics.width - DOCK_MENU_WIDTH).abs() < 0.01);
         assert!((metrics.card_width - (DOCK_MENU_WIDTH - 2. * DOCK_MENU_PAD)).abs() < 0.01);

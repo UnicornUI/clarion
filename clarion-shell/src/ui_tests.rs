@@ -4381,6 +4381,16 @@ fn dock_hover_previews_paint_the_window_and_focus_on_click(cx: &mut TestAppConte
         .expect("the card close control is painted");
     assert!(card.contains(&minimize.center()));
     assert!(card.contains(&close.center()));
+    let card_right = card.origin.x + card.size.width;
+    let close_right = close.origin.x + close.size.width;
+    assert!(
+        (card_right
+            - close_right
+            - px(crate::app::panels::DOCK_CARD_PAD + crate::app::panels::DOCK_CARD_BORDER))
+        .abs()
+            < px(0.5),
+        "right-side controls stay on the card's content edge"
+    );
     for menu_row in ["focus-1", "pin-app", "launch-from-menu", "kill-app"] {
         assert!(
             visual.debug_bounds(menu_row).is_none(),

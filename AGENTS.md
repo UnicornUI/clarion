@@ -117,8 +117,12 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   宽按 `2 * DOCK_MENU_PAD`、高按 `2 * DOCK_MENU_PAD_Y` 计算，不能再硬编码旧内边距。
   hover 高亮行四边内缩 10px（行左右 margin 3px + 行内 padding 9px，内容 x 仍为
   19px），行圆角取 `24 - 10 = 14px`，这样高亮矩形与外框圆角同心且不会过大；
-  桌面菜单的 `DESKTOP_MENU_ROW_RADIUS` 同样按 10px 计算。
-  底部箭头不放在卡片中心：点击菜单用 `DOCK_POPUP_ARROW_INSET`（50px）从前缘定位，
+  桌面菜单的 `DESKTOP_MENU_ROW_RADIUS` 同样按 10px 计算。Dock hover 窗口预览的
+  外层四周统一使用 `DOCK_MENU_PAD`（不是纵向 `DOCK_MENU_PAD_Y`），内卡片圆角取
+  `DOCK_CARD_RADIUS = DOCK_MENU_RADIUS - DOCK_MENU_PAD`，缩略图再减去卡片内边距
+  与边框，右侧操作按钮用 `DOCK_CARD_ACTION_RADIUS = DOCK_CARD_RADIUS - DOCK_CARD_PAD
+  - DOCK_CARD_BORDER`，三者与外框同心。
+  底部箭头不放在卡片中心：点击菜单用 `DOCK_POPUP_ARROW_INSET`（96px）从前缘定位，
   卡片贴到输出边缘时箭头随卡片滑动；`popup_shape` 的 tail 基座用三次贝塞尔切向接入
   卡片底边，避免原来的直角台阶。hover 预览仍居中。
   文件夹收回与文件夹动画同帧开始：`⌄` 控件先缩小淡出（同时释放 magnifier pin，slot

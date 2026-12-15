@@ -3090,7 +3090,7 @@ impl ShellView {
             .debug_selector(move || selector.clone())
             .size(px(22.))
             .flex_shrink_0()
-            .rounded(px(6.))
+            .rounded(px(crate::app::panels::DOCK_CARD_ACTION_RADIUS))
             .flex()
             .items_center()
             .justify_center()
@@ -3180,7 +3180,7 @@ impl ShellView {
             .debug_selector(move || format!("dock-thumb-{}", window_id))
             .w(px(thumbnail_width))
             .h(px(thumbnail_height))
-            .rounded(px(5.))
+            .rounded(px(crate::app::panels::DOCK_CARD_THUMB_RADIUS))
             .overflow_hidden()
             .bg(p.fg.opacity(0.05))
             .flex()
@@ -3221,7 +3221,7 @@ impl ShellView {
             .w(px(card_width))
             .h(px(card_height))
             .p(px(crate::app::panels::DOCK_CARD_PAD))
-            .rounded(px(8.))
+            .rounded(px(crate::app::panels::DOCK_CARD_RADIUS))
             .flex()
             .flex_col()
             .gap(px(crate::app::panels::DOCK_CARD_INNER_GAP))
@@ -3675,6 +3675,8 @@ impl ShellView {
             // children instead of the sheet: its divider can then reach both
             // rounded edges.
             body.pt(px(16.)).text_size(px(14.))
+        } else if matches!(panel, Panel::Dock(_)) && host.dock_hover_popup {
+            body.p(px(crate::app::panels::DOCK_MENU_PAD))
         } else {
             body.px(px(crate::app::panels::DOCK_MENU_PAD))
                 .py(px(crate::app::panels::DOCK_MENU_PAD_Y))
