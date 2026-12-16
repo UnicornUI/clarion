@@ -66,6 +66,9 @@ pub struct StageRailTuning {
     /// Fade applied to the non-focused windows around a workspace flight:
     /// out before the focused window collapses, in after it lands.
     pub window_fade_ms: u64,
+    /// The receiving rail card forms only after the window flight has landed.
+    /// This is the fade/slide duration of that card.
+    pub landing_ms: u64,
 }
 
 impl Default for StageRailTuning {
@@ -103,6 +106,7 @@ impl Default for StageRailTuning {
             scroll_ms: 160,
             texture_interval_ms: 100,
             window_fade_ms: 160,
+            landing_ms: 160,
         }
     }
 }

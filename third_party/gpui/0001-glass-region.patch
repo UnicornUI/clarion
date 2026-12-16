@@ -30,7 +30,7 @@ diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
 index 2309ce8..d76123f 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -3213,6 +3213,15 @@ impl Window {
+@@ -2862,6 +2862,15 @@ impl Window {
          self.platform_window.set_input_region(region);
      }
  
@@ -43,8 +43,12 @@ index 2309ce8..d76123f 100644
 +        self.platform_window.set_glass_region(region);
 +    }
 +
-     /// Return the `WindowBounds` to indicate that how a window should be opened
-     /// after it has been closed
+     /// Returns the [`WindowBounds`] to use when reopening this window.
+     ///
+     /// The bounds use the same terms as [`Self::bounds`]. On Windows, maximized
+     /// and fullscreen windows report their restore frame in the logical pixels
+     /// of the display they restore to. On macOS, a zoomed window reports its
+     /// current frame as [`WindowBounds::Windowed`].
      pub fn window_bounds(&self) -> WindowBounds {
 diff --git a/crates/gpui_platform_linux/src/linux/wayland/window.rs b/crates/gpui_platform_linux/src/linux/wayland/window.rs
 index afa1465..70ce3d7 100644

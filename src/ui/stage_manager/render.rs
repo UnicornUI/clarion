@@ -154,7 +154,12 @@ fn rasterize_icon(path: &std::path::Path) -> Option<(MemoryRenderBuffer, Size<f6
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
     {
-        let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default()).ok()?;
+        let tree = resvg::usvg::Tree::from_data(
+            &bytes,
+            &resvg::usvg::Options::default(),
+            &resvg::usvg::Resolvers::default(),
+        )
+        .ok()?;
         let width = tree.size().width().max(1.);
         let height = tree.size().height().max(1.);
         let mut pixmap = resvg::tiny_skia::Pixmap::new(64, 64)?;
@@ -314,6 +319,7 @@ impl StageManagerUi {
                 let Some((buffer, source)) = icons.badge(app_id) else {
                     continue;
                 };
+                let alpha = plan.alpha * card.alpha;
                 let x = start_x + step * index as f64;
                 let y = bottom_y + (x - start_x) * tan * self.tuning.shear;
                 let location = Point::<f64, smithay::utils::Physical>::from((
@@ -324,7 +330,6 @@ impl StageManagerUi {
                     (icon_size * cos).round() as i32,
                     icon_size.round() as i32,
                 ));
-                let alpha = plan.alpha * card.alpha;
                 if let Ok(element) = MemoryRenderBufferRenderElement::from_buffer(
                     ctx.renderer,
                     location,

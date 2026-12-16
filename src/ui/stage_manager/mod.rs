@@ -45,11 +45,8 @@ const WORKSPACE_FLIGHT_OVERSHOOT: f64 = 1.2;
 /// The rail settles in the first half of the window flight so the last beat
 /// contains only the window approaching a stationary card.
 const WORKSPACE_REFLOW_SHARE: f64 = 0.5;
-/// The receiving workspace card starts fading its stack and icons in during
-/// the final quarter of the flight, as the focused window approaches it.
-const WORKSPACE_LANDING_START: f64 = 0.75;
-/// Horizontal distance the receiving card travels while it fades in. The
-/// focused card leads the stack, so the trailing plates read as its shadow.
+/// Horizontal distance the receiving card travels from the right into its
+/// slot during the landing tail.
 const WORKSPACE_LANDING_SLIDE: f64 = 18.;
 
 fn workspace_card_key(id: u64) -> u64 {
@@ -1084,9 +1081,6 @@ impl StageManagerUi {
         if let Some(swap) = &state.workspace_swap {
             let t = swap.clamped_value().clamp(0., 1.);
             let reflow_t = (t / WORKSPACE_REFLOW_SHARE).clamp(0., 1.);
-            let landing_t =
-                ((t - WORKSPACE_LANDING_START) / (1. - WORKSPACE_LANDING_START)).clamp(0., 1.);
-            let landing = (landing_t * landing_t * (3. - 2. * landing_t)) as f32;
             let source = state.workspace_swap_source;
             let origin = state.workspace_swap_origin;
             let fade_share =
@@ -1110,12 +1104,20 @@ impl StageManagerUi {
                     continue;
                 }
                 if source.is_some_and(|source| card.workspace == Some(source)) {
-                    // The card receiving the outgoing windows fades its stack
-                    // and icons in as the focused window approaches, instead
-                    // of popping in after the flight.
+                    // Keep the receiving card hidden through most of the
+                    // flight, then slide/fade it in during the last
+                    // `landing_ms` so the window lands on an already formed
+                    // card and icon row.
+                    let tail =
+                        (self.tuning.landing_ms as f64 / self.tuning.fly_ms.max(1) as f64)
+                            .clamp(0.01, 1.);
+                    // `t` is eased by the flight curve; the landing tail is a
+                    // wall-clock interval, so use the uncurved fraction.
+                    let linear_t = swap.linear_progress();
+                    let landing_t = ((linear_t - (1. - tail)) / tail).clamp(0., 1.);
+                    let landing = (landing_t * landing_t * (3. - 2. * landing_t)) as f32;
                     card.alpha = landing;
-                    card.geometry.loc.x +=
-                        (1. - landing as f64) * WORKSPACE_LANDING_SLIDE;
+                    card.geometry.loc.x += (1. - landing as f64) * WORKSPACE_LANDING_SLIDE;
                     card.interactive = false;
                     reflowed.push(card);
                     continue;
@@ -1337,6 +1339,7 @@ impl StageManagerUi {
                 state.workspace_swap = None;
                 state.workspace_flights.clear();
                 state.workspace_swap_source = None;
+                state.workspace_swap_origin = None;
                 state.reflow_cards.clear();
             }
             if state

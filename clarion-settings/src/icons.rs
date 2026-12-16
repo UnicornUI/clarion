@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::prelude::*;
-use gpui::{img, px, AnyElement, Hsla, Image, ImageFormat, IntoElement};
+use gpui::{
+    img, px, AnyElement, DevicePixels, Hsla, Image, ImageFormat, IntoElement,
+    RenderImage, Size, SvgRenderer, SvgSize,
+};
 
 /// Rasterize at the physical size the sidebar actually paints. Downscaling a
 /// large texture in GPUI's atlases is bilinear and has no mipmaps, so a 256 px
@@ -50,24 +53,53 @@ fn svg(name: &str) -> Option<&'static [u8]> {
     })
 }
 
-/// Full-colour SVG → PNG at exactly `pixels` device pixels on its longest
-/// side, using the renderer GPUI already links.
+/// The SVG renderer shared with GPUI. The settings icon cache is global, so
+/// the app installs its renderer once before building any page.
+static SVG_RENDERER: OnceLock<SvgRenderer> = OnceLock::new();
+
+pub fn set_svg_renderer(renderer: SvgRenderer) {
+    let _ = SVG_RENDERER.set(renderer);
+}
+
+fn svg_renderer() -> &'static SvgRenderer {
+    SVG_RENDERER.get_or_init(|| {
+        SvgRenderer::new(
+            Arc::new(()),
+            Arc::new(gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem::new()))),
+        )
+    })
+}
+
+/// Full-colour SVG → PNG at `pixels` on the wide side, through the renderer
+/// GPUI uses for images. Bundled artwork is square, so the result stays
+/// `pixels × pixels`.
 fn render_svg(bytes: &[u8], pixels: u32) -> Option<Vec<u8>> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
-    let source = tree.size();
-    let longest = source.width().max(source.height());
-    if longest <= 0. || pixels == 0 {
+    if pixels == 0 {
         return None;
     }
-    let pixels = pixels as f32;
-    let scale = pixels / longest;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(pixels as u32, pixels as u32)?;
-    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(
-        (pixels - source.width() * scale) / 2.,
-        (pixels - source.height() * scale) / 2.,
-    );
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-    pixmap.encode_png().ok()
+    let renderer = svg_renderer();
+    let parsed = renderer.parse_svg(bytes).ok()?;
+    let size = SvgSize::Size(Size::new(
+        DevicePixels(pixels as i32),
+        DevicePixels(pixels as i32),
+    ));
+    let image = renderer.render_parsed(&parsed, size).ok()?;
+    encode_png(&image)
+}
+
+fn encode_png(image: &RenderImage) -> Option<Vec<u8>> {
+    let size = image.size(0);
+    let width = size.width.0.max(0) as u32;
+    let height = size.height.0.max(0) as u32;
+    let mut bytes = image.as_bytes(0)?.to_vec();
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let rgba = ::image::RgbaImage::from_raw(width, height, bytes)?;
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    rgba.write_to(&mut encoded, ::image::ImageFormat::Png)
+        .ok()?;
+    Some(encoded.into_inner())
 }
 
 type ImageCache = HashMap<(&'static str, u32), Option<Arc<Image>>>;
@@ -81,14 +113,14 @@ pub fn image(name: &'static str, pixels: u32) -> Option<Arc<Image>> {
     }
     let image = svg(name)
         .and_then(|bytes| render_svg(bytes, pixels))
-        .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+        .map(|png| Arc::new(Image::from_bytes(ImageFormat::PNG, png)));
     cache.lock().unwrap().insert(key, image.clone());
     image
 }
 
 /// A monochrome Lucide-style action mark, tinted with the current theme ink.
-/// `currentColor` is replaced before resvg sees the SVG, so the same asset
-/// works in both light and dark themes.
+/// `currentColor` is replaced before the SVG renderer sees it, so the same
+/// asset works in both light and dark themes.
 pub fn symbolic(name: &'static str, size: f32, color: Hsla) -> Option<Arc<Image>> {
     type Cache = HashMap<(&'static str, u32, u32), Option<Arc<Image>>>;
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
@@ -109,7 +141,7 @@ pub fn symbolic(name: &'static str, size: f32, color: Hsla) -> Option<Arc<Image>
         );
         let source = source.replace("currentColor", &hex);
         let png = render_svg(source.as_bytes(), pixels)?;
-        Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+        Some(Arc::new(Image::from_bytes(ImageFormat::PNG, png)))
     })();
     cache.lock().unwrap().insert(key, image.clone());
     image

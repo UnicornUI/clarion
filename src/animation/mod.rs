@@ -312,6 +312,17 @@ impl Animation {
             .clamped_value_at(self.clock.now(), self.should_complete_instantly())
     }
 
+    /// Uncurved elapsed fraction for coordinating separate animations that
+    /// must start or finish at a wall-clock point of this animation.
+    pub fn linear_progress(&self) -> f64 {
+        let duration = self.duration().as_secs_f64();
+        if duration <= 0. {
+            return 1.;
+        }
+        let elapsed = self.clock.now().saturating_sub(self.start_time()).as_secs_f64();
+        (elapsed / duration).clamp(0., 1.)
+    }
+
     pub fn to(&self) -> f64 {
         self.trajectory.to()
     }

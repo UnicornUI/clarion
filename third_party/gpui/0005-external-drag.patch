@@ -13,17 +13,7 @@ diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
 index 80d8add..400dd40 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -11,7 +11,8 @@ use crate::{
-     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
-     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
-     Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
--    Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
-+    Edges, Effect, Entity, EntityId, EventEmitter, ExternalDragPayload, FileDropEvent, FontId,
-+    Global, GlobalElementId,
-     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
-     KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex,
-     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
-@@ -3745,6 +3746,24 @@ impl Window {
+@@ -3402,6 +3402,24 @@ impl Window {
          self.platform_window.start_window_move()
      }
  
@@ -41,7 +31,7 @@ index 80d8add..400dd40 100644
 +    /// that begins on mouse-up. Returns `true` when the platform accepted the
 +    /// drag; the view then receives [`FileDropEvent::Ended`] when the session
 +    /// finishes.
-+    pub fn start_external_drag(&mut self, payload: &ExternalDragPayload) -> bool {
++    pub fn start_external_drag(&mut self, payload: &crate::ExternalDragPayload) -> bool {
 +        self.platform_window.start_external_drag(payload)
 +    }
 +

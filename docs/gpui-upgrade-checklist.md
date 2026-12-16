@@ -1,0 +1,191 @@
+# GPUI 升级审查备忘
+
+这份备忘适用于**每一次**修改 `third_party/gpui/BASE` 的 `rev`，包括补丁 rebase、
+`flake.nix` 的 tarball/hash 更新，以及之后的 Shell/Settings 构建。升级不是“把
+`BASE` 指到新 commit、补丁能 apply 就结束”；每次都要重新回答下面三个问题，并把
+结论写回本文件或对应的 PR/提交说明。
+
+## 三个必答问题
+
+### 1. 上游的新实现是否比我们现在的做法更优？
+
+从代码组织、维护成本、实现复杂度和性能四个方面比较，而不是只看 API 是否存在。
+
+要检查的内容：
+
+- 上游是否新增/公开了与 Clarion 自有模块对应的 API（SVG、图片解码、缓存、动画、
+  事件、窗口创建、拖放、字体、输入等）。
+- 上游实现是否覆盖了我们的边界条件：全彩图标、内嵌 raster、精确物理尺寸、
+  多输出/缩放、主题切换、异步/后台任务。
+- 上游实现是否减少代码量或状态：能否删掉 Clarion 的包装层、辅助结构或重复缓存。
+- 如果上游实现暂时不满足需求，缺的是**通用能力**还是 Clarion 的业务策略？
+  通用能力优先补上游（patch/PR），业务策略留在 Clarion。
+- 原型验证后再决定迁移，不能只看文档；至少跑 Shell/Settings 测试，并做一次实际
+  启动/Dock/Spotlight 冒烟。
+
+当前可直接对照的例子：
+
+- `SvgRenderer` / `App::svg_renderer()` 已成为公开的全彩 SVG 路径，
+  Shell/Settings 不再直接依赖 resvg；这是“上游更优”的典型迁移。
+- 最新上游（`7a314005`）让 `img()` 的 SVG 按实际绘制尺寸光栅化，并把解析后的
+  SVG 保留在 `RenderImage` 上。Dock 的 `dock_image` 桶缓存因此仍有明确理由
+  （见 Q3），而 `icons::image` 的 PNG 缓存已删除，trash 改走 `dock_image`。
+- GPUI 的 `image` feature 在 `default-features = false` 时会让
+  `DefaultImageDecoder` 变成 no-op。这属于“能力开关”而不是实现优劣，但每次
+  升级都必须检查，否则顶栏位图、Dock 文件夹、Spotlight 照片会整体空白。
+- `ImageFormat::SVG`、`RenderImage.svg`、`SvgRenderer::ParsedSvg` 的保留策略
+  可能让“先编码 PNG 再交给 `Image`”的路径变得多余；需要按内存/CPU 实测决定，
+  不要默认保留旧路径。
+
+### 2. 是否尽可能用了 GPUI 内建的统一方式？
+
+重点审视 Clarion 为了绕开早期 GPUI 限制而做的“曲线救国”实现：
+
+- **渲染**：优先用 `img` / `svg` / `SvgRenderer` / `RenderImage`，不要重新引入
+  第二套 SVG/图片光栅化器。
+- **图片解码**：由 GPUI 的 `ImageDecoder` 负责；不要自建 PNG/JPEG 解码缓存，
+  除非上游解码路径无法满足尺寸/同步性要求。
+- **事件**：优先用 `InteractiveElement` / `Interactivity` 的 listener、GPUI 的
+  drag/drop、window 事件，而不是自己转发平台事件。
+- **窗口/平台**：优先用公开的 `Window`/`App`/`PlatformWindow` API；需要新能力时
+  先确认是否已有公开 API，确有必要再加最小 patch。
+- **资源与字体**：优先走 `AssetSource`、`TextSystem`、GPUI 字体解析，避免另建
+  字体库或资源解析。
+- **动画/帧**：优先用 GPUI 的 animation/atlas/frame 生命周期，避免自己维护
+  第二套重绘或缓存时钟。
+
+补丁审查规则：
+
+- 每个 `third_party/gpui/*.patch` 都要在这次升级中重新检查是否已被上游吸收。
+  已吸收的补丁必须删除，并把 `BASE` 提升到包含它的 commit。
+- 补丁应尽量只改通用能力，不改 Clarion 的业务策略；能用公开 API 组合解决的，
+  不要新增 patch。
+- 补丁的上下文要尽量小、文件路径要稳定；不要依赖易变的 import 列表或长文档注释。
+- 当前补丁的复核清单（每次升级逐项确认）：
+
+  | patch | 上游是否已有 | 备注 |
+  | --- | --- | --- |
+  | `0001-glass-region.patch` | 否 | Wayland 磨砂区域独立于 input region |
+  | `0002-text-rotation.patch` | 否 | 字形旋转，布局/hitbox 保持轴对齐 |
+  | `0003-open-window-sync.patch` | 否（仍为 `pub(crate)`） | 同步创建窗口 |
+  | `0004-window-handle-dispatch.patch` | 否 | WindowHandle 转发合成输入 |
+  | `0005-external-drag.patch` | 否（平台 hook 仍是私有） | 暴露原生文件拖拽启动 |
+  | `0006-external-paths-new.patch` | 否 | `ExternalPaths::new` |
+  | `0007-file-drop-ended.patch` | 否 | `on_file_drop_ended` |
+  | `0008-cap-dispatcher-workers.patch` | 否 | 后台 worker 上限 8 |
+
+  这张表是**本次升级时**的状态，不是永久结论；下次升级必须重新核对。
+
+### 3. 我们之前的缓存，在新实现下还有必要吗？
+
+Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作”还是“只是和上游缓存
+重复、白占内存”：
+
+- `clarion-shell/src/icons.rs`
+  - `artwork` / `cached`：主题 SVG 光栅化后的 PNG 字节。
+  - `image`：PNG 字节 + `Image`。
+  - `dock_image`：按 8px 物理尺寸桶缓存的 `RenderImage`。
+- `clarion-shell/src/file_icons.rs`
+  - 文件预览/类型图标的 PNG 字节、旋转结果、surface 作用域缓存。
+- `clarion-shell/src/view.rs`
+  - `image_cache`：history/wallpaper/tray/media/menu 的 `Image`。
+- 其他：catalog、缩略图、壁纸/主题查找缓存。
+
+逐项问：
+
+- 这次缓存避免的是什么工作：文件 IO、SVG 解析、光栅化、PNG 编解码、GPU 上传、
+  还是每帧重新布局？
+- 上游现在是否已经缓存了同一层（解码后的 `RenderImage`、解析后的 `ParsedSvg`、
+  paint-size raster、atlas tile）？如果重复，内存是否翻倍？
+- 缓存 key 是否仍然覆盖所有影响结果的输入：主题/变体、字体、缩放、输出、
+  目标物理尺寸、mtime？升级后有没有新增输入维度？
+- 去掉缓存后最坏情况是什么：冷启动多几毫秒、Dock 放大掉帧、文件夹扇形首帧
+  卡顿，还是只是重复一次廉价计算？用 profile 和实际交互判断，不要凭感觉。
+- 如果保留，记录保留理由和预算（字节数/条目数）；如果删除，确认不会把
+  per-frame 工作重新带回 UI 线程。
+
+当前需要重点复测的缓存：
+
+- `dock_image`：上游 `img()` 现在能按绘制尺寸光栅化，`RenderImage` 还会保留
+  `ParsedSvg`；我们的 8px 桶缓存是否仍然比上游 atlas 更稳？如果保留，是否还
+  需要 PNG 编解码，还是可以直接缓存 `RenderImage`（目前 SVG 路径已经这样）？
+- `icons::image`：存 PNG 字节让 GPUI 再异步解码，可能同时保留编码和解码两份；
+  对静态尺寸的图标是否可以直接缓存 `RenderImage`/`ImageFormat::SVG`？
+- `file_icons` 的旋转/预览 PNG：上游 transformation 能否覆盖？不能覆盖的部分
+  （例如固定 4:3 裁切、圆角、旋转缓存）保留，但要去掉重复编码。
+- `view::image_cache`：确认它只缓存快照内容，不与 GPUI 的 asset store 重复持有
+  同一份像素；淘汰路径必须继续调用 `remove_asset`。
+
+## 每次升级的执行顺序
+
+1. 记录旧/新 `rev`、上游提交摘要和 tarball sha256。
+2. 更新 `third_party/gpui/BASE`、`flake.nix`、`docs/gpui-*.md`、`AGENTS.md`。
+3. `python3 scripts/prepare-gpui.py --force`，逐个修 patch；能删的补丁先删。
+4. 在 `Cargo.toml` 重新核对 GPUI feature（尤其 `image`、`wayland`、
+   `test-support`）以及 `resvg`/`image` 等直接依赖是否还需要。
+5. 对照本文件三个问题审查代码，记录“迁移/保留/待评估”的结论。
+6. `cargo check --locked --offline --workspace`、全量测试、vendor records。
+7. release 构建、安装，实际检查：顶栏、Dock 放大/文件夹、Spotlight 壁纸/照片、
+   设置页图标、主题切换、内存峰值。
+8. 把结论和测量数据补回本文件；未完成的改进留成带上下文的 TODO，不要只写
+   “以后优化”。
+
+## 当前工作树的审查状态（2026-12-16）
+
+这里记录**当前未提交改动**对本文件三个问题的回答状态，避免把“检查清单”误当成
+“已经完成审查”。结论按改动组分开：
+
+| 改动组 | Q1 上游是否更优 | Q2 是否用 GPUI 统一路径 | Q3 缓存是否仍必要 | 状态 |
+| --- | --- | --- | --- | --- |
+| GPUI 同步到 `7a314005` | 部分：已采用 `SvgRenderer`/`image` feature；`RenderImage.svg` 的新 paint-size 路径按需求用于 Dock 之外 | 是：Shell/Settings 使用 `App::svg_renderer()`、GPUI `image` 解码 | `dock_image` 保留（上游按绘制尺寸缓存，Dock 放大每帧变尺寸）、`icons::image` 已删除；`artwork`/`file_icons` 待评估 | 基本通过，剩余缓存待评估 |
+| SVG 渲染迁移 | 是：不再自己链接 resvg | 是：`SvgRenderer` + `image` feature | 是：Dock SVG 直接 `RenderImage`、trash 走 `dock_image`，不再维护 `Image` 缓存 | 基本完成 |
+| `image` feature 修复 | 不适用（这是 feature 开关） | 是：使用 GPUI `DefaultImageDecoder` | 不适用 | 已完成，有回归测试 |
+| 台前调度落地时序 | 不适用（合成器无 GPUI） | 不适用（合成器自己的 Animation） | 不适用 | 不在这三个问题的范围内 |
+| Dock tooltip 卡片/箭头 | 不适用（Shell 业务 UI，上游无对应组件） | 部分：使用 GPUI popup/frost 原语，但几何是 Clarion 自有 | 无缓存 | 已按现有统一原语实现 |
+| 备忘与文档 | 不适用 | 不适用 | 不适用 | 已完成 |
+
+### Q3 的确认结果与剩余优化
+
+`dock_image` 和 `icons::image` 已做出明确结论；以下仍保留的优化项不能因为测试
+通过就视为已完成：
+
+1. `dock_image` 的 8px 桶缓存：**保留**
+   - 上游 `7a314005` 缓存 SVG raster 的 key 是 `(image_id, painted device size)`；
+     Dock 放大时绘制尺寸每帧变化，如果直接把 SVG 交给 `img()`，会按每个绘制尺寸
+     生成新的 raster/atlas 条目。Clarion 的 `dock_raster` 只钉住静止/最大两端，
+     `dock_image` 预生成固定 `RenderImage`（不带 `svg` 保留），正是为了避开这条
+     每帧光栅化路径；8px 桶只负责量化，成本很小。
+   - 结论：保留，不需要继续做删除 A/B；若未来上游支持按“逻辑尺寸”复用而忽略
+     连续放大的细微差异，再重新评估。
+2. `icons::image`：**已删除**
+   - trash 改为返回主题路径，经 `dock_image` 走同一套物理尺寸缓存；主题缺失时
+     回退 bundled PNG。`IMAGE_CACHE`、`take_evicted_images` 和 `view.rs` 的对应
+     释放循环已移除。
+3. `icons::artwork` 的 PNG 缓存：**保留，仍有优化空间**
+   - `file_icons` 需要 PNG 字节做 4:3 裁切、圆角、旋转，暂时不能只靠上游
+     `img()`；但非预览、零旋转的类型图标仍会经历 PNG 编码 + GPUI 解码，值得
+     后续确认能否直接走路径/`RenderImage`。
+4. `file_icons` 的预览/旋转缓存：**保留**
+   - 4:3 裁切、圆角、旋转是 Clarion 的呈现策略，上游 transformation 不等于这些；
+     保留，但应检查每次预览是否重复编码 PNG。
+5. `view::image_cache`：**保留**
+   - 保存 snapshot 的 `Image` 是生命周期需要，不是上游缓存重复；继续保留，
+     但必须继续在淘汰时调用 `remove_asset`。
+
+### 当前补丁结论
+
+8 个补丁本次都仍需要；其中 `0003`（`open_window_sync`）、`0006`
+（`ExternalPaths::new`）、`0007`（`on_file_drop_ended`）、`0008`（worker cap）
+在上游仍是私有/缺失。`0001`、`0005` 只做了上下文/import 适配。下次升级要重新
+核对上表，不能沿用“仍然需要”的结论。
+
+## 本次升级（0.2 → `7a314005`）的结论摘要
+
+- 已迁移 Shell/Settings 的 SVG 到 GPUI `SvgRenderer`，删除了自有 resvg 依赖；
+  合成器因无 GPUI 仍保留同版本 `resvg 0.51`。
+- 必须启用 GPUI `image` feature，否则 raster 解码为 no-op；已加回归测试
+  `icons::tests::raster_images_decode_through_gpui`。
+- `0001`、`0005` 因上游窗口/import 改动做了最小上下文调整；其余补丁仍需要。
+- `dock_image` 桶缓存已确认保留（上游按绘制尺寸缓存，Dock 放大每帧变尺寸）；
+  `icons::image` 已删除，trash 走 `dock_image`。`icons::artwork` 与 `file_icons`
+  预览缓存的重复编码仍待下一次 profile 决定。

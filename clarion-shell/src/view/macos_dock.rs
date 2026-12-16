@@ -2329,26 +2329,22 @@ impl ShellView {
                 let icon_element = if app.is_none() && !launcher {
                     // The trash reads through the desktop icon theme, so it
                     // matches the file manager's place icon; the bundled PNG
-                    // only answers for themes without one.
-                    crate::icons::trash(host.system.trash_full)
-                        .map(|image| {
-                            img(image)
-                                .size(px(icon_size))
-                                .object_fit(ObjectFit::Contain)
-                                .into_any_element()
+                    // only answers for themes without one. Routing the theme
+                    // path through `dock_icon` shares the Dock's physical-size
+                    // raster cache instead of keeping a second encoded Image.
+                    let path = crate::icons::trash(host.system.trash_full).or_else(|| {
+                        utility_icon(if host.system.trash_full {
+                            "trash-full.png"
+                        } else {
+                            "trash-empty.png"
                         })
-                        .unwrap_or_else(|| {
-                            self.dock_icon(
-                                utility_icon(if host.system.trash_full {
-                                    "trash-full.png"
-                                } else {
-                                    "trash-empty.png"
-                                }),
-                                icon_size,
-                                dock_raster(icon_size, scale, &metrics),
-                                p,
-                            )
-                        })
+                    });
+                    self.dock_icon(
+                        path,
+                        icon_size,
+                        dock_raster(icon_size, scale, &metrics),
+                        p,
+                    )
                 } else {
                     self.dock_icon(
                         if launcher {
@@ -2733,7 +2729,7 @@ impl ShellView {
     }
 
     /// Rasterise every Dock icon ahead of the first hover. A cold raster costs
-    /// milliseconds (resvg, then the PNG round trip), and paying that inside
+    /// milliseconds (SVG parse plus GPUI's glyph cache), and paying that inside
     /// the frame that first magnifies an icon drops it; the background
     /// executor pays it while the Dock is still idle instead.
     fn warm_dock_icons(

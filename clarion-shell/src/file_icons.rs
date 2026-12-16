@@ -12,8 +12,8 @@
 //! * the bundled artwork when no theme answers.
 //!
 //! Themes ship their MIME icons as full-colour SVGs; GPUI's `svg` element
-//! flattens those to one colour, so `crate::icons` rasterizes them with the
-//! same resvg build GPUI uses and this module draws the resulting PNG bytes.
+//! flattens those to one colour, so `crate::icons` rasterizes them through
+//! GPUI's public `SvgRenderer` and this module draws the resulting PNG bytes.
 //! Everything stays bytes until it is painted, so the fan's tilted cards
 //! rotate the preview as easily as a type mark.
 //!
@@ -760,7 +760,7 @@ fn rotated_artwork(key: &str, bytes: Arc<Vec<u8>>, angle: f32, target: u32) -> R
         // Upright cards are already the right pixels; decoding and re-encoding
         // them only burns CPU before the first paint.
         let rotated = Rotated {
-            image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes.as_ref().clone())),
+            image: Arc::new(Image::from_bytes(ImageFormat::PNG, bytes.as_ref().clone())),
             source,
             canvas: source,
         };
@@ -773,12 +773,12 @@ fn rotated_artwork(key: &str, bytes: Arc<Vec<u8>>, angle: f32, target: u32) -> R
     }
     let rotated = match render_artwork(&bytes, degrees as f32, bucket) {
         Some((png, source, canvas)) => Rotated {
-            image: Arc::new(Image::from_bytes(ImageFormat::Png, png)),
+            image: Arc::new(Image::from_bytes(ImageFormat::PNG, png)),
             source,
             canvas,
         },
         None => Rotated {
-            image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes.as_ref().clone())),
+            image: Arc::new(Image::from_bytes(ImageFormat::PNG, bytes.as_ref().clone())),
             source,
             canvas: source,
         },
@@ -1089,7 +1089,7 @@ mod tests {
         let rotated = rotated_artwork("zero-rotation", bytes.clone(), 0., 128);
         assert_eq!(
             rotated.image.id(),
-            Image::from_bytes(ImageFormat::Png, bytes.as_ref().clone()).id(),
+            Image::from_bytes(ImageFormat::PNG, bytes.as_ref().clone()).id(),
             "an upright card must not be decoded and re-encoded"
         );
     }

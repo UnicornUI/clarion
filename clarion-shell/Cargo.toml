@@ -11,7 +11,7 @@ anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-gpui = { workspace = true, features = ["wayland"] }
+gpui = { workspace = true, features = ["wayland", "image"] }
 gpui_platform = { workspace = true }
 clarion-launcher = { path = "../crates/clarion-launcher" }
 clarion-app-catalog = { path = "../crates/clarion-app-catalog", features = ["recent", "sqlite"] }
@@ -32,9 +32,6 @@ wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 walkdir = "2.5"
 mime_guess = "2.0.5"
-# Rasterize the icon theme's file-type artwork (themes ship full-colour SVGs
-# the single-palette element renderer cannot honour).
-resvg = { version = "0.45.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 sha2 = "0.10"
 chrono = "0.4"
 # Zed keeps its recently opened workspaces in a SQLite database; the Dock menu
@@ -45,4 +42,4 @@ tempfile = "3"
 uuid = { version = "1", features = ["v5"] }
 
 [dev-dependencies]
-gpui = { workspace = true, features = ["wayland", "test-support"] }
+gpui = { workspace = true, features = ["wayland", "test-support", "image"] }

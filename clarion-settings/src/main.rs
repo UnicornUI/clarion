@@ -60,6 +60,7 @@ fn main() -> anyhow::Result<()> {
     gpui_platform::application()
         .with_assets(SettingsAssets)
         .run(move |cx: &mut App| {
+            icons::set_svg_renderer(cx.svg_renderer());
             input::TextInput::bind_keys(cx);
             let bounds = Bounds::new(point(px(120.), px(80.)), size(px(1200.), px(900.)));
             let options = WindowOptions {

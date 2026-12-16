@@ -253,14 +253,17 @@ then a slower approach that grows into the full window. The **工作区切换曲
 setting controls this flight; the default **平滑** curve decelerates the final
 window expansion so text does not blur or flicker as it reaches full size. The rail reflows on
 the same clock: the clicked workspace card leaves, the receiving workspace
-card stays hidden until the flight lands, and the remaining cards slide from
+card stays hidden through most of the flight, and the remaining cards slide from
 their old slots to their new ones. The receiving card cannot appear ahead of
-the windows that form it. The rail
+the windows that form it: it slides in from the right and fades up only during
+the last `landing_ms` of the flight, with the icon row appearing together with
+it instead of travelling with the flying thumbnails. The rail
 settles in the first half of the flight, leaving only the window approaching a
 stationary card in the second half. Switching away from an empty workspace still uses the same flight for
 the target windows. The flight ends at the card's resting angle so the handoff
-to the rail has no final flip, and application icons stay at the rail slot,
-fading in or out instead of travelling with the flying thumbnails. An icon row
+to the rail has no final flip, and application icons stay at the rail slot:
+the clicked card's row fades out with it, while the receiving row appears with
+its card. An icon row
 is ordered by application id, not by the currently focused window, and the
 hidden receiving card pre-warms its icon row so the first visible frame already
 has the icons.

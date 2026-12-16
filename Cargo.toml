@@ -33,6 +33,9 @@ tempfile = "3"
 tracing = { version = "0.1.44", features = ["max_level_trace", "release_max_level_debug"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tracy-client = { version = "0.18.4", default-features = false }
+# The compositor has no GPUI; Stage Manager badges render theme SVGs directly.
+# Shell/Settings use GPUI's SvgRenderer instead, so this stays the only resvg.
+resvg = { version = "0.51.0", default-features = false, features = ["text", "raster-images"] }
 
 [workspace.dependencies.smithay]
 # version = "0.4.1"
@@ -100,7 +103,7 @@ pango = { version = "0.21.5", features = ["v1_44"] }
 pangocairo = "0.21.5"
 pipewire = { version = "0.10.0", optional = true, features = ["v0_3_33"] }
 png = "0.18.1"
-resvg = { version = "0.45.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+resvg.workspace = true
 portable-atomic = "1"
 profiling = "1.0.18"
 sd-notify = "0.5.0"

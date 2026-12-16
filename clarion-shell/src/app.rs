@@ -723,6 +723,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         .with_assets(ShellAssets)
         .with_quit_mode(gpui::QuitMode::Explicit)
         .run(move |cx: &mut App| {
+            crate::icons::set_svg_renderer(cx.svg_renderer());
             crate::input::TextInput::bind_keys(cx);
             DesktopView::bind_keys(cx);
             crate::view::bind_keys(cx);

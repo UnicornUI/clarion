@@ -2823,7 +2823,7 @@ fn decode_image(
     let mut output = Cursor::new(Vec::new());
     image.write_to(&mut output, image::ImageFormat::Png)?;
     Ok(Arc::new(Image::from_bytes(
-        ImageFormat::Png,
+        ImageFormat::PNG,
         output.into_inner(),
     )))
 }

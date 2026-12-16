@@ -32,7 +32,7 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 
 - 固定 upstream `zed-industries/gpui` 的 rev 记在 `third_party/gpui/BASE`
-  （当前 `26b190887dfb4601c3724658a1232e01766bd00c`，上游 main；crates.io 最新发布仍是 v0.3.0）。
+  （当前 `7a314005faf283a13a0e61eaa1ea6278f0d3036b`，上游 main；crates.io 最新发布仍是 v0.3.0）。
 - 未合并到上游的改动以 `third_party/gpui/*.patch` 保存；`python3 scripts/prepare-gpui.py`
   把 upstream 快照（下载或 `--source`）解到 gitignored 的 `.gpui-src/` 并应用补丁。
   workspace 的 `gpui` / `gpui_platform` 是到 `.gpui-src` 的 path 依赖，所以**首次
@@ -45,9 +45,17 @@ Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
   旧的 published-deps 补丁仍不需要恢复。
 - `0008-cap-dispatcher-workers.patch` 将 GPUI 后台 dispatcher 的 worker 上限设为 8
   （旧行为），避免 32 核机器启动时创建 32 个 `Worker-*` 线程。
+- Shell/Settings 必须启用 GPUI 的 `image` feature。GPUI 在 `default-features = false`
+  时 `DefaultImageDecoder` 不解码任何 raster，所有 `Image::from_bytes(PNG)` 和
+  `img(path)` 的位图都会空白（顶栏部分图标、Dock 文件夹、Spotlight 照片）；该 feature
+  同时启用 `resvg/raster-images`，icon theme 里的内嵌 PNG/JPEG/GIF/WebP 才能画出来。
+  Clarion 的 Shell/Settings 不再直接依赖 resvg；合成器（无 GPUI）仍用同版本
+  `resvg 0.51` 画台前调度图标，所以 workspace 只保留一份 `resvg/usvg`。
 - 旧的 0.2.2 fork 补丁清单在 `docs/gpui-0.2.2-fork-patches.md`，仅作历史参考。
 - 新增 GPUI 能力时优先找上游实现；确实缺失的写成通用平台 API，并同步 patch、fork
-  分支和 `docs/gpui-fork.md`。
+  分支和 `docs/gpui-fork.md`。每次提升 `BASE` 前必须按
+  `docs/gpui-upgrade-checklist.md` 重新回答三个问题（上游实现是否更优、是否用了
+  GPUI 内建统一路径、旧缓存是否仍有必要），并把结论写回该文件。
 
 ## crates/ 共享查找库（2026-12-04 开始落地）
 
@@ -88,7 +96,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `clarion-*.patch`）、`Cargo.toml` 的 `[patch]` 与 `rev`、以及上面的 third_party 段由
   `python3 -m pytest -q scripts/test_vendor_records.py` 交叉核对（fork 的基线版本、上游 rev、
   patch 涉及的文件是否还在）。改其中任一处先跑它；它失败就说明记录已经落后于代码。
-- 全量测试基线：`clarion-shell` **503 passed / 2 ignored**（2026-12-13 实测；工作区 `cargo test --locked --workspace` 全量通过；台前调度窗口组测试已换成 workspace rail 测试）。已知顺序相关 flake：
+- 全量测试基线：`clarion-shell` **507 passed / 2 ignored**（2026-12-16 实测；工作区 `cargo test --locked --workspace` 1252 passed / 198 ignored；台前调度窗口组测试已换成 workspace rail 测试）。已知顺序相关 flake：
   `view::dock_folder_tests::dragging_a_file_over_an_open_folder_magnifies_the_app_under_it`
   在整套并行跑时失败、单独运行通过，未改动的基线同样复现，不要当成新回归。
 - clippy 有既有基线警告（bin 5 条），不要新增；不要为了消警告去改无关代码。
@@ -219,13 +227,18 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   随包图标，新增图标要在 `assets/icons/README.md` 补授权说明。
 - `clarion-shell/src/icons.rs`：全 Shell 的图标主题入口。主题选择（GTK/KDE 设置、
   `set_dark` 切明暗变体）、freedesktop 名称解析（`resolve`，按主题缓存）、随包回退
-  （`asset`/`asset_svg`/`symbolic`）、resvg 光栅化与 PNG/Image 缓存
-  （`artwork`/`image`/`trash`）以及主题目录探测都在这里；新图标来源应走这套 API。
+  （`asset`/`asset_svg`/`symbolic`）、GPUI `SvgRenderer` 光栅化与 PNG 缓存
+  （`artwork`，以及返回主题路径的 `trash`）以及主题目录探测都在这里；新图标来源应走这套 API。
+  Shell 启动时从 `App::svg_renderer()` 调 `set_svg_renderer` 注入唯一 renderer；
+  纯函数/测试在注入前使用同一个 `SvgRenderer` 的 `NoopTextSystem` 回退，不再自己
+  链接 resvg。
   内存缓存统一走 `image_cache::ByteCache`（字节预算 + 条目上限 + LRU）；淘汰出的
-  `Image`/`RenderImage` 在 `ShellView::render` 交还 GPUI 释放。
-  Dock 图标走 `dock_image(path, physical_px)`：SVG 用 resvg 按目标尺寸重绘、位图用 Lanczos3
-  预缩放，再解码成 `RenderImage` 缓存；中间 PNG 不再常驻，避免同一图标同时保留编码与
-  解码两份。不要退回 `img(path)` 让 GPUI 固定 2x 栅格后再逐帧缩放。调用方的
+  `Image`（file_icons）/`RenderImage`（icons 的 Dock）在 `ShellView::render` 交还
+  GPUI 释放。
+  Dock 图标走 `dock_image(path, physical_px)`：SVG 用 GPUI `SvgRenderer` 直接生成
+  `RenderImage`、位图用 Lanczos3 预缩放后解码；中间 PNG 不再常驻，避免同一图标同时
+  保留编码与解码两份。Dock 的 trash 也返回主题路径并走这条路径，不再维护独立的
+  PNG `Image` 缓存。不要退回 `img(path)` 让 GPUI 固定 2x 栅格后再逐帧缩放。调用方的
   `dock_raster` 把物理尺寸**只钉在「静止槽位」与「最大放大槽位」两端**（8px 档位在
   `dock_image` 内部再做）：放大动画每帧都变尺寸，若按当前尺寸取档，每帧都会生成新 Image、
   抢图集并使图标闪烁；两端之间都采样这两张。catalog 的图标解析基准同时提到 256px。
@@ -233,7 +246,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `FileKind` 由扩展名（回退 `mime_guess`）判定，图标名走 freedesktop 主题
   （`folder`、`text-x-generic`、`application-pdf`…，MIME 名在主题的 `mimes/` 分类，
   `icons.rs::probe_theme` 必须包含它）；主题的 MIME 图标多为全彩 SVG，而 GPUI 的
-  `svg()` 只认单色，所以 `icons` 用 resvg 光栅化成 256px PNG，这里再当图片画。图片/视频/PDF
+  `svg()` 只认单色，所以 `icons` 用公开的 `SvgRenderer` 光栅化成 PNG，这里再当图片画。图片/视频/PDF
   优先用 freedesktop 缩略图缓存（`~/.cache/thumbnails/<桶>/<md5(file://uri)>.png`，
   与 Nautilus 共用，校验 `Thumb::MTime`；未命中 30s 后重试），`.svg` 文件直接光栅化
   自身。图片/视频预览走**固定尺寸覆盖**：居中裁成 **4:3**、缩到 256×192、预烘圆角
@@ -469,11 +482,15 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   （`finish_incoming_stage_switch`），飞行继续。目标 workspace 为空时只飞 outgoing focused
   window（`Outgoing`），当前 workspace 的非 focused 窗口先淡出。这样每次切换只产生一张飞行纹理，
   与窗口数无关，而且飞入不会等待旧窗口淡出。目标 workspace 的
-  其他窗口在 focused 窗口落地后淡入。接收卡在飞行最后 25%
-  （`WORKSPACE_LANDING_START`）用同一个 landing alpha 淡入层叠 plate 和图标行，同时沿
-  `WORKSPACE_LANDING_SLIDE` 从右向左滑入；图标卡复用卡片的 geometry，所以图标和后面的
-  plate 一起形成 focused 卡带入的尾影。它的离屏纹理在飞行开始时预渲染（alpha 0 只跳过
-  mesh push，不跳过纹理准备），所以落地淡入不会临时渲染。
+  其他窗口在 focused 窗口落地后淡入。接收卡在飞行的大部分时间保持 alpha 0，只在飞行
+  末尾的 `StageRailTuning.landing_ms`（默认 160ms）尾段形成：卡片从右侧
+  `WORKSPACE_LANDING_SLIDE`（18px）滑到槽位并淡入，图标行与卡片共用同一 alpha 一起
+  显现（不做逐图标 stagger）。尾段用 `Animation::linear_progress` 按墙钟时间计算，
+  避免被 flight curve 的 eased value 提前触发；飞行动画结束时卡片和图标已经是完整状态。
+  接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
+  `workspace_swap` 期间冻结周期纹理刷新，避免尾段换纹理。形成期间跳过该卡的
+  card-entry 动画。
+
   飞行卡在 plan 中排在 workspace 卡之前，确保它始终盖在接收卡上方。飞行卡片的角度从舞台姿态过渡到静止
   rail 卡片的角度（返程反向），落点与随后绘制的卡片一致；
   rail 图标只在卡片槽位淡入/淡出，不挂在飞行卡片上移动。收纳以窗口自身 40%/50% 的

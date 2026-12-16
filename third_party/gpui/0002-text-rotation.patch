@@ -11,15 +11,15 @@ diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
 index d76123f..f448d24 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1565,6 +1565,8 @@ pub struct Window {
+@@ -1708,6 +1708,8 @@ pub struct Window {
      pub(crate) root: Option<AnyView>,
      pub(crate) element_id_stack: ElementIdStack,
-     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
+     text_style_stack: Vec<TextStyleRefinement>,
 +    /// Rotation applied to painted glyphs, set by [`Window::with_text_rotation`].
 +    pub(crate) text_rotation: Option<(Point<Pixels>, f32)>,
-     pub(crate) rendered_entity_stack: Vec<EntityId>,
-     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
-     pub(crate) element_opacity: f32,
+     rendered_entity_stack: Vec<EntityId>,
+     element_offset_stack: Vec<Point<Pixels>>,
+     element_opacity: f32,
 @@ -2774,6 +2776,7 @@ impl Window {
              root: None,
              element_id_stack: ElementIdStack::default(),
@@ -54,9 +54,9 @@ index d76123f..f448d24 100644
      /// Push a text style onto the stack, and call a function with that style active.
      /// Use [`Window::text_style`] to get the current, combined text style. This method
      /// should only be called as part of element drawing.
-@@ -5783,6 +5805,18 @@ impl Window {
-             state.color = color.opacity(self.element_opacity);
-         }
+@@ -6057,6 +6057,18 @@ impl Window {
+         glyph_id: GlyphId,
+     ) -> Result<()> {
          let scale_factor = self.scale_factor;
 +        let transformation = if let Some((center, angle)) = self.text_rotation {
 +            let center = point(

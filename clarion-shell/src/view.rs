@@ -1196,7 +1196,7 @@ impl ShellView {
                 let key = format!("history:{}", entry.id);
                 keep.insert(key.clone());
                 self.image_cache.entry(key).or_insert_with(|| {
-                    Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()))
+                    Arc::new(Image::from_bytes(ImageFormat::PNG, bytes.clone()))
                 });
             }
         }
@@ -1205,7 +1205,7 @@ impl ShellView {
                 let key = format!("wallpaper:{}", entry.path.display());
                 keep.insert(key.clone());
                 self.image_cache.entry(key).or_insert_with(|| {
-                    Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()))
+                    Arc::new(Image::from_bytes(ImageFormat::PNG, bytes.clone()))
                 });
             }
         }
@@ -1217,7 +1217,7 @@ impl ShellView {
                 if self.tray_image_hashes.get(&key) != Some(&hash) {
                     self.image_cache.insert(
                         key.clone(),
-                        Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone())),
+                        Arc::new(Image::from_bytes(ImageFormat::PNG, bytes.clone())),
                     );
                     self.tray_image_hashes.insert(key, hash);
                 }
@@ -1235,7 +1235,7 @@ impl ShellView {
             keep.insert(key.clone());
             self.image_cache
                 .entry(key)
-                .or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone())));
+                .or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::PNG, bytes.clone())));
         }
         // Menu rows carry their owner's device icons as bytes; key them by
         // content so a renaming tree still hits the same decoded image.
@@ -1247,7 +1247,7 @@ impl ShellView {
             keep.insert(key.clone());
             self.image_cache
                 .entry(key)
-                .or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+                .or_insert_with(|| Arc::new(Image::from_bytes(ImageFormat::PNG, bytes)));
         }
         // Entries that left the snapshot must also leave GPUI's decoded-asset
         // store; dropping our `Arc<Image>` alone leaves the decoded pixels
@@ -4320,9 +4320,6 @@ impl Render for ShellView {
             self.render_count += 1;
         }
         self.cache_images(cx);
-        for image in crate::icons::take_evicted_images() {
-            image.remove_asset(cx);
-        }
         for image in crate::file_icons::take_evicted_images() {
             image.remove_asset(cx);
         }

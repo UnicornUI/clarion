@@ -4,7 +4,7 @@ Clarion does **not** vendor GPUI and does **not** depend on a long-lived fork.
 The build uses upstream [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
 at a pinned revision plus the small patch set in `third_party/gpui/`.
 
-- Upstream rev: `26b190887dfb4601c3724658a1232e01766bd00c` (main, 2026-12-13; crates.io latest release is still v0.3.0)
+- Upstream rev: `7a314005faf283a13a0e61eaa1ea6278f0d3036b` (main, 2026-12-16; crates.io latest release is still v0.3.0)
 - Branch/patch base record: `third_party/gpui/BASE`
 - Patch files: `third_party/gpui/*.patch`
 - Prepared checkout: `.gpui-src/` (gitignored, produced by the script)
@@ -45,7 +45,9 @@ only to open and review PRs; Clarion never depends on it.
 
 1. Open one PR per `feat/*` branch against `zed-industries/gpui`.
 2. When a PR lands: delete its patch file, bump `BASE`'s `rev` to the upstream
-   commit that contains it, and rebuild with `--force`.
+   commit that contains it, and rebuild with `--force`. Every bump must also
+   answer the three upgrade questions in
+   [`gpui-upgrade-checklist.md`](gpui-upgrade-checklist.md).
 3. When all needed patches have landed, remove `third_party/gpui` and
    `scripts/prepare-gpui.py`, and depend on upstream directly.
 
@@ -64,6 +66,30 @@ git am /path/to/clarion/third_party/gpui/0001-glass-region.patch
 
 Repeat for each branch. The fork's `main` must stay identical to upstream. Keep
 PR branches rebased; do not develop on the fork as a downstream.
+
+## Recent upstream changes
+
+The 2026-12-16 sync (`7a314005`) rasterizes `img()` SVGs at their painted
+size and keeps a parsed SVG on `RenderImage` for later paint-time rasters. The
+public `SvgRenderer` API is unchanged, so Clarion's `icons`/Dock path needed no
+code change. `0001-glass-region.patch` was rebased onto the new
+`set_input_region` documentation, and `0005-external-drag.patch` now names
+`crate::ExternalDragPayload` so upstream import churn cannot break it.
+
+The 2026-12-15 sync (`9c4e51b3`) moved the shared element interactivity out of
+`elements/div.rs` into `elements/interactivity.rs` and made the window's
+interaction state private, so `0002-text-rotation.patch` and
+`0007-file-drop-ended.patch` were rebased onto the new layout. Upstream also
+renamed `ImageFormat::Png` to `ImageFormat::PNG` (the old name is a deprecated
+alias) and replaced `RenderImage::new(image::Frame)` with
+`RenderImage::from_frames(ImageFrame)`. Clarion's Shell/Settings now rasterize
+theme SVGs through the public `App::svg_renderer()` / `SvgRenderer` instead of
+linking their own resvg, and the Dock consumes its `RenderImage` directly
+instead of encoding and decoding a PNG. They enable GPUI's `image` feature:
+without it `DefaultImageDecoder` is a no-op, so raster images (and the
+`resvg/raster-images` support used by icon themes) disappear. The compositor,
+which has no GPUI, still links the same `resvg 0.51` directly for Stage Manager
+app badges.
 
 ## Upstream history note
 

@@ -8156,7 +8156,7 @@ fn rounded_thumbnail(
     let mut bytes = std::io::Cursor::new(Vec::new());
     pixels.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
     Some(Arc::new(Image::from_bytes(
-        ImageFormat::Png,
+        ImageFormat::PNG,
         bytes.into_inner(),
     )))
 }
