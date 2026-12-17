@@ -366,11 +366,14 @@ fn a_workspace_switch_only_flies_the_focused_window() {
         .find(|card| card.workspace == Some(target.get()))
         .expect("the inactive workspace is a card");
     assert!(
-        card.front.is_some_and(|front| card.members.contains(&front)),
+        card.front
+            .is_some_and(|front| card.members.contains(&front)),
         "the workspace card textures its focused member"
     );
-    let center: Point<f64, Logical> =
-        Point::from((card.geometry.loc.x + card.geometry.size.w / 2., card.geometry.loc.y + card.geometry.size.h / 2.));
+    let center: Point<f64, Logical> = Point::from((
+        card.geometry.loc.x + card.geometry.size.w / 2.,
+        card.geometry.loc.y + card.geometry.size.h / 2.,
+    ));
     f.clarion().stage_manager_ui.update_config(false);
 
     let swap_started = f.clarion().clock.now_unadjusted();
@@ -411,11 +414,7 @@ fn a_workspace_switch_only_flies_the_focused_window() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        flights.len(),
-        1,
-        "only the incoming focused window flies"
-    );
+    assert_eq!(flights.len(), 1, "only the incoming focused window flies");
     assert_eq!(
         flights[0].members.first(),
         Some(&target_focused),
@@ -440,10 +439,7 @@ fn a_workspace_switch_only_flies_the_focused_window() {
             .iter()
             .rposition(|card| card.workspace.is_none())
             .expect("flight cards are present");
-        let first_card = plan
-            .cards
-            .iter()
-            .position(|card| card.workspace.is_some());
+        let first_card = plan.cards.iter().position(|card| card.workspace.is_some());
         assert!(
             first_card.is_none_or(|first| last_flight < first),
             "flight cards must stay above the workspace cards while landing"
@@ -586,9 +582,9 @@ fn the_rail_card_forms_during_the_flight_tail() {
     assert!(early_icon_alpha <= 0.01);
 
     // Midway through the landing tail the card has started sliding in.
-    f.clarion().clock.set_unadjusted(
-        swap_started + std::time::Duration::from_millis(fly_ms - landing_ms / 2),
-    );
+    f.clarion()
+        .clock
+        .set_unadjusted(swap_started + std::time::Duration::from_millis(fly_ms - landing_ms / 2));
     let tail = {
         let clarion = f.clarion();
         let plan = clarion.stage_manager_ui.plan(
@@ -766,9 +762,9 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     // The outgoing window has just flown into this slot; the receiving card
     // and its icon row are already complete at the handoff.
     let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
-    f.clarion().clock.set_unadjusted(
-        now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms + 1),
-    );
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms + 1));
     f.clarion().advance_animations();
     let (landed_alpha, icon_alpha) = {
         let clarion = f.clarion();
@@ -907,13 +903,13 @@ fn the_incoming_workspace_others_fade_in_after_the_focused_window_lands() {
         .as_ref()
         .expect("the two non-focused incoming windows fade in");
     assert_eq!(fade.windows.len(), 2);
-    assert!(f
-        .clarion()
-        .layout
-        .monitor_for_output(&output)
-        .unwrap()
-        .stage_hidden()
-        .is_empty(),
+    assert!(
+        f.clarion()
+            .layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .stage_hidden()
+            .is_empty(),
         "the hidden set is released before the fade"
     );
 

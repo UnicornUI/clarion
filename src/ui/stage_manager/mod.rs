@@ -966,8 +966,10 @@ impl StageManagerUi {
             state.scroll_anim = None;
         }
 
-        let geometry_windows: Vec<(u64, Size<f64, Logical>)> =
-            windows.iter().map(|workspace| (workspace.id, workspace.size)).collect();
+        let geometry_windows: Vec<(u64, Size<f64, Logical>)> = windows
+            .iter()
+            .map(|workspace| (workspace.id, workspace.size))
+            .collect();
         let geometry = rail_geometry(
             area,
             state.reveal,
@@ -1083,9 +1085,8 @@ impl StageManagerUi {
             let reflow_t = (t / WORKSPACE_REFLOW_SHARE).clamp(0., 1.);
             let source = state.workspace_swap_source;
             let origin = state.workspace_swap_origin;
-            let fade_share =
-                (self.tuning.window_fade_ms as f64 / self.tuning.fly_ms.max(1) as f64)
-                    .clamp(0.01, 1.);
+            let fade_share = (self.tuning.window_fade_ms as f64 / self.tuning.fly_ms.max(1) as f64)
+                .clamp(0.01, 1.);
             let origin_fade = (t / fade_share).clamp(0., 1.);
             let old_cards = &state.reflow_cards;
             let top = cards
@@ -1108,9 +1109,8 @@ impl StageManagerUi {
                     // flight, then slide/fade it in during the last
                     // `landing_ms` so the window lands on an already formed
                     // card and icon row.
-                    let tail =
-                        (self.tuning.landing_ms as f64 / self.tuning.fly_ms.max(1) as f64)
-                            .clamp(0.01, 1.);
+                    let tail = (self.tuning.landing_ms as f64 / self.tuning.fly_ms.max(1) as f64)
+                        .clamp(0.01, 1.);
                     // `t` is eased by the flight curve; the landing tail is a
                     // wall-clock interval, so use the uncurved fraction.
                     let linear_t = swap.linear_progress();
@@ -1170,17 +1170,36 @@ impl StageManagerUi {
         if let Some(swap) = &state.workspace_swap {
             let t = swap.clamped_value().clamp(0., 1.);
             let reflow_t = (t / WORKSPACE_REFLOW_SHARE).clamp(0., 1.);
+            let source = state.workspace_swap_source;
             for card in &cards {
-                let Some(_workspace) = card.workspace else {
+                let Some(workspace) = card.workspace else {
                     continue;
                 };
-                // The receiving card carries the landing alpha, so its icon
-                // row fades in together with the stack plates. Before that the
-                // alpha is zero, which still warms the icon resolver cache.
+                // The receiving card carries the landing alpha. While the
+                // outgoing window is still approaching, put its icon row on
+                // the flying card so the row does not appear only after the
+                // card has already landed.
+                let (geometry, angle) = if source == Some(workspace) {
+                    state
+                        .workspace_flights
+                        .iter()
+                        .find(|flight| flight.workspace == Some(workspace) && !flight.incoming)
+                        .map_or((card.geometry, card.angle), |flight| {
+                            outgoing_pose(
+                                flight.from,
+                                card.geometry,
+                                flight.from_angle,
+                                card.angle,
+                                t,
+                            )
+                        })
+                } else {
+                    (card.geometry, card.angle)
+                };
                 icon_cards.push(StageRailIconCard {
                     members: card.members.clone(),
-                    geometry: card.geometry,
-                    angle: card.angle,
+                    geometry,
+                    angle,
                     alpha: card.alpha,
                 });
             }
