@@ -32,7 +32,7 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 
 - 固定 upstream `zed-industries/gpui` 的 rev 记在 `third_party/gpui/BASE`
-  （当前 `7a314005faf283a13a0e61eaa1ea6278f0d3036b`，上游 main；crates.io 最新发布仍是 v0.3.0）。
+  （当前 `a56be14bf9e66e598f2f78c1d5f3ba053f69e65f`，上游 main；crates.io 最新发布仍是 v0.3.0）。
 - 未合并到上游的改动以 `third_party/gpui/*.patch` 保存；`python3 scripts/prepare-gpui.py`
   把 upstream 快照（下载或 `--source`）解到 gitignored 的 `.gpui-src/` 并应用补丁。
   workspace 的 `gpui` / `gpui_platform` 是到 `.gpui-src` 的 path 依赖，所以**首次

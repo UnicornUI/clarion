@@ -4,7 +4,7 @@ Clarion does **not** vendor GPUI and does **not** depend on a long-lived fork.
 The build uses upstream [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
 at a pinned revision plus the small patch set in `third_party/gpui/`.
 
-- Upstream rev: `7a314005faf283a13a0e61eaa1ea6278f0d3036b` (main, 2026-12-16; crates.io latest release is still v0.3.0)
+- Upstream rev: `a56be14bf9e66e598f2f78c1d5f3ba053f69e65f` (main, 2026-12-17; crates.io latest release is still v0.3.0)
 - Branch/patch base record: `third_party/gpui/BASE`
 - Patch files: `third_party/gpui/*.patch`
 - Prepared checkout: `.gpui-src/` (gitignored, produced by the script)
@@ -68,6 +68,12 @@ Repeat for each branch. The fork's `main` must stay identical to upstream. Keep
 PR branches rebased; do not develop on the fork as a downstream.
 
 ## Recent upstream changes
+
+The 2026-12-17 sync (`a56be14b`) made `ParsedSvg::intrinsic_size` public and
+adjusted SVG atlas geometry limits, but the public `SvgRenderer`/`img()` paths
+Clarion uses did not need code changes. The patch set applied unchanged. The
+new size accessor is a candidate for exact longest-side icon rasters; the
+current `SvgSize::Size` path is sufficient for now.
 
 The 2026-12-16 sync (`7a314005`) rasterizes `img()` SVGs at their painted
 size and keeps a parsed SVG on `RenderImage` for later paint-time rasters. The

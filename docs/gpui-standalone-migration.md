@@ -7,7 +7,7 @@ and a few platform features are tracked below.
 ## Pin
 
 - Upstream: `https://github.com/zed-industries/gpui`
-- Revision: `7a314005faf283a13a0e61eaa1ea6278f0d3036b` (main, 2026-12-16; crates.io latest release is still v0.3.0)
+- Revision: `a56be14bf9e66e598f2f78c1d5f3ba053f69e65f` (main, 2026-12-17; crates.io latest release is still v0.3.0)
 - Not vendored: `scripts/prepare-gpui.py` materializes the upstream snapshot
   into gitignored `.gpui-src/` and applies `third_party/gpui/*.patch`; the workspace
   path-depends on `.gpui-src/crates/{gpui,gpui_platform}`.

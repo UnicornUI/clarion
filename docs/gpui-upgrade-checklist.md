@@ -130,19 +130,52 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 8. 把结论和测量数据补回本文件；未完成的改进留成带上下文的 TODO，不要只写
    “以后优化”。
 
-## 当前工作树的审查状态（2026-12-16）
+## 当前工作树的审查状态（2026-12-17）
 
 这里记录**当前未提交改动**对本文件三个问题的回答状态，避免把“检查清单”误当成
 “已经完成审查”。结论按改动组分开：
 
 | 改动组 | Q1 上游是否更优 | Q2 是否用 GPUI 统一路径 | Q3 缓存是否仍必要 | 状态 |
 | --- | --- | --- | --- | --- |
-| GPUI 同步到 `7a314005` | 部分：已采用 `SvgRenderer`/`image` feature；`RenderImage.svg` 的新 paint-size 路径按需求用于 Dock 之外 | 是：Shell/Settings 使用 `App::svg_renderer()`、GPUI `image` 解码 | `dock_image` 保留（上游按绘制尺寸缓存，Dock 放大每帧变尺寸）、`icons::image` 已删除；`artwork`/`file_icons` 待评估 | 基本通过，剩余缓存待评估 |
+| GPUI 同步到 `a56be14b` | 部分：SVG atlas 几何限制和公开的 `ParsedSvg::intrinsic_size` 改善图标绘制；尚未迁移到 intrinsic-size 精确尺寸 | 是：Shell/Settings 使用 `App::svg_renderer()`、GPUI `image` 解码 | 上游缓存语义没有变化：`dock_image` 保留、`icons::image` 已删除；`artwork`/`file_icons` 仍待优化 | 三问已复查，剩余为长期优化 |
 | SVG 渲染迁移 | 是：不再自己链接 resvg | 是：`SvgRenderer` + `image` feature | 是：Dock SVG 直接 `RenderImage`、trash 走 `dock_image`，不再维护 `Image` 缓存 | 基本完成 |
 | `image` feature 修复 | 不适用（这是 feature 开关） | 是：使用 GPUI `DefaultImageDecoder` | 不适用 | 已完成，有回归测试 |
 | 台前调度落地时序 | 不适用（合成器无 GPUI） | 不适用（合成器自己的 Animation） | 不适用 | 不在这三个问题的范围内 |
 | Dock tooltip 卡片/箭头 | 不适用（Shell 业务 UI，上游无对应组件） | 部分：使用 GPUI popup/frost 原语，但几何是 Clarion 自有 | 无缓存 | 已按现有统一原语实现 |
 | 备忘与文档 | 不适用 | 不适用 | 不适用 | 已完成 |
+
+### `a56be14b` 的三问结论（2026-12-17）
+
+**Q1：上游新实现是否更优？**
+
+- `243d0e1` 公开了 `ParsedSvg::intrinsic_size`。它可以让 Clarion 按 SVG 自身尺寸
+  计算“最长边 = N”的精确 raster，解决非正方形图标当前按宽度约束的问题；但现有
+  `SvgSize::Size(square)` 对绝大多数方形图标已经足够，暂不迁移，先记录为候选。
+- `9648ef8` 调整了 SVG 在 atlas 限制内的显示几何，`aa77ba4` 调整 sprite atlas
+  所有权；这些直接改善 `img()`/`svg()` 的绘制清晰度和裁剪行为，Clarion 不需要
+  额外代码。
+- `373f140` 等 draw trait、平台输入/窗口修复与我们的补丁兼容，补丁集无需变化。
+- 结论：**没有必须采用的新高优实现**；近期更新已经通过 GPUI 内部路径改善图标
+  清晰度，`intrinsic_size` 留作非正方形图标的后续优化。
+
+**Q2：是否用了 GPUI 统一路径？**
+
+- Shell/Settings 继续使用 `SvgRenderer` 和 `image` feature，没有重新引入直接
+  resvg；`img()` 的 SVG paint-size 路径也由 GPUI 统一处理。
+- 仍保留的自有路径均属于 Clarion 业务策略：`icons::artwork` / `file_icons` 的
+  4:3 裁切、圆角、旋转，`view::image_cache` 的 snapshot 生命周期；合成器没有 GPUI，
+  继续使用同版本 resvg。
+- 8 个补丁仍全部需要，本次没有新增补丁。
+
+**Q3：旧缓存是否还有必要？**
+
+- 上游没有新增或改变我们依赖的图片/SVG 缓存语义；`dock_image` 的桶缓存仍保留
+  （上游按绘制尺寸缓存，Dock 放大时尺寸连续变化）。
+- `icons::image` 已在上一轮删除；`icons::artwork` 和 `file_icons` 的 PNG/旋转缓存
+  仍用于裁切、圆角、旋转，保留但继续记录“重复 PNG 编码”优化项。
+- `view::image_cache` 仍用于 snapshot 的 `Image` 生命周期，保留并继续在淘汰时
+  释放 GPUI asset。
+- 结论：**没有需要新增或删除的缓存**；长期优化项不变。
 
 ### Q3 的确认结果与剩余优化
 
@@ -179,13 +212,15 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 在上游仍是私有/缺失。`0001`、`0005` 只做了上下文/import 适配。下次升级要重新
 核对上表，不能沿用“仍然需要”的结论。
 
-## 本次升级（0.2 → `7a314005`）的结论摘要
+## 本次升级（0.2 → `a56be14b`）的结论摘要
 
 - 已迁移 Shell/Settings 的 SVG 到 GPUI `SvgRenderer`，删除了自有 resvg 依赖；
   合成器因无 GPUI 仍保留同版本 `resvg 0.51`。
 - 必须启用 GPUI `image` feature，否则 raster 解码为 no-op；已加回归测试
   `icons::tests::raster_images_decode_through_gpui`。
 - `0001`、`0005` 因上游窗口/import 改动做了最小上下文调整；其余补丁仍需要。
+- `a56be14b` 只新增了公开的 `ParsedSvg::intrinsic_size` 和 SVG atlas 几何限制
+  调整；没有必须迁移的新实现，补丁集保持不变。三问结论已单独记录（见上）。
 - `dock_image` 桶缓存已确认保留（上游按绘制尺寸缓存，Dock 放大每帧变尺寸）；
   `icons::image` 已删除，trash 走 `dock_image`。`icons::artwork` 与 `file_icons`
   预览缓存的重复编码仍待下一次 profile 决定。
