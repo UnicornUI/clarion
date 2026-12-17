@@ -248,6 +248,14 @@ Also verify: `restore-window`, `toggle-touchpad` + event stream, pinch
 sensitivity, screenshots, wlr-screencopy/PipeWire casts, HDR/fullscreen toggle,
 VT switch and lock/unlock.
 
+## Merge reflection (mandatory)
+
+Every sync round ends with the three questions in
+`docs/niri-upstream-sync-2026-12-13.md` §11 (design philosophy, migration fit,
+coverage of Clarion's own features + optimisation opportunities), and the answers
+are written back there before the next round starts. A round is not "done" until
+that section is updated.
+
 ## Ledger
 
 | Date | Reference | Smithay | Branch HEAD | Notes |

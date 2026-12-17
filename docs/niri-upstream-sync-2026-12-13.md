@@ -438,3 +438,93 @@ IME/OSK）、dbus 信号单测、schema 测试；live 冒烟 OBS/portal 与锁�
 
 未做 live（缺硬件/需交互）：锁屏输入法层与锁屏 popup（需锁屏 + IME）、`drm-lease`（需头显）、
 HDR（需 HDR 显示/内容）。这些不阻塞合入，记录为后续人工验证项。
+
+## 11. 合并反思（每轮必做）
+
+把上游合并当成一次**架构对照**，不是逐个 cherry-pick。每轮结束前回答下面三问，结论写回本节，
+并据此调整下一轮计划。
+
+### 11.1 三问与检查动作
+
+**Q1 设计理念是否相违背？哪边实现更接近目的？能否只借语义、不借结构？**
+
+- 列出上游改动依赖的状态所有权（core 单一事实源 vs layout-local）、渲染模型（声明式
+  `ScenePlan` vs 逐层 `render()`）、进程模型（spawnserver vs 直接 fork）。
+- 与 Clarion 的既有边界对照：Shell 驱动最小化/台前调度、IPC capabilities 字符串、
+  自研 Vulkan 管线、PipeWire 仅 DMA-BUF；以及 core 导航、`ScenePlan`、动画分层。
+- 结论必须落到三选一：**对齐 niri 行为** / **保留 Clarion 实现但复制语义** / **不动**，
+  并写清理由与回滚成本。
+
+**Q2 迁移是否匹配当前设计？**
+
+- 落点层次是否正确（core / layout / scene / render_helpers / backend / IPC / Shell）。
+- 是否绕过现有抽象（`ScenePlan`、core 镜像、`Dock`/`Stage` 自有 UI、`SurfaceAppearance`）。
+- 副作用面是否都改到：配置 schema、IPC、Settings、Shell 消费点、fixture、vendor 记录。
+
+**Q3 是否覆盖自有特性，能否反过来优化自有实现？**
+
+- 逐项过一遍自有特性清单（预览、Stage/Expo/Cube、MRU、关闭动画、设置应用、Shell、Xwayland），
+  判断是否被新特性影响，以及是否测试过。
+- 检查新特性是否暴露自有实现的重复/缺失（共享 helper、契约测试模板、缺失的行为测试）。
+- 检查上游是否有更优实现可以替换我们自己的做法。
+
+### 11.2 本轮（Phase 1–7）的设计取舍
+
+| 主题 | niri 做法 | Clarion 形状 | 取舍 |
+| --- | --- | --- | --- |
+| `block-out-from kind=hide` | 在 `Tile`/`Mapped`/`MappedLayer::render` 各自早退 | 声明式 scene：`TileScene::render` + `SceneLayers` 过滤 | **借语义、改落点**。集中在所有布局共用的 scene 入口，顺带覆盖边框/阴影；比上游分散检查更不易漏（本轮正是漏了 floating 才补到 scene 层） |
+| 列移动 `focus=false` | 直接改 layout 内的列索引字段 | core 持有 `ColumnOrder` 镜像 | **新增 core 原语** `move_active_to_keep_index`，保持 core 是导航唯一事实源；不照搬字段操作 |
+| `skip-animation` | 一个 `animate: bool` 关掉 workspace-switch 动画 | 动画分层（switch / Stage 飞行 / cube） | **只关 workspace-switch**；键盘切工作区不触发 rail 飞行（飞行只在点卡片路径），所以不存在“关了动画还在飞”的缺口 |
+| 锁屏 IME layer | 渲染函数内按 client 过滤 layer | `OutputScene` + `ScenePlan` | **按声明式模型重写**：`SceneInputs.lock_screen_layers` 只在有 IME client 时加 Overlay/Top pass，`SceneLayers.lock_screen_client` 做过滤；plan 可单测 |
+| spawnserver | 构造时立即起子进程 | 同一个 `Spawner`，测试里每次构造都创建一个 compositor | **保持 lazy**（否则几百个 fixture 各起一个进程）；建议生产侧再加 eager（见 11.4） |
+| 服务端按键重复 | Smithay `KeyRepeat<State>` | 同 | **对齐**；IME grab 不转发重复与上游一致，记录为已知行为 |
+| `drm-lease` / `outputs-only` / ScreenCast V2 | 各自配置键/信号 | 有独立 backend/设备桥 | **无冲突**，按 Clarion 形状落地；补齐了断开时撤销租约这一安全修复 |
+
+### 11.3 自有特性覆盖矩阵
+
+| 自有特性 | 本轮新特性的影响 | 现状 |
+| --- | --- | --- |
+| Dock hover 窗口预览（`WindowPreviews`） | `hide` | 预览固定用 `RenderTarget::ScreenCapture` 采样，隐藏窗口产出空元素 → 不显示，安全 |
+| MRU / 窗口切换 | `hide` | 用 `RenderSnapshot`（`should_block_out`）→ 黑位、标题隐藏；与 niri 的取舍一致（保留槽位稳定布局） |
+| Stage / Expo / Cube 快照 | `hide` | 同上黑位。可选改进：改画空槽（产品决策，见 11.4） |
+| 关闭动画 | `hide` | 不预渲染 blocked-out 副本、`render` 返回空列表（已实现） |
+| Stage Manager rail | `move-window-to-new-workspace` | 复用 `Monitor::add_or_reuse_empty_workspace_at`；插入路径与交互移动共用，去重成功 |
+| 设置应用 | `drm-lease`、`outputs-only` | **未暴露**，目前只能写 KDL（见 11.4） |
+| Shell / Spotlight | `focus`、`skip-animation`、`FocusWindowPrevious` scope/filter | 构造点已同步；`skip-animation` 未进命令目录（可选） |
+| Xwayland satellite | spawnserver | 有意不走 spawnserver（需要 fd 传递）；`CHILD_DISPLAY` 语义不变 |
+| 输出预览 / 会话恢复 | 新输出字段 | `drm-lease` 默认 false，不影响既有预览/恢复路径 |
+
+### 11.4 优化机会（按优先级）
+
+1. **[高] `FocusWindowPrevious` 缺行为测试**：mock 客户端不支持 app_id，目前只有 schema/parse
+   覆盖。给 `src/tests/client.rs` 支持设置 app_id，补 `scope=workspace` 与 `filter=app-id`
+   两组用例（`recent_windows.debounce_ms = 0` 保证确定性）。
+2. **[高] 设置应用暴露 `drm-lease` 与 `focus-follows-mouse outputs-only`**：两个都是用户可达的
+   开关，现在只能手写 KDL，与“设置应用是唯一设置入口”的定位不一致。
+3. **[中] `Spawner` 生产侧 eager**：`main` 用 `Spawner::eager()`，首条 spawn 少一次子进程冷启动；
+   测试继续用 lazy 构造。
+4. **[中] schema 契约模板化**：本轮为 5 类“unit/tuple 变体新增 property”各写了一段几乎相同的
+   `FieldSpec` 断言。抽成 `assert_added_property(actual, previous, name, ty)` 之类的小工具，
+   后续动作改动会少一半样板。
+5. **[中] clap 大枚举**：动作枚举已大到让 `try_parse_from` 在默认测试线程爆栈（现用 16 MiB 线程
+   规避）。长期可考虑生成式子命令表，或至少把限制写进贡献说明。
+6. **[低] Stage/Expo 的 hide 表现**：黑位 vs 空槽需要产品决定；决定后统一 stage/expo/cube 与 MRU。
+7. **[低] `drm-lease` 撤销的单元测试**：`OutputDevice` 的租约集合可在无硬件下测试
+   “connector 断开 → 活动租约被移除”。
+
+### 11.5 过程教训
+
+- **不要凭假设判阻塞**：`outputs-only` 第一轮被记为“缺 core 原语”，实际 `focus_output` +
+  desktop transition 已具备语义；应先写最小失败测试确认缺什么。
+- **策略要落在共享抽象上**：`hide` 先加在 `Tile::render`，而 floating/dwindle 走
+  `tile.scene().render`；新增渲染策略前先枚举所有到像素的路径。
+- **大枚举动作要单个推进**：一个动作变体会牵动 schema 契约、clap、解析快照、Shell 构造点；
+  一次只改一个变体、跑通契约再下一个。
+- **上游无测试的提交要留审计**：例如锁屏 popup 上游无测试，本轮记录了最小可测路径与已知缺口。
+
+### 11.6 本轮结论
+
+对齐了用户可见行为，同时保留 Clarion 的四个边界（Shell 驱动最小化/Stage、IPC capabilities、
+Vulkan 管线、PipeWire DMA-BUF）；发生结构性分歧的 3 处（hide 落点、`focus=false` 原语、
+锁屏 IME 过滤）都按 Clarion 架构重写，并反向发现/修复了上游检查点不适合我们的问题。
+下一轮开始前先处理 11.4 的 1、2 两项（都是“自有特性没测到/没暴露”的问题，而非上游移植本身）。
