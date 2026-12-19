@@ -785,7 +785,9 @@ Expected: FAIL（飞行卡仍在用 texel 不同/圆角不同的离屏纹理）�
 
 - 飞行卡原本就 `front = Some(flight.core_id)`，不新增字段；渲染自然用 live 纹理。
 - 删除 `plan_workspaces` 里 `WORKSPACE_CARD_TEXTURE_SCALE` 的近卡逻辑（1624–1670 行）、
-  `texture_size`/`texture_radius` 字段与所有赋值；plate 残影用同一 `stack_layout`
+  `StageRailCard.texture_size`/`texture_radius` 字段与所有赋值，以及
+  `WorkspaceFlight.texture_size`（mod.rs 的 return 分支与 `src/ui/stage_manager/tests.rs`
+  的 flight 夹具都引用它）；plate 残影用同一 `stack_layout`
   （`card_geometry.size` + `flight.from.size`）计算几何，落点仍是 `projected_content_rect`。
 - 交接：`flight_landed` 时飞行卡消失、接收卡 alpha 1；两者窗口四边形由同一
   `card_mesh_area_in` 产生，不插入淡入/缩放。
