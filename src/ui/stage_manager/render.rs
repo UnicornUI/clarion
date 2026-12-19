@@ -398,6 +398,7 @@ impl StageManagerUi {
                     CardMembers {
                         members: &card.members,
                         front: card.front,
+                        plate: card.plate,
                     },
                     windows,
                     slot,
@@ -493,6 +494,7 @@ impl StageManagerUi {
                     CardMembers {
                         members: &card.members,
                         front: card.front,
+                        plate: card.plate,
                     },
                     windows,
                     slot,
@@ -692,6 +694,8 @@ impl StageManagerUi {
 struct CardMembers<'a> {
     members: &'a [u64],
     front: Option<u64>,
+    /// Render a single stack plate: a collect flight's ghost layers use it.
+    plate: bool,
 }
 
 /// Collect the card content scaled to the card size, clipped to rounded
@@ -709,6 +713,18 @@ fn collect_card_elements<R: ClarionRenderer>(
     let front = card_members.front;
     if slot.w < 1. || slot.h < 1. {
         return Vec::new();
+    }
+    if card_members.plate {
+        return stack_plate_element(
+            ctx,
+            slot,
+            output_scale,
+            corner_radius,
+            Point::<i32, smithay::utils::Physical>::from((0, 0)),
+            false,
+        )
+        .into_iter()
+        .collect();
     }
     if members.is_empty() {
         return card_overlay_element(ctx, slot, output_scale, corner_radius, true, drop_target)
@@ -756,7 +772,7 @@ fn collect_card_elements<R: ClarionRenderer>(
     // slot aspect. The focused card then reads as a window thumbnail (the
     // window fills it exactly) and the plates behind share the same shape,
     // rather than looking like a texture pasted inside a larger card. The
-    // collect flight derives its companion targets from the same layout.
+    // collect flight derives its trailing plate targets from the same layout.
     let front_size = front_mapped
         .map(|mapped| mapped.size().to_f64())
         .unwrap_or_else(|| Size::from((0., 0.)));

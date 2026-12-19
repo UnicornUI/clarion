@@ -26,7 +26,6 @@ fn an_outgoing_flight_slows_then_accelerates_into_the_rail() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
-        companion: None,
     };
     let (start, _) = flight_pose(&flight, 0.);
     assert_eq!(start, flight.from);
@@ -85,7 +84,6 @@ fn an_outgoing_flight_shrinks_around_the_middle_left_pivot() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
-        companion: None,
     };
     let (pose, _) = flight_pose(&flight, 0.35);
     assert!(pose.size.w < flight.from.size.w);
@@ -119,7 +117,6 @@ fn an_incoming_flight_moves_fast_before_growing_on_arrival() {
         to_angle: 0.,
         incoming: true,
         workspace: None,
-        companion: None,
     };
     let (start, start_angle) = flight_pose(&flight, 0.);
     assert_eq!(start, flight.from);
@@ -475,7 +472,6 @@ fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
-        companion: None,
     };
 
     // Early in the flight the pose is still far from the card.

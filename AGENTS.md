@@ -491,15 +491,15 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   `outgoing_pose` 跟随窗口移动，并在飞行前 30%（`WORKSPACE_ICON_APPEAR_SHARE`）内淡入，
   交接时已经完整，交接后固定在卡片槽位；它整体内缩（`pad = clamp(卡片宽 * 6%, 4..10)`，
   超宽时压缩 step），不会再贴屏幕左缘。
-  多窗口 workspace 收纳时，focused 之外的其他成员各带一张自己的飞行卡
-  （`WORKSPACE_COMPANION_KEY`）。它们不单独走一条路径，而是跟随 focused 的飞行姿态
-  （`outgoing_pose` + `card_content_rect` 的缩放），只在飞行后段
-  （`WORKSPACE_COMPANION_APPEAR`，0.72 之后在 `WORKSPACE_COMPANION_FADE` 内淡入）才进入
-  plan：显形时已经是卡片大小、层叠在 focused 后面，并按 `WORKSPACE_COMPANION_TRAIL`
-  从右侧落后再收拢，落地时 trail 归零、正好落在卡片自身的 plate 四边形上（布局由
-  `stack_layout` 统一，渲染与飞行目标共用）。成员卡纹理按卡片内容尺寸 ×1.6 渲染一次，
-  不画 plate；不要恢复“整卡合成”或窗口尺寸的离屏纹理，那是之前的卡顿来源。交接帧成员卡
-  消失，接收卡用自带的 plate 接管。
+  多窗口 workspace 收纳时，focused 身后的 plate 作为**运动残影**跟着飞
+  （`WORKSPACE_PLATE_KEY`）：它们不单独走路径，而是共享 focused 的姿态
+  （缩放/角度/shear），第一帧就正好藏在窗口背后（offset 0，不会凭空出现），随运动按
+  `WORKSPACE_PLATE_TRAIL` 的正弦拖尾（alpha `WORKSPACE_PLATE_ALPHA`，低于卡片自身
+  plate），在飞行后段（`WORKSPACE_PLATE_SETTLE`，到 `WORKSPACE_PLATE_SETTLE_END`）
+  收进卡片自身的 plate 偏移并回到全不透明，交接帧与接收卡的 plate 四边形完全重合。
+  plate 纹理是卡片尺寸的静态单板、同一次飞行共用一张（`collect_card_elements` 的
+  `plate` 分支），布局由 `stack_layout` 统一；不要恢复“整卡合成”、成员窗口飞行卡或
+  窗口尺寸的离屏纹理，那是之前的卡顿/突兀来源。
   接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
   `workspace_swap` 期间冻结周期纹理刷新，落地后每次只允许一张卡片做周期重绘（每帧一次的
   预算），避免所有卡片同时过期造成落地卡顿。形成期间跳过该卡的 card-entry 动画。

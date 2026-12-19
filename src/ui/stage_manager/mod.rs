@@ -56,28 +56,27 @@ const WORKSPACE_LANDING_HANDOFF: f64 = 0.985;
 /// already fully visible at the card slot.
 const WORKSPACE_ICON_APPEAR_SHARE: f64 = 0.3;
 
-/// Texture-key namespace for the companion windows that ride behind the
-/// focused window while a grouped workspace is collected.
-const WORKSPACE_COMPANION_KEY: u64 = 1 << 61;
+/// Texture-key namespace for the plate layers that trail a grouped collect
+/// flight behind the focused window. Every plate of one flight shares this
+/// key (and therefore one cached plate texture), because they are identical.
+const WORKSPACE_PLATE_KEY: u64 = 1 << 61;
 
-/// Linear share of the collect flight after which the companion cards become
-/// visible. They are only shown once the group is close to the rail, so the
-/// extra window textures are rendered late and the stack is already formed
-/// when it appears.
-const WORKSPACE_COMPANION_APPEAR: f64 = 0.72;
+/// How far the plates trail behind the front card mid-flight, as a fraction of
+/// the card size. The trail follows a sine over the flight, so the plates are
+/// exactly behind the front at the start and exactly on their slots at the end.
+const WORKSPACE_PLATE_TRAIL: f64 = 0.22;
 
-/// Share over which a companion fades in after `WORKSPACE_COMPANION_APPEAR`.
-const WORKSPACE_COMPANION_FADE: f64 = 0.08;
+/// Linear share of the flight over which the plates settle from the trail onto
+/// the card's own plate offsets.
+const WORKSPACE_PLATE_SETTLE: f64 = 0.4;
 
-/// Extra delay per companion so their one-time textures render on different
-/// frames and the stack inserts one card after another.
-const WORKSPACE_COMPANION_STAGGER: f64 = 0.04;
+/// Linear share at which the settles ends. It is before the landing handoff so
+/// the plates are already at the card's offsets on the swap frame.
+const WORKSPACE_PLATE_SETTLE_END: f64 = 0.94;
 
-/// How far behind the group each companion starts, as a fraction of the card
-/// size, and how much bigger it is while trailing. Both decay to zero by the
-/// handoff, so the companion lands exactly on its plate.
-const WORKSPACE_COMPANION_TRAIL: [f64; 2] = [0.32, 0.6];
-const WORKSPACE_COMPANION_LIFT: f64 = 0.12;
+/// Plate opacity at the start of the trail; it reaches the card's own plate
+/// opacity at the handoff.
+const WORKSPACE_PLATE_ALPHA: f64 = 0.45;
 
 /// The window-content rect inside a rail card slot, matching the offscreen card
 /// texture's letterbox fit. Flights use it as their endpoint so the window ends
@@ -202,9 +201,9 @@ pub(crate) struct StageRailCard {
     /// A window drag is currently over this workspace card.
     pub(crate) drop_target: bool,
     pub(crate) interactive: bool,
-    /// A companion window riding behind the focused window during a collect
-    /// flight. Companions sort behind the front card and ahead of the rail.
-    pub(crate) companion: bool,
+    /// A plate layer trailing behind the focused window during a collect
+    /// flight. Plates sort behind the front card and ahead of the rail.
+    pub(crate) plate: bool,
 }
 
 /// Owned, per-frame description of the rail for one output.
@@ -256,9 +255,6 @@ struct WorkspaceFlight {
     incoming: bool,
     /// Outgoing flights follow their workspace card while the rail reflows.
     workspace: Option<u64>,
-    /// Stack index of a companion window that rides behind the focused one
-    /// while a grouped workspace is collected. `None` is the focused flight.
-    companion: Option<usize>,
 }
 
 fn lerp_rect(
@@ -837,7 +833,6 @@ impl StageManagerUi {
         &mut self,
         output: &Output,
         outgoing: &[(u64, Rectangle<f64, Logical>)],
-        companions: &[(u64, Rectangle<f64, Logical>)],
         incoming: &[(u64, Rectangle<f64, Logical>)],
         outgoing_card: Rectangle<f64, Logical>,
         outgoing_angle: f64,
@@ -870,22 +865,6 @@ impl StageManagerUi {
                 to_angle: outgoing_angle,
                 incoming: false,
                 workspace: Some(source),
-                companion: None,
-            });
-        }
-        for (index, (core_id, from)) in companions.iter().enumerate() {
-            // Companions do not fly on their own path: their pose is derived
-            // from the focused flight, so `from`/`to` only keep the window
-            // size and the workspace.
-            state.workspace_flights.push(WorkspaceFlight {
-                core_id: *core_id,
-                from: *from,
-                to: *from,
-                from_angle: 0.,
-                to_angle: outgoing_angle,
-                incoming: false,
-                workspace: Some(source),
-                companion: Some(index + 1),
             });
         }
         for (core_id, to) in incoming {
@@ -897,7 +876,6 @@ impl StageManagerUi {
                 to_angle: 0.,
                 incoming: true,
                 workspace: None,
-                companion: None,
             });
         }
         state.workspace_swap_source = Some(source);
@@ -1189,7 +1167,7 @@ impl StageManagerUi {
                 alpha,
                 drop_target: state.drop_target == Some(id),
                 interactive: true,
-                companion: false,
+                plate: false,
             });
         }
         if allow_entries
@@ -1349,11 +1327,10 @@ impl StageManagerUi {
                 let Some(workspace) = card.workspace else {
                     continue;
                 };
-                let outgoing = state.workspace_flights.iter().find(|flight| {
-                    flight.workspace == Some(workspace)
-                        && !flight.incoming
-                        && flight.companion.is_none()
-                });
+                let outgoing = state
+                    .workspace_flights
+                    .iter()
+                    .find(|flight| flight.workspace == Some(workspace) && !flight.incoming);
                 let (geometry, angle, alpha) = if let Some(flight) = outgoing {
                     if flight_landed(flight, t, linear_t) {
                         (card.geometry, card.angle, 1.)
@@ -1383,90 +1360,6 @@ impl StageManagerUi {
                 });
             }
             for flight in &state.workspace_flights {
-                if let Some(index) = flight.companion {
-                    // A companion rides the focused flight: it is only added
-                    // once the group is close to the rail, and its pose is the
-                    // front card scaled by the front's current size with a
-                    // decaying trail, so it lands exactly on its plate.
-                    let appear_at = WORKSPACE_COMPANION_APPEAR
-                        + WORKSPACE_COMPANION_STAGGER * (index - 1) as f64;
-                    if linear_t >= WORKSPACE_LANDING_HANDOFF || linear_t < appear_at {
-                        continue;
-                    }
-                    let Some(card) = cards
-                        .iter()
-                        .find(|card| card.workspace == flight.workspace)
-                        .cloned()
-                    else {
-                        continue;
-                    };
-                    let Some(front) = state.workspace_flights.iter().find(|other| {
-                        other.workspace == flight.workspace
-                            && !other.incoming
-                            && other.companion.is_none()
-                    }) else {
-                        continue;
-                    };
-                    let Some(layout) = stack_layout(
-                        card.geometry.size,
-                        front.from.size,
-                        card.members.len(),
-                    ) else {
-                        continue;
-                    };
-                    if index >= layout.count {
-                        continue;
-                    }
-                    let (front_pose, front_angle) = outgoing_pose(
-                        front.from,
-                        front.to,
-                        front.from_angle,
-                        front.to_angle,
-                        t,
-                    );
-                    let content = card_content_rect(
-                        Rectangle::from_size(card.geometry.size),
-                        front.from.size,
-                    );
-                    let scale = (front_pose.size.w / content.size.w).clamp(0.01, 100.);
-                    let land = ((linear_t - appear_at)
-                        / (WORKSPACE_LANDING_HANDOFF - appear_at))
-                        .clamp(0., 1.);
-                    let trail = WORKSPACE_COMPANION_TRAIL[(index - 1).min(1)] * (1. - land);
-                    let local = layout.card_rect(index);
-                    let lift = 1. + trail * WORKSPACE_COMPANION_LIFT;
-                    let dx = (local.loc.x - content.loc.x + trail * layout.card.w) * scale;
-                    let dy = (local.loc.y - content.loc.y + trail * layout.card.h * 0.18) * scale;
-                    let cos = front_angle.cos();
-                    let sin = front_angle.sin();
-                    let geometry = Rectangle::new(
-                        Point::from((
-                            front_pose.loc.x + dx * cos,
-                            front_pose.loc.y + dy + dx * sin * self.tuning.shear,
-                        )),
-                        Size::from((
-                            local.size.w * scale * lift,
-                            local.size.h * scale * lift,
-                        )),
-                    );
-                    let appear =
-                        ((linear_t - appear_at) / WORKSPACE_COMPANION_FADE).clamp(0., 1.);
-                    let alpha = (appear * appear * (3. - 2. * appear)) as f32;
-                    cards.push(StageRailCard {
-                        core_id: flight.core_id | WORKSPACE_COMPANION_KEY,
-                        workspace: None,
-                        members: vec![flight.core_id],
-                        front: Some(flight.core_id),
-                        texture_size: layout.card.upscale(1.6),
-                        geometry,
-                        angle: front_angle,
-                        alpha,
-                        drop_target: false,
-                        interactive: false,
-                        companion: true,
-                    });
-                    continue;
-                }
                 let landed = flight_landed(flight, t, linear_t);
                 if landed {
                     // The receiving card now draws the same content at the
@@ -1502,8 +1395,79 @@ impl StageManagerUi {
                     alpha: 1.,
                     drop_target: false,
                     interactive: false,
-                    companion: false,
+                    plate: false,
                 });
+                if flight.incoming {
+                    continue;
+                }
+                // A grouped workspace trails its plates behind the focused
+                // window: they share the flight pose, start exactly behind the
+                // window, smear out along the motion as ghosts and settle onto
+                // the card's own plate offsets right before the handoff.
+                let Some(card) = cards
+                    .iter()
+                    .find(|card| card.workspace == flight.workspace)
+                    .cloned()
+                else {
+                    continue;
+                };
+                if card.members.len() < 2 {
+                    continue;
+                }
+                let Some(layout) =
+                    stack_layout(card.geometry.size, flight.from.size, card.members.len())
+                else {
+                    continue;
+                };
+                let content = card_content_rect(
+                    Rectangle::from_size(card.geometry.size),
+                    flight.from.size,
+                );
+                let scale = (geometry.size.w / content.size.w).clamp(0.01, 100.);
+                let settle = ((linear_t - (WORKSPACE_PLATE_SETTLE_END - WORKSPACE_PLATE_SETTLE))
+                    / WORKSPACE_PLATE_SETTLE)
+                    .clamp(0., 1.);
+                let settle = settle * settle * (3. - 2. * settle);
+                let trail = (std::f64::consts::PI
+                    * (linear_t / WORKSPACE_PLATE_SETTLE_END).clamp(0., 1.))
+                    .sin()
+                    * (1. - settle);
+                let alpha =
+                    (WORKSPACE_PLATE_ALPHA + (1. - WORKSPACE_PLATE_ALPHA) * settle) as f32;
+                let cos = angle.cos();
+                let sin = angle.sin();
+                for index in 1..layout.count {
+                    let local = layout.card_rect(index);
+                    let dx = ((local.loc.x - content.loc.x) * settle
+                        + WORKSPACE_PLATE_TRAIL * layout.card.w * trail)
+                        * scale;
+                    let dy = ((local.loc.y - content.loc.y) * settle
+                        + WORKSPACE_PLATE_TRAIL * layout.card.h * 0.22 * trail)
+                        * scale;
+                    let lift = 1. + trail * 0.08;
+                    cards.push(StageRailCard {
+                        core_id: flight.core_id | WORKSPACE_PLATE_KEY,
+                        workspace: None,
+                        members: Vec::new(),
+                        front: None,
+                        texture_size: layout.card,
+                        geometry: Rectangle::new(
+                            Point::from((
+                                geometry.loc.x + dx * cos,
+                                geometry.loc.y + dy + dx * sin * self.tuning.shear,
+                            )),
+                            Size::from((
+                                layout.card.w * scale * lift,
+                                layout.card.h * scale * lift,
+                            )),
+                        ),
+                        angle,
+                        alpha,
+                        drop_target: false,
+                        interactive: false,
+                        plate: true,
+                    });
+                }
             }
         } else {
             icon_cards = cards
@@ -1526,7 +1490,7 @@ impl StageManagerUi {
             let rank = |card: &StageRailCard| {
                 if card.workspace.is_some() {
                     2
-                } else if card.companion {
+                } else if card.plate {
                     1
                 } else {
                     0
