@@ -354,6 +354,7 @@ fn a_hover_leaving_mid_flip_keeps_the_velocity() {
             workspace: Some(7),
             members: Vec::new(),
             front: None,
+            privacy: CardPrivacy::Normal,
             texture_size: rect.size,
             geometry: rect,
             angle: 0.,

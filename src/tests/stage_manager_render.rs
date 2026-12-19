@@ -1,6 +1,7 @@
 use clarion_config::{
     BlockOutFrom, BlockOutTarget, Config, WindowRule, Workspace, WorkspaceName,
 };
+use smithay::output::Output;
 use smithay::utils::{Logical, Point};
 
 use super::client::ClientId;
@@ -96,6 +97,50 @@ fn setup_workspace_rail_with(configure: impl FnOnce(&mut Config)) -> Fixture {
     f.clarion().update_render_elements(None);
     f.clarion_complete_animations();
     f
+}
+
+#[test]
+fn a_workspace_card_records_its_preview_privacy() {
+    use crate::ui::stage_manager::CardPrivacy;
+
+    let plan_privacy = |f: &mut Fixture, output: &Output| {
+        f.clarion()
+            .stage_manager_pointer_moved(output, Point::from((1., 120.)));
+        f.clarion().stage_manager_ui.update_config(true);
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        plan.cards
+            .into_iter()
+            .find(|card| card.workspace.is_some() && card.front.is_some())
+            .expect("an inactive workspace previews its focused window")
+            .privacy
+    };
+
+    let mut normal = setup_workspace_rail();
+    let output = normal.clarion_output(1);
+    assert_eq!(plan_privacy(&mut normal, &output), CardPrivacy::Normal);
+
+    let mut hidden = setup_workspace_rail_with(|config| {
+        config.window_rules.push(WindowRule {
+            block_out_from: Some(BlockOutFrom::hide(BlockOutTarget::ScreenCapture)),
+            ..Default::default()
+        });
+    });
+    let output = hidden.clarion_output(1);
+    assert_eq!(plan_privacy(&mut hidden, &output), CardPrivacy::Hide);
+
+    let mut filled = setup_workspace_rail_with(|config| {
+        config.window_rules.push(WindowRule {
+            block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
+            ..Default::default()
+        });
+    });
+    let output = filled.clarion_output(1);
+    assert_eq!(plan_privacy(&mut filled, &output), CardPrivacy::Fill);
 }
 
 #[test]

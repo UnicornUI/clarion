@@ -23,7 +23,7 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::animation::{Animation, Clock, Curve};
-use crate::layout::Layout;
+use crate::layout::{Layout, LayoutElement};
 use crate::window::Mapped;
 use crate::render_helpers::RenderTarget;
 
@@ -234,6 +234,8 @@ pub(crate) struct StageRailCard {
     /// The remaining members are cheap stacking plates, so the card cost does
     /// not grow with the window count.
     pub(crate) front: Option<u64>,
+    /// Privacy policy for the preview content, evaluated with screen-capture semantics.
+    pub(crate) privacy: CardPrivacy,
     /// The size used for the offscreen card texture. Hover lift only grows the
     /// mesh quad, so this stays at the rail slot size and the texture is not
     /// re-rendered once per hover frame.
@@ -1348,6 +1350,21 @@ impl StageManagerUi {
         state.rail_right = geometry.rail_right;
 
         let resting_angle = self.tuning.resting_angle;
+        let preview_privacy = |core_id: Option<u64>| {
+            core_id
+                .and_then(|core_id| {
+                    layout
+                        .windows()
+                        .find(|(_, mapped)| mapped.core_id() == core_id)
+                        .map(|(_, mapped)| {
+                            card_privacy(
+                                mapped.rules().block_out_from,
+                                RenderTarget::ScreenCapture,
+                            )
+                        })
+                })
+                .unwrap_or(CardPrivacy::Normal)
+        };
         let mut cards = Vec::with_capacity(geometry.cards.len());
         for (id, rect, alpha) in geometry.cards {
             let Some(workspace) = windows.iter().find(|workspace| workspace.id == id) else {
@@ -1385,6 +1402,7 @@ impl StageManagerUi {
                 workspace: Some(id),
                 members: workspace.members.clone(),
                 front: workspace.focused,
+                privacy: preview_privacy(workspace.focused),
                 texture_size: rect.size,
                 geometry: card_geometry,
                 angle: resting_angle * (1. - hover),
@@ -1602,6 +1620,7 @@ impl StageManagerUi {
                         workspace: None,
                         members: vec![flight.core_id],
                         front: Some(flight.core_id),
+                        privacy: preview_privacy(Some(flight.core_id)),
                         texture_size,
                         geometry,
                         angle,
@@ -1692,6 +1711,7 @@ impl StageManagerUi {
                     workspace: None,
                     members: vec![flight.core_id],
                     front: Some(flight.core_id),
+                    privacy: preview_privacy(Some(flight.core_id)),
                     texture_size,
                     geometry,
                     angle,
@@ -1754,6 +1774,7 @@ impl StageManagerUi {
                         workspace: None,
                         members: Vec::new(),
                         front: None,
+                        privacy: CardPrivacy::Normal,
                         texture_size: layout.card,
                         geometry: Rectangle::new(
                             Point::from((
