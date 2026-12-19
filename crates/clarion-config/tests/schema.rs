@@ -23,6 +23,25 @@ mod before {
     include!("fixtures/schema-v1.rs");
 }
 
+/// Assert `actual` gained exactly one field with `field`'s name and full
+/// spec, and that every other field and variant is unchanged from `previous`.
+fn assert_added_field(actual: &TypeSpec, previous: &TypeSpec, field: FieldSpec) {
+    let added: Vec<_> = actual
+        .fields
+        .iter()
+        .filter(|candidate| candidate.name == field.name)
+        .copied()
+        .collect();
+    assert_eq!(added, [field], "{} gained {}", actual.name, field.name);
+    let existing: Vec<_> = actual
+        .fields
+        .iter()
+        .filter(|candidate| candidate.name != field.name)
+        .collect();
+    assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
+    assert_eq!(actual.variants, previous.variants);
+}
+
 const ADDED_ACTION_FIELDS: &[&str] = &[
     "change-vt",
     "set-window-fullscreen",
@@ -516,55 +535,31 @@ fn public_catalog_preserves_previous_editor_contract() {
             assert_eq!(existing, previous_fields);
             assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "layout" && actual.name == "LayoutPart" {
-            let added: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name == "fullscreen-backdrop-color")
-                .copied()
-                .collect();
-            assert_eq!(
-                added,
-                [FieldSpec {
+            assert_added_field(
+                &actual,
+                previous,
+                FieldSpec {
                     name: "fullscreen-backdrop-color",
                     ty: "Color",
                     kind: "child",
                     scalar: false,
                     repeated: false,
                     optional: true,
-                }]
+                },
             );
-            let existing: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name != "fullscreen-backdrop-color")
-                .collect();
-            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
-            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "appearance" && actual.name == "BackgroundEffectRule" {
-            let added: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name == "liquid-glass")
-                .copied()
-                .collect();
-            assert_eq!(
-                added,
-                [FieldSpec {
+            assert_added_field(
+                &actual,
+                previous,
+                FieldSpec {
                     name: "liquid-glass",
                     ty: "bool",
                     kind: "child",
                     scalar: true,
                     repeated: false,
                     optional: true,
-                }]
+                },
             );
-            let existing: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name != "liquid-glass")
-                .collect();
-            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
-            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "gestures" && actual.name == "HotCorners" {
             let added: Vec<_> = actual
                 .fields
@@ -584,105 +579,57 @@ fn public_catalog_preserves_previous_editor_contract() {
             assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
             assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "input" && actual.name == "Touchpad" {
-            let added: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name == "pinch-sensitivity")
-                .copied()
-                .collect();
-            assert_eq!(
-                added,
-                [FieldSpec {
+            assert_added_field(
+                &actual,
+                previous,
+                FieldSpec {
                     name: "pinch-sensitivity",
                     ty: "FloatOrInt",
                     kind: "child",
                     scalar: true,
                     repeated: false,
                     optional: true,
-                }]
+                },
             );
-            let existing: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name != "pinch-sensitivity")
-                .collect();
-            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
-            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "misc" && actual.name == "StageManagerPart" {
-            let added: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name == "windows")
-                .copied()
-                .collect();
-            assert_eq!(
-                added,
-                [FieldSpec {
+            assert_added_field(
+                &actual,
+                previous,
+                FieldSpec {
                     name: "windows",
                     ty: "StageManagerWindows",
                     kind: "child",
                     scalar: false,
                     repeated: false,
                     optional: true,
-                }]
+                },
             );
-            let existing: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name != "windows")
-                .collect();
-            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
-            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "misc" && actual.name == "StageManager" {
-            let added: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name == "windows")
-                .copied()
-                .collect();
-            assert_eq!(
-                added,
-                [FieldSpec {
+            assert_added_field(
+                &actual,
+                previous,
+                FieldSpec {
                     name: "windows",
                     ty: "StageManagerWindows",
                     kind: "field",
                     scalar: false,
                     repeated: false,
                     optional: false,
-                }]
+                },
             );
-            let existing: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name != "windows")
-                .collect();
-            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
-            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "misc" && actual.name == "OverviewPart" {
-            let added: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name == "stage-manager")
-                .copied()
-                .collect();
-            assert_eq!(
-                added,
-                [FieldSpec {
+            assert_added_field(
+                &actual,
+                previous,
+                FieldSpec {
                     name: "stage-manager",
                     ty: "StageManagerPart",
                     kind: "child",
                     scalar: false,
                     repeated: false,
                     optional: true,
-                }]
+                },
             );
-            let existing: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name != "stage-manager")
-                .collect();
-            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
-            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "binds"
             && matches!(
                 actual.name,
@@ -692,30 +639,18 @@ fn public_catalog_preserves_previous_editor_contract() {
                     | "Action::FocusWorkspacePrevious"
             )
         {
-            let skip: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name == "skip-animation")
-                .copied()
-                .collect();
-            assert_eq!(
-                skip,
-                [FieldSpec {
+            assert_added_field(
+                &actual,
+                previous,
+                FieldSpec {
                     name: "skip-animation",
                     ty: "bool",
                     kind: "property",
                     scalar: true,
                     repeated: false,
                     optional: true,
-                }]
+                },
             );
-            let existing: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name != "skip-animation")
-                .collect();
-            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
-            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "appearance" && actual.name == "BlockOutFrom" {
             assert_eq!(
                 actual.fields,
@@ -740,30 +675,18 @@ fn public_catalog_preserves_previous_editor_contract() {
             );
             assert!(actual.variants.is_empty());
         } else if actual.module == "input" && actual.name == "FocusFollowsMouse" {
-            let added = actual
-                .fields
-                .iter()
-                .filter(|field| field.name == "outputs-only")
-                .copied()
-                .collect::<Vec<_>>();
-            assert_eq!(
-                added,
-                [FieldSpec {
+            assert_added_field(
+                &actual,
+                previous,
+                FieldSpec {
                     name: "outputs-only",
                     ty: "bool",
                     kind: "property",
                     scalar: true,
                     repeated: false,
                     optional: true,
-                }]
+                },
             );
-            let existing: Vec<_> = actual
-                .fields
-                .iter()
-                .filter(|field| field.name != "outputs-only")
-                .collect();
-            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
-            assert_eq!(actual.variants, previous.variants);
         } else if actual.module == "binds"
             && matches!(
                 actual.name,
