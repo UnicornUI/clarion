@@ -100,8 +100,8 @@ impl Mapped {
 - 只取 **toplevel 表面**当前缓冲区的纹理句柄克隆；无 buffer、未映射、纹理已回收时返回
   `None`；`SolidColor`（单像素 buffer）也返回 `None`，让卡片走占位路径。
 - 渲染层（`src/ui/stage_manager/render.rs`）拿现有的 `windows: &dyn WindowLookup<Mapped>`
-  调它并包成 `WindowTexture<T> { texture, used, transform, commit }`；不需要新的对象安全
-  trait，也不需要 `OutputScene`/compositor 接线（`from_surface` 需要 `&mut Renderer`，
+  直接调它（`ToplevelTexture` 已含 `source/used/transform/commit`，不再包一层）；不需要新的
+  对象安全 trait，也不需要 `OutputScene`/compositor 接线（`from_surface` 需要 `&mut Renderer`，
   对象安全 trait 做不到）。
 - `privacy` 由 plan 通过窗口规则 + 预览 target 计算后放进 `StageRailCard.privacy`；
   纹理查询只负责“有没有内容”。

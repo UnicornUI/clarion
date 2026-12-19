@@ -26,6 +26,9 @@
   `windows: &dyn WindowLookup<Mapped>`，纹理在本文件内按需构造。
 - 禁止每帧 CPU 光栅化 plate/占位（`stack_plate_pixels` / `card_overlay_pixels`）；只允许
   按参数 miss 时生成一次并缓存导入后的 GPU 纹理。
+- 不新增本 Task 用不到的 `pub(crate)` 类型/字段：`cargo build` 的 dead_code 警告也是噪音。
+  只在真正被读取的那个 Task 里加（`ToplevelTexture::transform` 是唯一的临时例外，Task 6 删除
+  它的 `#[allow(dead_code)]`）。
 - Vulkan shader 改动必须用 `glslc --target-env=vulkan1.2` 重新生成并提交 `.spv`
   （`/usr/bin/glslc` 已安装）。
 
@@ -305,7 +308,6 @@ git commit -m "feat(scene): expose a window's live toplevel texture"
 
 **Files:**
 - Modify: `src/ui/stage_manager/mod.rs`（`CardPrivacy`、`card_privacy`）
-- Modify: `src/ui/stage_manager/render.rs`（`WindowTexture<T>`）
 - Test: `src/ui/stage_manager/tests.rs`
 
 **Interfaces:**
@@ -319,16 +321,10 @@ git commit -m "feat(scene): expose a window's live toplevel texture"
       rule: Option<BlockOutFrom>,
       target: RenderTarget,
   ) -> CardPrivacy;
-
-  /// 一张 live 窗口纹理。`used` 是 buffer 坐标下的有效区域（view/src crop），
-  /// 用来计算 UV 的 `used / texture.size()`。
-  pub(crate) struct WindowTexture<T> {
-      pub(crate) texture: T,
-      pub(crate) used: Size<f64, Buffer>,
-      pub(crate) transform: Transform,
-      pub(crate) commit: CommitCounter,
-  }
   ```
+
+  `WindowTexture<T>` 不再单独定义：Task 1 的 `ToplevelTexture<T>` 已经带了
+  `source/used/transform/commit`，Task 6 直接使用它。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -366,10 +362,8 @@ Expected: FAIL（类型/函数不存在）。
 - [ ] **Step 3: 实现**
 
 - `card_privacy` 就是 `if target.should_hide(rule) { Hide } else if target.should_block_out(rule) { Fill } else { Normal }`。
-- `WindowTexture<T>` 放 `render.rs`；`T` 是渲染器的 `TextureId`（GLES 的 `GlesTexture`、
-  Vulkan 的 `VulkanTexture`）。不需要 trait、不需要 `OutputScene` 字段：Task 6 在
-  `render_cards_gles/native` 里用现有的 `windows: &dyn WindowLookup<Mapped>` 调
-  `toplevel_texture`。
+- 不需要 trait、不需要 `OutputScene` 字段：Task 6 在 `render_cards_gles/native` 里用现有的
+  `windows: &dyn WindowLookup<Mapped>` 调 `toplevel_texture`。
 
 - [ ] **Step 4: 跑测试**
 
@@ -379,7 +373,7 @@ Expected: PASS。
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/ui/stage_manager/mod.rs src/ui/stage_manager/render.rs src/ui/stage_manager/tests.rs
+git add src/ui/stage_manager/mod.rs src/ui/stage_manager/tests.rs
 git commit -m "feat(stage-manager): classify card preview privacy"
 ```
 
