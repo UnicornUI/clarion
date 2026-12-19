@@ -454,9 +454,17 @@ impl StageManagerUi {
                 // skipped, so a landing card can fade in without a render hitch.
                 continue;
             }
-            let content = texture
-                .rendered_content
-                .unwrap_or_else(|| Rectangle::from_size(slot));
+            // Only rail cards letterbox the window inside their slot. Flight
+            // cards draw the window texture over the flight pose, so they keep
+            // the full texture rect; using the trimmed content there shrank the
+            // window during the collect/restore animations.
+            let content = if card.workspace.is_some() {
+                texture
+                    .rendered_content
+                    .unwrap_or_else(|| Rectangle::from_size(slot))
+            } else {
+                Rectangle::from_size(slot)
+            };
             let Some((area, vertices)) =
                 card_mesh_area_in(card, self.tuning.shear, content)
             else {
@@ -568,9 +576,17 @@ impl StageManagerUi {
                 // skipped, so a landing card can fade in without a render hitch.
                 continue;
             }
-            let content = texture
-                .rendered_content
-                .unwrap_or_else(|| Rectangle::from_size(slot));
+            // Only rail cards letterbox the window inside their slot. Flight
+            // cards draw the window texture over the flight pose, so they keep
+            // the full texture rect; using the trimmed content there shrank the
+            // window during the collect/restore animations.
+            let content = if card.workspace.is_some() {
+                texture
+                    .rendered_content
+                    .unwrap_or_else(|| Rectangle::from_size(slot))
+            } else {
+                Rectangle::from_size(slot)
+            };
             let Some((area, vertices)) =
                 card_mesh_area_in(card, self.tuning.shear, content)
             else {
