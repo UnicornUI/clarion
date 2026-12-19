@@ -372,7 +372,7 @@ workspace 卡片为空时绘制一个可点击的纯色占位，不把空 worksp
 台前调度 rail 的槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
 宽 workspace 的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
 卡片窗口内容来自 live toplevel 纹理；plate/占位/拖放 part 按静止尺寸缓存，hover/flight 只缩放
-四边形，圆角由 mesh 遮罩。`StageRailCard::texture_size` 现为 `slot_size`：workspace 卡用静止槽位，
+四边形，圆角由 mesh 遮罩。`StageRailCard::slot_size` 是光栅参考尺寸：workspace 卡用静止槽位，
 flight/return 用当前 pose，ghost plate 用 `layout.card`；四边形按 `geometry/slot_size` 缩放。
 交接依靠终端吸附和同一张 live 纹理，无需纹理切换。隐私按 `RenderTarget::ScreenCapture` 语义处理；
 rail 打开时每 `texture_interval_ms` 请求一帧重采样（默认 100ms）。
@@ -506,10 +506,9 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   `block-out-from` 的 `fill` 在卡片里是黑块、`hide` 是空槽（只有卡片槽位，不画窗口内容），
   缓存纹理不会把被挡的实时内容带进截图。`RenderSnapshot` 对 `should_hide` 返回无纹理，
   调用方保持槽位但不画内容。
-  窗口内容使用 live toplevel texture：workspace card 在 `slot_size` 通过 stack-aware `card_window_rect`
-  letterbox，flight/return 使用完整 pose。`card_mesh_area_in` 的 `local` 是 slot-space；parts 在
-  `slot_size` 光栅化，再按 `geometry/slot_size` 缩放四边形。圆角是 `tuning.radius` 的 mesh shader mask，
-  不重烘 texture，也没有 `rendered_content`、`texture_size` 或 `texture_radius` 的离屏路径。
+  窗口内容来自 `slot_size` 上的 live toplevel texture：workspace card 通过 stack-aware `card_window_rect`
+  letterbox，flight/return 使用完整 pose。parts 在 `slot_size` 光栅化，再按 `geometry/slot_size` 缩放四边形；
+  圆角是 `tuning.radius` 的 mesh shader mask。
   过渡可以被“点回来源卡”打断：`stage_manager_workspace_click` 在 `stage_pending_swap` /
   `workspace_swap_output` 期间先用 `swap_workspace_at` 命中卡片（包含尚未 `interactive` 的
   接收卡），命中 `pending.target`、`swap source` 或 `origin` 时取消或反向，其它卡片仍吞掉点击。

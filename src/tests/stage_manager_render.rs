@@ -121,17 +121,15 @@ fn an_idle_rail_does_not_rerasterize_card_parts() {
     f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
     f.clarion_complete_animations();
 
+    // Warm the production cache before measuring idle frames. Any rasterization
+    // during this warm-up is expected; measured frames must not add any.
     super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
-    let first = crate::ui::stage_manager::part_raster_counts();
     super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
-    let second = crate::ui::stage_manager::part_raster_counts();
-    if second != first {
-        // The first frame may still populate an output-scale-specific cache;
-        // once that settles, an idle frame must not rasterize the parts again.
-        super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
-        assert_eq!(crate::ui::stage_manager::part_raster_counts(), second);
-    }
-    assert_eq!(crate::ui::stage_manager::part_raster_counts(), if second == first { first } else { second });
+    let warm = crate::ui::stage_manager::part_raster_counts();
+    super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    assert_eq!(crate::ui::stage_manager::part_raster_counts(), warm);
+    super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    assert_eq!(crate::ui::stage_manager::part_raster_counts(), warm);
 }
 
 #[test]
