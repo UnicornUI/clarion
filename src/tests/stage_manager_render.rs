@@ -1887,6 +1887,7 @@ fn a_toplevel_resolves_its_live_texture() {
     use crate::window::mapped::ToplevelTextureSource;
     use smithay::backend::renderer::Texture as _;
     use smithay::reexports::wayland_server::Resource as _;
+    use smithay::utils::Transform;
     use wayland_client::Proxy as _;
 
     let mut f = setup_workspace_rail();
@@ -1919,7 +1920,7 @@ fn a_toplevel_resolves_its_live_texture() {
     f.double_roundtrip(client);
     let window = f.client(client).window(&surface);
     window.ack_last();
-    window.attach_shm_buffer(&shm, 64, 40, 0xff00_00ff);
+    window.attach_shm_buffer(&shm, 64, 40, 0xffff_0000); // Opaque red (ARGB8888).
     window.commit();
     f.double_roundtrip(client);
     let state = f.clarion_state();
@@ -1933,12 +1934,14 @@ fn a_toplevel_resolves_its_live_texture() {
         })
         .map(|(_, window)| window)
         .expect("the shm window is mapped");
-    let (size, used, _commit) = state
+    let (size, used, transform, _commit) = state
         .backend
         .with_renderer(|renderer| match renderer {
             AnyRenderer::Gles(renderer) => {
                 mapped.toplevel_texture(renderer).map(|t| match t.source {
-                    ToplevelTextureSource::Texture(texture) => (texture.size(), t.used, t.commit),
+                    ToplevelTextureSource::Texture(texture) => {
+                        (texture.size(), t.used, t.transform, t.commit)
+                    }
                     ToplevelTextureSource::Solid(_) => panic!("the shm window is a real texture"),
                 })
             }
@@ -1948,4 +1951,5 @@ fn a_toplevel_resolves_its_live_texture() {
         .expect("the shm window exports a texture");
     assert_eq!((size.w, size.h), (64, 40));
     assert_eq!((used.w, used.h), (64.0, 40.0));
+    assert_eq!(transform, Transform::Normal);
 }

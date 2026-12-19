@@ -18,8 +18,8 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource as _;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Serial, Size, Transform};
 use smithay::wayland::compositor::{
-    get_parent, remove_pre_commit_hook, with_states, with_surface_tree_downward, BufferAssignment,
-    HookId, SurfaceAttributes, SurfaceData, TraversalAction,
+    get_parent, remove_pre_commit_hook, with_states, BufferAssignment, HookId, SurfaceAttributes,
+    SurfaceData,
 };
 use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::seat::WaylandFocus;
@@ -72,6 +72,9 @@ pub(crate) struct ToplevelTexture<T> {
     pub(crate) source: ToplevelTextureSource<T>,
     /// Visible source size in buffer coordinates, used to scale mesh UVs.
     pub(crate) used: Size<f64, Buffer>,
+    /// Consumed by the rail mesh in the next task; kept here so the texture
+    /// description is complete.
+    #[allow(dead_code)]
     pub(crate) transform: Transform,
     /// Surface commit counter used for mesh damage tracking.
     pub(crate) commit: CommitCounter,
@@ -387,41 +390,30 @@ impl Mapped {
         renderer: &mut R,
     ) -> Option<ToplevelTexture<R::TextureId>> {
         let toplevel = self.toplevel().wl_surface();
-        let mut found = None;
-        with_surface_tree_downward(
-            toplevel,
-            Point::<f64, Physical>::from((0., 0.)),
-            |_, _, _| TraversalAction::DoChildren(Point::from((0., 0.))),
-            |surface, states, location| {
-                if found.is_none() && surface == toplevel {
-                    if let Ok(Some(elem)) = WaylandSurfaceRenderElement::<R>::from_surface(
-                        renderer,
-                        surface,
-                        states,
-                        *location,
-                        1.,
-                        Kind::Unspecified,
-                    ) {
-                        let source = match elem.texture() {
-                            WaylandSurfaceTexture::Texture(texture) => {
-                                ToplevelTextureSource::Texture(texture.clone())
-                            }
-                            WaylandSurfaceTexture::SolidColor(color) => {
-                                ToplevelTextureSource::Solid(*color)
-                            }
-                        };
-                        found = Some(ToplevelTexture {
-                            source,
-                            used: elem.src().size,
-                            transform: elem.transform(),
-                            commit: elem.current_commit(),
-                        });
-                    }
+        with_states(toplevel, |states| {
+            let elem = WaylandSurfaceRenderElement::<R>::from_surface(
+                renderer,
+                toplevel,
+                states,
+                Point::<f64, Physical>::from((0., 0.)),
+                1.,
+                Kind::Unspecified,
+            )
+            .ok()
+            .flatten()?;
+            let source = match elem.texture() {
+                WaylandSurfaceTexture::Texture(texture) => {
+                    ToplevelTextureSource::Texture(texture.clone())
                 }
-            },
-            |_, _, _| true,
-        );
-        found
+                WaylandSurfaceTexture::SolidColor(color) => ToplevelTextureSource::Solid(*color),
+            };
+            Some(ToplevelTexture {
+                source,
+                used: elem.src().size,
+                transform: elem.transform(),
+                commit: elem.current_commit(),
+            })
+        })
     }
 
     /// Recomputes the resolved window rules and returns whether they changed.
