@@ -498,7 +498,11 @@ Expected: FAIL（push constant/HLSL 参数缺失，或 `.spv` 未更新）。
 
 - `MeshPushConstants` 末尾追加 `quad_size: [f32; 2]`、`corner_radius: f32`（Rust `repr(C)`
   偏移 80/88，总 92 字节；GLSL push-constant block 必须同序，vec2 对齐 8）。
-- `mesh.vert` 增加 `out vec2 out_pos`（= `in_position`）；`mesh.frag` 增加同款 SDF。
+- `mesh.vert` 增加 `out vec2 out_pos`（= `in_position`）。native 路径的
+  `MeshGpuVertex.position` **本来就是 0..1 单位坐标**（`draw_mesh` 用矩阵映射到 dst），
+  所以不需要像 GLES 那样复制顶点属性；不要在 Vulkan 顶点格式里加字段。
+- `mesh.frag` 增加同款 SDF，并沿用 GLES 的高精度分支
+  （`GL_FRAGMENT_PRECISION_HIGH` / `highp`），`corner_radius == 0` 不遮罩。
 - `glslc --target-env=vulkan1.2 -fshader-stage=vert ...` 重新生成两个 `.spv` 并提交。
 - `NativeRenderer::draw_mesh` 增加 `quad_size`/`corner_radius` 参数，`MeshRenderElement`
   的 native `draw` 传入；`y_inverted` 逻辑不变。
