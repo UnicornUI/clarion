@@ -83,7 +83,6 @@ fn an_outgoing_flight_slows_then_accelerates_into_the_rail() {
         workspace: Some(1),
         returning: false,
         members: Vec::new(),
-        texture_size: None,
     };
     let (start, _) = flight_pose(&flight, 0.);
     assert_eq!(start, flight.from);
@@ -144,7 +143,6 @@ fn an_outgoing_flight_shrinks_around_the_middle_left_pivot() {
         workspace: Some(1),
         returning: false,
         members: Vec::new(),
-        texture_size: None,
     };
     let (pose, _) = flight_pose(&flight, 0.35);
     assert!(pose.size.w < flight.from.size.w);
@@ -180,7 +178,6 @@ fn an_incoming_flight_moves_fast_before_growing_on_arrival() {
         workspace: None,
         returning: false,
         members: Vec::new(),
-        texture_size: None,
     };
     let (start, start_angle) = flight_pose(&flight, 0.);
     assert_eq!(start, flight.from);
@@ -205,6 +202,15 @@ fn an_incoming_flight_moves_fast_before_growing_on_arrival() {
 
 fn size(w: f64, h: f64) -> Size<f64, Logical> {
     Size::from((w, h))
+}
+
+#[test]
+fn terminal_pose_snaps_only_within_two_and_a_half_pixels() {
+    let target = Rectangle::new(Point::from((100., 200.)), size(80., 60.));
+    let close = Rectangle::new(Point::from((101., 199.)), size(81., 59.));
+    assert_eq!(snap_terminal_pose(close, 0.1, target, -0.4), (target, -0.4));
+    let far = Rectangle::new(Point::from((105., 200.)), size(80., 60.));
+    assert_eq!(snap_terminal_pose(far, 0.1, target, -0.4), (far, 0.1));
 }
 
 #[test]
@@ -444,14 +450,13 @@ fn a_hover_leaving_mid_flip_keeps_the_velocity() {
             members: Vec::new(),
             front: None,
             privacy: CardPrivacy::Normal,
-            texture_size: rect.size,
+            slot_size: rect.size,
             geometry: rect,
             angle: 0.,
             alpha: 1.,
             drop_target: false,
             interactive: true,
             plate: false,
-            texture_radius: 16.,
         });
     }
 
@@ -698,7 +703,6 @@ fn a_return_flight_grows_back_without_the_collect_overshoot() {
         workspace: None,
         returning: true,
         members: Vec::new(),
-        texture_size: None,
     };
 
     let (start, start_angle) = return_pose(&flight, 0.);
@@ -738,7 +742,6 @@ fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
         workspace: Some(1),
         returning: false,
         members: Vec::new(),
-        texture_size: None,
     };
 
     // Early in the flight the pose is still far from the card.

@@ -86,6 +86,10 @@ const WORKSPACE_REFLOW_SHARE: f64 = 0.5;
 /// on the same frame. The remaining error at this point is a few pixels, so the
 /// snap is invisible and the card never appears before the window.
 const WORKSPACE_LANDING_HANDOFF: f64 = 0.985;
+/// When all remaining pose errors are sub-perceptual, draw at the endpoint
+/// exactly so the live quad hands off without a pixel discontinuity. This
+/// changes neither the flight duration nor its curve.
+const WORKSPACE_LANDING_SNAP: f64 = 3.0;
 
 /// Share of the outgoing flight over which the icon row fades in while it
 /// rides the window. By the time the window becomes the card the row is
@@ -115,11 +119,6 @@ const WORKSPACE_PLATE_SETTLE_END: f64 = 0.94;
 /// transparent, so the trail reads as roughly the card's plate opacity.
 const WORKSPACE_PLATE_ALPHA: f64 = 0.8;
 
-/// Multiple of the rail card content at which a collect flight switches its
-/// offscreen texture from window size to card scale. From there the baked
-/// corner radius is animated so the corners reach the card's radius exactly at
-/// the handoff instead of snapping in the swap frame.
-const WORKSPACE_CARD_TEXTURE_SCALE: f64 = 1.5;
 
 /// The window-content rect inside a rail card slot, matching the offscreen card
 /// texture's letterbox fit. Flights use it as their endpoint so the window ends
@@ -280,21 +279,23 @@ pub(crate) fn card_parts(
 /// One clickable workspace preview, already positioned for the current reveal.
 #[derive(Debug, Clone)]
 pub(crate) struct StageRailCard {
-    /// Texture key. Workspace cards live in a separate high-bit namespace from
-    /// window flight cards so the two cannot share a cached texture.
+    /// Stable card identity. Workspace cards live in a separate high-bit
+    /// namespace from flight cards; the live window source is keyed by `front`.
     pub(crate) core_id: u64,
     /// Workspace represented by this card; None for a window flight card.
     pub(crate) workspace: Option<u64>,
     /// Live windows previewed inside this workspace card.
     pub(crate) members: Vec<u64>,
-    /// The member whose window content is rendered into the card texture.
+    /// The member whose live window texture is drawn on the card.
     /// The remaining members are cheap stacking plates, so the card cost does
     /// not grow with the window count.
     pub(crate) front: Option<u64>,
     /// Privacy policy for the preview content, evaluated with screen-capture semantics.
     pub(crate) privacy: CardPrivacy,
-    /// Raster reference size. Hover lift grows only the mesh quad.
-    pub(crate) texture_size: Size<f64, Logical>,
+    /// Raster reference size: workspace cards use the resting slot (hover
+    /// grows only the mesh), flights/returns use the current pose, and ghost
+    /// plates use `layout.card`.
+    pub(crate) slot_size: Size<f64, Logical>,
     /// Card slot in output coordinates, after the perspective mesh is applied.
     pub(crate) geometry: Rectangle<f64, Logical>,
     /// Rotation around the vertical axis, in radians: 0 faces the viewer,
@@ -308,10 +309,6 @@ pub(crate) struct StageRailCard {
     /// A plate layer trailing behind the focused window during a collect
     /// flight. Plates sort behind the front card and ahead of the rail.
     pub(crate) plate: bool,
-    /// Corner radius used by the card mask. Rail cards use the
-    /// tuning radius; a collect flight animates it while its texture switches
-    /// to card scale so the corners match at the handoff.
-    pub(crate) texture_radius: f64,
 }
 
 /// Owned, per-frame description of the rail for one output.
@@ -325,7 +322,7 @@ pub(crate) struct StageRailPlan {
     /// Whether the periodic offscreen refresh may run this frame. Scrolling
     /// and reveal animations reuse the cached card textures; forcing a
     /// 100ms redraw of every visible window is what makes a long strip hitch.
-    #[allow(dead_code)] // Retained until the flight texture fields are removed in Task 7.
+    #[allow(dead_code)] // Retained for periodic refresh users of the rail plan.
     pub(crate) refresh_textures: bool,
 }
 
@@ -370,9 +367,6 @@ struct WorkspaceFlight {
     returning: bool,
     /// The workspace members whose icon row rides a returning flight.
     members: Vec<u64>,
-    /// Keep the interrupted flight's texture so the return does not render a
-    /// second offscreen card.
-    texture_size: Option<Size<f64, Logical>>,
 }
 
 fn lerp_rect(
@@ -432,7 +426,7 @@ fn flight_pivot_path(
     ))
 }
 
-fn outgoing_pose(
+fn outgoing_pose_raw(
     from: Rectangle<f64, Logical>,
     to: Rectangle<f64, Logical>,
     from_angle: f64,
@@ -469,10 +463,35 @@ fn outgoing_pose(
         pivot.x - size.w * FLIGHT_PIVOT_X,
         pivot.y - size.h * FLIGHT_PIVOT_Y,
     ));
-    (
-        Rectangle::new(loc, size),
-        from_angle + (to_angle - from_angle) * movement,
-    )
+    (Rectangle::new(loc, size), from_angle + (to_angle - from_angle) * movement)
+}
+
+fn outgoing_pose(
+    from: Rectangle<f64, Logical>,
+    to: Rectangle<f64, Logical>,
+    from_angle: f64,
+    to_angle: f64,
+    progress: f64,
+) -> (Rectangle<f64, Logical>, f64) {
+    let (rect, angle) = outgoing_pose_raw(from, to, from_angle, to_angle, progress);
+    snap_terminal_pose(rect, angle, to, to_angle)
+}
+
+fn snap_terminal_pose(
+    rect: Rectangle<f64, Logical>,
+    angle: f64,
+    to: Rectangle<f64, Logical>,
+    to_angle: f64,
+) -> (Rectangle<f64, Logical>, f64) {
+    if (rect.loc.x - to.loc.x).abs() <= WORKSPACE_LANDING_SNAP
+        && (rect.loc.y - to.loc.y).abs() <= WORKSPACE_LANDING_SNAP
+        && (rect.size.w - to.size.w).abs() <= WORKSPACE_LANDING_SNAP
+        && (rect.size.h - to.size.h).abs() <= WORKSPACE_LANDING_SNAP
+    {
+        (to, to_angle)
+    } else {
+        (rect, angle)
+    }
 }
 
 fn flight_pose(flight: &WorkspaceFlight, t: f64) -> (Rectangle<f64, Logical>, f64) {
@@ -498,15 +517,29 @@ fn flight_pose(flight: &WorkspaceFlight, t: f64) -> (Rectangle<f64, Logical>, f6
     )
 }
 
+/// The continuous, unsnapped trajectory used by the landing predicate. Drawing
+/// snaps its final sub-perceptual residual, so the last visible flight frame
+/// already coincides with the receiving card before raw motion is landed.
+fn flight_pose_raw(flight: &WorkspaceFlight, t: f64) -> (Rectangle<f64, Logical>, f64) {
+    let t = t.clamp(0., 1.);
+    if flight.incoming {
+        outgoing_pose_raw(flight.to, flight.from, flight.to_angle, flight.from_angle, 1. - t)
+    } else {
+        outgoing_pose_raw(flight.from, flight.to, flight.from_angle, flight.to_angle, t)
+    }
+}
+
 /// Pose of an interrupted flight returning to where it came from. Unlike the
 /// collect path there is no 1.2x overshoot: the window grows or shrinks
 /// monotonically and settles at the destination with zero velocity.
 fn return_pose(flight: &WorkspaceFlight, t: f64) -> (Rectangle<f64, Logical>, f64) {
     let t = t.clamp(0., 1.);
     let ease = t * t * (3. - 2. * t);
-    (
+    snap_terminal_pose(
         lerp_rect(flight.from, flight.to, ease),
         flight.from_angle + (flight.to_angle - flight.from_angle) * ease,
+        flight.to,
+        flight.to_angle,
     )
 }
 
@@ -520,7 +553,7 @@ fn flight_landed(flight: &WorkspaceFlight, t: f64, linear_t: f64) -> bool {
     if linear_t >= WORKSPACE_LANDING_HANDOFF {
         return true;
     }
-    let (pose, _) = flight_pose(flight, t);
+    let (pose, _) = flight_pose_raw(flight, t);
     (pose.loc.x - flight.to.loc.x).abs() <= 1.
         && (pose.loc.y - flight.to.loc.y).abs() <= 1.
         && (pose.size.w - flight.to.size.w).abs() <= 1.
@@ -1026,7 +1059,6 @@ impl StageManagerUi {
                 workspace: Some(source),
                 returning: false,
                 members: Vec::new(),
-                texture_size: None,
             });
         }
         for (core_id, to) in incoming {
@@ -1040,7 +1072,6 @@ impl StageManagerUi {
                 workspace: None,
                 returning: false,
                 members: Vec::new(),
-                texture_size: None,
             });
         }
         state.workspace_swap_source = Some(source);
@@ -1130,7 +1161,9 @@ impl StageManagerUi {
         true
     }
 
-    /// The rect and resting angle of a card currently shown in the rail.
+    /// The resting slot and angle of a card currently shown in the rail. A
+    /// flight targets this pose, not the pointer's temporarily hover-grown
+    /// geometry, so its endpoint coincides with the settled receiving card.
     pub fn card_pose(
         &self,
         output: &Output,
@@ -1142,7 +1175,18 @@ impl StageManagerUi {
             .cards
             .iter()
             .find(|card| card.workspace == Some(core_id))
-            .map(|card| (card.geometry, card.angle))
+            .map(|card| {
+                // Hover growth expands around the centre; recover the resting
+                // slot before projecting the flight's content endpoint.
+                let inset = Point::from((
+                    (card.geometry.size.w - card.slot_size.w) / 2.,
+                    (card.geometry.size.h - card.slot_size.h) / 2.,
+                ));
+                (
+                    Rectangle::new(card.geometry.loc + inset, card.slot_size),
+                    self.tuning.resting_angle,
+                )
+            })
     }
 
     /// The rect of a card currently shown in the rail.
@@ -1234,8 +1278,7 @@ impl StageManagerUi {
     }
 
     /// Replace the running transition with a return flight of `core_id` from
-    /// the current pose to `to`. The interrupted flight's texture is kept, so
-    /// the return does not render a second offscreen card.
+    /// the current pose to `to`. Both legs sample the same live window source.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn reverse_workspace_swap(
         &mut self,
@@ -1252,24 +1295,6 @@ impl StageManagerUi {
         let Some(state) = outputs.get_mut(output) else {
             return false;
         };
-        let texture_size = state
-            .workspace_flights
-            .iter()
-            .find(|flight| flight.core_id == core_id)
-            .map(|flight| {
-                flight.texture_size.unwrap_or_else(|| {
-                    Size::from((
-                        flight.from.size.w.max(flight.to.size.w),
-                        flight.from.size.h.max(flight.to.size.h),
-                    ))
-                })
-            })
-            .unwrap_or_else(|| {
-                Size::from((
-                    from.size.w.max(to.size.w),
-                    from.size.h.max(to.size.h),
-                ))
-            });
         state.workspace_flights.clear();
         state.workspace_swap_source = None;
         state.workspace_swap_origin = None;
@@ -1284,7 +1309,6 @@ impl StageManagerUi {
             workspace: None,
             returning: true,
             members,
-            texture_size: Some(texture_size),
         });
         state.workspace_swap = Some(Animation::ease(
             self.clock.clone(),
@@ -1462,14 +1486,13 @@ impl StageManagerUi {
                 members: workspace.members.clone(),
                 front,
                 privacy,
-                texture_size: rect.size,
+                slot_size: rect.size,
                 geometry: card_geometry,
                 angle: resting_angle * (1. - hover),
                 alpha,
                 drop_target: state.drop_target == Some(id),
                 interactive: true,
                 plate: false,
-                texture_radius: self.tuning.radius,
             });
         }
         if allow_entries
@@ -1664,8 +1687,7 @@ impl StageManagerUi {
             for flight in &state.workspace_flights {
                 if flight.returning {
                     // The user clicked the card the transition started from:
-                    // the same window flies back on the texture it was already
-                    // using. Its icon row rides along and fades just before the
+                    // the same live window flies back. Its icon row rides along and fades just before the
                     // window reappears underneath.
                     let (geometry, angle) = return_pose(flight, t);
                     cards.push(StageRailCard {
@@ -1674,15 +1696,14 @@ impl StageManagerUi {
                         members: vec![flight.core_id],
                         front: Some(flight.core_id),
                         privacy: preview_privacy(Some(flight.core_id)),
-                        texture_size: geometry.size,
+                        slot_size: geometry.size,
                         geometry,
                         angle,
                         alpha: 1.,
                         drop_target: false,
                         interactive: false,
                         plate: false,
-                        texture_radius: self.tuning.radius,
-                    });
+                            });
                     if !flight.members.is_empty() {
                         let fade = ((1. - t) / 0.2).clamp(0., 1.);
                         let fade = (fade * fade * (3. - 2. * fade)) as f32;
@@ -1712,68 +1733,24 @@ impl StageManagerUi {
                         t,
                     )
                 };
-                let mut texture_size = if flight.from.size.w * flight.from.size.h
-                    >= flight.to.size.w * flight.to.size.h
-                {
-                    flight.from.size
-                } else {
-                    flight.to.size
-                };
-                let mut texture_radius = self.tuning.radius;
-                if !flight.incoming {
-                    // Near the card, switch to a card-scale texture and animate
-                    // the baked radius: the window corners start at whatever
-                    // the window-size texture produced and round out to the
-                    // card's radius by the handoff, so the swap frame no longer
-                    // flips the corners.
-                    if let Some(card) = cards
-                        .iter()
-                        .find(|card| card.workspace == flight.workspace)
-                    {
-                        let content = card_content_rect(
-                            Rectangle::from_size(card.geometry.size),
-                            flight.from.size,
-                        );
-                        if content.size.w >= 1. && content.size.h >= 1. {
-                            let scale = geometry.size.w / content.size.w;
-                            if scale <= WORKSPACE_CARD_TEXTURE_SCALE {
-                                let fit =
-                                    (content.size.w / flight.from.size.w).clamp(0.01, 1.);
-                                let start = self.tuning.radius
-                                    * WORKSPACE_CARD_TEXTURE_SCALE
-                                    * fit;
-                                let progress = ((WORKSPACE_CARD_TEXTURE_SCALE - scale)
-                                    / (WORKSPACE_CARD_TEXTURE_SCALE - 1.))
-                                    .clamp(0., 1.);
-                                let progress = progress * progress * (3. - 2. * progress);
-                                let target =
-                                    start + (self.tuning.radius - start) * progress;
-                                texture_size =
-                                    content.size.upscale(WORKSPACE_CARD_TEXTURE_SCALE);
-                                // Whole-pixel steps keep the texture from being
-                                // re-rendered for sub-pixel radius changes on
-                                // every flight frame.
-                                texture_radius =
-                                    target * geometry.size.w / content.size.w;
-                            }
-                        }
-                    }
-                }
-                let _ = texture_size; // Retain the old flight calculation until Task 7.
+                let flight_members = cards
+                    .iter()
+                    .find(|card| card.workspace == flight.workspace)
+                    .map(|card| card.members.clone())
+                    .unwrap_or_else(|| vec![flight.core_id]);
                 cards.push(StageRailCard {
                     core_id: flight.core_id,
                     workspace: None,
-                    members: vec![flight.core_id],
+                    members: flight_members,
                     front: Some(flight.core_id),
                     privacy: preview_privacy(Some(flight.core_id)),
-                    texture_size: geometry.size,
+                    slot_size: geometry.size,
                     geometry,
                     angle,
                     alpha: 1.,
                     drop_target: false,
                     interactive: false,
                     plate: false,
-                    texture_radius,
                 });
                 if flight.incoming {
                     continue;
@@ -1792,15 +1769,14 @@ impl StageManagerUi {
                 if card.members.len() < 2 {
                     continue;
                 }
+                let slot = card.slot_size;
                 let Some(layout) =
-                    stack_layout(card.geometry.size, flight.from.size, card.members.len())
+                    stack_layout(slot, flight.from.size, card.members.len())
                 else {
                     continue;
                 };
-                let content = card_content_rect(
-                    Rectangle::from_size(card.geometry.size),
-                    flight.from.size,
-                );
+                let content = card_window_rect(slot, flight.from.size, card.members.len())
+                    .unwrap_or_else(|| card_content_rect(Rectangle::from_size(slot), flight.from.size));
                 let scale = (geometry.size.w / content.size.w).clamp(0.01, 100.);
                 let settle = ((linear_t - (WORKSPACE_PLATE_SETTLE_END - WORKSPACE_PLATE_SETTLE))
                     / WORKSPACE_PLATE_SETTLE)
@@ -1829,7 +1805,7 @@ impl StageManagerUi {
                         members: Vec::new(),
                         front: None,
                         privacy: CardPrivacy::Normal,
-                        texture_size: layout.card,
+                        slot_size: layout.card,
                         geometry: Rectangle::new(
                             Point::from((
                                 geometry.loc.x + dx * cos,
@@ -1845,8 +1821,7 @@ impl StageManagerUi {
                         drop_target: false,
                         interactive: false,
                         plate: true,
-                        texture_radius: self.tuning.radius,
-                    });
+                            });
                 }
             }
         } else {

@@ -470,7 +470,7 @@ impl StageManagerUi {
                     element.with_corner_radius(self.tuning.radius as f32, rect.size)
                 } else { element }));
             };
-            let slot = card.texture_size;
+            let slot = card.slot_size;
             let scale_rect = |rect| scale_part_rect(rect, slot, card.geometry.size);
             if card.plate {
                 if let Some((texture, used)) = self.part_texture(renderer, PartKind::Plate, slot, scale, self.tuning.radius, None) {
@@ -487,7 +487,11 @@ impl StageManagerUi {
                     draw(QuadKind::Drop, scale_rect(rect), texture, used, CommitCounter::default(), false, push);
                 }
             }
-            let rect = super::card_window_rect(slot, window_size, card.members.len());
+            let rect = if card.workspace.is_none() {
+                Some(Rectangle::from_size(slot))
+            } else {
+                super::card_window_rect(slot, window_size, card.members.len())
+            };
             let mut window_drawn = false;
             if let Some(rect) = rect {
                 let rect = scale_rect(rect);
@@ -546,6 +550,7 @@ impl StageManagerUi {
 
     fn quad_id(&self, core: u64, kind: QuadKind, front: Option<u64>, privacy: super::CardPrivacy) -> Id {
         let identity = if kind == QuadKind::Window { (front, privacy) } else { (None, super::CardPrivacy::Normal) };
+        let core = if kind == QuadKind::Window { front.unwrap_or(core) } else { core };
         self.quad_ids.borrow_mut().entry((core, kind, identity.0, identity.1)).or_insert_with(Id::new).clone()
     }
 

@@ -5765,9 +5765,13 @@ impl Clarion {
                     .stage_manager_focused_window_rect(output, target);
                 // Flights target the window-content rect inside the card, not
                 // the card outline, so the window becomes the card content.
-                let incoming_card = target_focus.map_or(incoming_card, |(_, rect)| {
-                    let content =
-                        crate::ui::stage_manager::card_content_rect(incoming_card, rect.size);
+                let incoming_card = target_focus.map_or(incoming_card, |(_focused, rect)| {
+                    let members = self.layout.stage_manager_workspaces(output).into_iter()
+                        .find(|workspace| workspace.id == target)
+                        .map(|workspace| workspace.members.len()).unwrap_or(1);
+                    let content = crate::ui::stage_manager::card_window_rect(incoming_card.size, rect.size, members)
+                        .map(|local| smithay::utils::Rectangle::new(incoming_card.loc + local.loc, local.size))
+                        .unwrap_or(incoming_card);
                     crate::ui::stage_manager::projected_content_rect(
                         incoming_card,
                         content,
@@ -6137,14 +6141,17 @@ impl Clarion {
             &self.layout,
             self.config.borrow().animations.off,
         );
-        let (outgoing_card, outgoing_angle) = plan
-            .cards
-            .iter()
+        let (outgoing_card, outgoing_angle) = self.stage_manager_ui
+            .card_pose(output, source.get())
+            .or_else(|| plan.cards.iter()
             .find(|card| card.workspace == Some(source.get()))
-            .map(|card| (card.geometry, card.angle))
+            .map(|card| (card.geometry, card.angle)))
             .unwrap_or((incoming_card, incoming_angle));
         let outgoing_card = outgoing_focus.as_ref().map_or(outgoing_card, |(_, rect)| {
-            let content = crate::ui::stage_manager::card_content_rect(outgoing_card, rect.size);
+            let content = crate::ui::stage_manager::card_window_rect(
+                outgoing_card.size, rect.size, outgoing_all.len(),
+            ).map(|local| Rectangle::new(outgoing_card.loc + local.loc, local.size))
+                .unwrap_or(outgoing_card);
             crate::ui::stage_manager::projected_content_rect(
                 outgoing_card,
                 content,

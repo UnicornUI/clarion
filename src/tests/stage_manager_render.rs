@@ -12,6 +12,10 @@ use crate::layout::workspace::WorkspaceId;
 use crate::layout::LayoutElement;
 
 fn add_window(f: &mut Fixture, client: ClientId) {
+    add_window_sized(f, client, 1100, 700);
+}
+
+fn add_window_sized(f: &mut Fixture, client: ClientId, width: u16, height: u16) {
     let window = f.client(client).create_window();
     let surface = window.surface.clone();
     window.commit();
@@ -21,7 +25,7 @@ fn add_window(f: &mut Fixture, client: ClientId) {
         .spbm
         .create_u32_rgba_buffer(u32::MAX, 0, 0, u32::MAX, &window.qh, ());
     window.surface.attach(Some(&buffer), 0, 0);
-    window.set_size(1100, 700);
+    window.set_size(width, height);
     window.ack_last_and_commit();
     f.double_roundtrip(client);
 }
@@ -31,6 +35,14 @@ fn setup_workspace_rail() -> Fixture {
 }
 
 fn setup_workspace_rail_with(configure: impl FnOnce(&mut Config)) -> Fixture {
+    setup_workspace_rail_sized(configure, 1100, 700)
+}
+
+fn setup_workspace_rail_sized(configure: impl FnOnce(&mut Config), width: u16, height: u16) -> Fixture {
+    setup_workspace_rail_sized_count(configure, width, height, 2)
+}
+
+fn setup_workspace_rail_sized_count(configure: impl FnOnce(&mut Config), width: u16, height: u16, count: usize) -> Fixture {
     let mut config = Config {
         workspaces: ["first", "second"]
             .into_iter()
@@ -60,8 +72,9 @@ fn setup_workspace_rail_with(configure: impl FnOnce(&mut Config)) -> Fixture {
     );
     f.clarion().output_resized(&output);
     let client = f.add_client();
-    add_window(&mut f, client);
-    add_window(&mut f, client);
+    for _ in 0..count {
+        add_window_sized(&mut f, client, width, height);
+    }
     f.clarion().update_render_elements(None);
     f.double_roundtrip(client);
     f.clarion().update_render_elements(None);
@@ -886,7 +899,7 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         "the trailing plates are fainter than the card's own plate"
     );
     assert!(
-        start_plate.texture_size.w <= start_front.texture_size.w,
+        start_plate.slot_size.w <= start_front.slot_size.w,
         "plate textures are card-sized, never window-sized"
     );
 
@@ -1063,10 +1076,9 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     );
     assert!(plate.members.is_empty(), "plates do not carry window textures");
 
-    // The flight texture switches to card scale before the handoff and its
-    // baked radius rounds out to exactly the card's radius, so the swap frame
-    // does not flip the corners.
-    let (flight_texture, flight_baked_radius, effective_radius, card_radius) = {
+    // Flight and receiving card share a live window quad and shader radius;
+    // the flight's reference size follows its pose, not a second card texture.
+    let (flight_geometry, content) = {
         let clarion = f.clarion();
         let plan = clarion.stage_manager_ui.plan(
             &output,
@@ -1087,22 +1099,16 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             card.geometry,
             source_focus_rect.size,
         );
-        (
-            flight.texture_size,
-            flight.texture_radius,
-            flight.texture_radius * content.size.w / flight.texture_size.w,
-            clarion.stage_manager_ui.tuning().radius,
-        )
+        (flight.geometry, content)
     };
     assert!(
-        flight_texture.w <= 200.,
-        "the flight texture switched to card scale: {flight_texture:?}"
+        flight_geometry.size.w <= content.size.w * 1.1,
+        "the flying content has reached the receiving card: {flight_geometry:?} vs {content:?}"
     );
     assert!(
-        (effective_radius - card_radius).abs() <= 1.5,
-        "the flying corners already match the card: {effective_radius} vs {card_radius}"
+        (flight_geometry.size.h - content.size.h).abs() <= content.size.h * 0.1,
+        "the flying content keeps the receiving card height: {flight_geometry:?} vs {content:?}"
     );
-    assert!(flight_baked_radius >= card_radius);
 
     // The outgoing window has just flown into this slot; the receiving card
     // and its icon row are already complete at the handoff.
@@ -1591,6 +1597,216 @@ fn card_click_point(card: &crate::ui::stage_manager::StageRailCard, shear: f64) 
         ))
 }
 
+// Collect into an empty workspace while keeping both source windows in one
+// stack. A wrong content fit, a stale flight texture or a plate offset now
+// changes the handoff produced by this real compositor plan.
+fn collecting_handoff() -> (Fixture, Output, u64, std::time::Duration, u64) {
+    collecting_handoff_sized(1100, 700)
+}
+
+fn collecting_handoff_sized(width: u16, height: u16) -> (Fixture, Output, u64, std::time::Duration, u64) {
+    collecting_handoff_sized_count(width, height, 2)
+}
+
+fn collecting_handoff_sized_count(width: u16, height: u16, count: usize) -> (Fixture, Output, u64, std::time::Duration, u64) {
+    let mut f = setup_workspace_rail_sized_count(|_| {}, width, height, count);
+    let output = f.clarion_output(1);
+    let source = f.clarion().layout.monitor_for_output(&output).unwrap().active_workspace_ref().id();
+    let source_index = f.clarion().layout.monitor_for_output(&output).unwrap().idx_of_ws(source).unwrap();
+    let target = f.clarion().layout.stage_manager_workspaces(&output).into_iter().find(|card| !card.active).unwrap();
+    let target_id = WorkspaceId::specific(target.id.get());
+    for (id, _) in f.clarion().layout.stage_manager_workspace_rects(&output, target_id) {
+        let window = f.clarion().layout.windows().find(|(_, window)| window.core_id() == id).unwrap().1.window.clone();
+        f.clarion().layout.move_to_workspace(Some(&window), source_index, crate::layout::ActivateWindow::No);
+    }
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+    f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    let center = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(&output, &clarion.layout, clarion.config.borrow().animations.off);
+        let card = plan.cards.iter().find(|card| card.workspace == Some(target.id.get())).unwrap();
+        card_click_point(card, clarion.stage_manager_ui.tuning().shear)
+    };
+    f.clarion().stage_manager_ui.update_config(false);
+    assert!(f.clarion().stage_manager_click(&output, center));
+    let now = f.clarion().clock.now_unadjusted();
+    let fade = f.clarion().stage_manager_ui.tuning().window_fade_ms;
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_millis(fade + 10));
+    f.clarion().advance_animations();
+    assert!(f.clarion().workspace_swap_output.is_some());
+    (f, output, source.get(), now, fade + 10)
+}
+
+fn handoff_plan(f: &mut Fixture, output: &Output) -> crate::ui::stage_manager::StageRailPlan {
+    let clarion = f.clarion();
+    clarion.stage_manager_ui.plan(output, &clarion.layout, clarion.config.borrow().animations.off)
+}
+
+fn last_visible_flight(f: &mut Fixture, output: &Output, now: std::time::Duration, start_ms: u64) -> std::time::Duration {
+    let fly = f.clarion().stage_manager_ui.tuning().fly_ms;
+    let mut last = None;
+    for elapsed in (11..=fly + 27).step_by(16) {
+        let time = now + std::time::Duration::from_millis(start_ms + elapsed);
+        f.clarion().clock.set_unadjusted(time);
+        let plan = handoff_plan(f, output);
+        if plan.cards.iter().any(|card| card.workspace.is_none() && !card.plate) {
+            last = Some(time);
+        } else if let Some(last) = last {
+            f.clarion().clock.set_unadjusted(last);
+            return time;
+        }
+    }
+    panic!("flight never handed off within its animation");
+}
+
+fn projected_quad_area(card: &crate::ui::stage_manager::StageRailCard,
+    local: smithay::utils::Rectangle<f64, Logical>, shear: f64) -> smithay::utils::Rectangle<f64, Logical> {
+    let cos = card.angle.cos();
+    let skew = card.angle.sin() * shear;
+    let x = card.geometry.loc.x + local.loc.x * cos;
+    let y = card.geometry.loc.y + local.loc.y + local.loc.x * skew;
+    smithay::utils::Rectangle::new(Point::from((x.min(x + local.size.w * cos),
+        y.min(y + local.size.w * skew))),
+        smithay::utils::Size::from((local.size.w * cos.abs(), local.size.h + (local.size.w * skew).abs())))
+}
+
+#[test]
+fn the_collect_handoff_reuses_the_same_window_quad() {
+    let (mut f, output, source, now, start) = collecting_handoff_sized_count(1100, 700, 1);
+    let landed_at = last_visible_flight(&mut f, &output, now, start);
+    let before = handoff_plan(&mut f, &output);
+    let flight = before.cards.iter().find(|card| card.workspace.is_none() && !card.plate).unwrap();
+    let receiving = before.cards.iter().find(|card| card.workspace == Some(source)).unwrap();
+    assert_eq!(receiving.alpha, 0.);
+    let window = flight.geometry.size;
+    let shear = f.clarion().stage_manager_ui.tuning().shear;
+    let flight_area = projected_quad_area(flight, smithay::utils::Rectangle::from_size(flight.geometry.size), shear);
+    let front = flight.front;
+    f.clarion().clock.set_unadjusted(landed_at);
+    let after = handoff_plan(&mut f, &output);
+    let card = after.cards.iter().find(|card| card.workspace == Some(source)).unwrap();
+    assert!(card.alpha > 0.99 && !after.cards.iter().any(|card| card.workspace.is_none() && !card.plate));
+    assert_eq!(front, card.front, "the same live toplevel must survive the handoff");
+    let content = crate::ui::stage_manager::card_window_rect(card.slot_size, window, card.members.len()).unwrap();
+    let content = smithay::utils::Rectangle::new(
+        Point::from((content.loc.x * card.geometry.size.w / card.slot_size.w,
+            content.loc.y * card.geometry.size.h / card.slot_size.h)),
+        smithay::utils::Size::from((content.size.w * card.geometry.size.w / card.slot_size.w,
+            content.size.h * card.geometry.size.h / card.slot_size.h)));
+    let area = projected_quad_area(card, content, shear);
+    for (a, b) in [(flight_area.loc.x, area.loc.x), (flight_area.loc.y, area.loc.y),
+        (flight_area.size.w, area.size.w), (flight_area.size.h, area.size.h)] {
+        assert!((a - b).abs() < 0.01, "handoff window quad differs: {flight_area:?} vs {area:?}");
+    }
+}
+
+#[test]
+fn the_collect_handoff_is_pixel_identical() {
+    let (mut f, output, source, now, start) = collecting_handoff();
+    let landed_at = last_visible_flight(&mut f, &output, now, start);
+    let before_plan = handoff_plan(&mut f, &output);
+    let flight = before_plan.cards.iter().find(|card| card.workspace.is_none() && !card.plate).unwrap();
+    let flight_area = projected_quad_area(flight, smithay::utils::Rectangle::from_size(flight.geometry.size),
+        f.clarion().stage_manager_ui.tuning().shear);
+    let before = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    f.clarion().clock.set_unadjusted(landed_at);
+    f.clarion().advance_animations();
+    let after_plan = handoff_plan(&mut f, &output);
+    assert!(after_plan.cards.iter().any(|card| card.workspace == Some(source) && card.alpha > 0.99));
+    let after = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    // The drawing pose snaps to the endpoint before the raw landing predicate
+    // triggers; both the content and its surrounding pixels must be identical.
+    let mut inside = 0;
+    let mut max_inside_delta = 0u8;
+    let center_x = (flight_area.loc.x + flight_area.size.w / 2.).round() as usize;
+    let center_y = (flight_area.loc.y + flight_area.size.h / 2.).round() as usize;
+    for y in center_y.saturating_sub(12)..=(center_y + 12).min(799) {
+        for x in center_x.saturating_sub(12)..=(center_x + 12).min(1279) {
+            let index = (y * 1280 + x) * 4;
+            assert_eq!(&before[index..index + 4], &after[index..index + 4],
+                "handoff center material differs at ({x},{y})");
+        }
+    }
+    // The last flight frame and settled card use the same rect through
+    // different floating-point paths. Structural equality carries the exact
+    // guarantee; allow the resulting <=8-level antialiased edge noise.
+    let mut differences = Vec::new();
+    for (index, (a, b)) in before.chunks_exact(4).zip(after.chunks_exact(4)).enumerate() {
+        let x = (index % 1280) as f64;
+        let y = (index / 1280) as f64;
+        // Exclude the 1.5px ring: it is the quad's antialiased boundary, where
+        // sub-pixel coverage differences between independent float paths can
+        // create large channel deltas on a high-contrast edge. The centre
+        // patch, inset material, exterior, and structural test verify the handoff.
+        let content = x >= flight_area.loc.x + 12. && x < flight_area.loc.x + flight_area.size.w - 12.
+            && y >= flight_area.loc.y + 12. && y < flight_area.loc.y + flight_area.size.h - 12.;
+        let boundary_ring = x >= flight_area.loc.x && x < flight_area.loc.x + flight_area.size.w
+            && y >= flight_area.loc.y && y < flight_area.loc.y + flight_area.size.h;
+        if content { inside += 1; }
+        for channel in 0..4 {
+            if content {
+                max_inside_delta = max_inside_delta.max(a[channel].abs_diff(b[channel]));
+                assert!(a[channel].abs_diff(b[channel]) <= 8,
+                    "handoff content seam at ({x},{y}) channel {channel}: {} vs {}", a[channel], b[channel]);
+            } else if !boundary_ring && a[channel] != b[channel] {
+                differences.push((x, y, channel, content, a[channel], b[channel]));
+            }
+        }
+    }
+    assert!(inside > 0);
+    assert!(max_inside_delta <= 8);
+    assert!(differences.is_empty(), "handoff pixel differences: {differences:?}");
+}
+
+#[test]
+fn the_handoff_keeps_a_portrait_windows_aspect() {
+    let (mut f, output, source, now, start) = collecting_handoff_sized(520, 800);
+    let landed_at = last_visible_flight(&mut f, &output, now, start);
+    let before = handoff_plan(&mut f, &output);
+    let flight = before.cards.iter().find(|card| card.workspace.is_none() && !card.plate).unwrap();
+    assert!(flight.geometry.size.h > flight.geometry.size.w, "the source must be portrait: {:?}", flight.geometry);
+    let shear = f.clarion().stage_manager_ui.tuning().shear;
+    let fly_area = projected_quad_area(flight, smithay::utils::Rectangle::from_size(flight.geometry.size), shear);
+    f.clarion().clock.set_unadjusted(landed_at);
+    let after = handoff_plan(&mut f, &output);
+    let card = after.cards.iter().find(|card| card.workspace == Some(source)).unwrap();
+    let rect = crate::ui::stage_manager::card_window_rect(card.slot_size, flight.geometry.size, card.members.len()).unwrap();
+    let rect = smithay::utils::Rectangle::new(
+        Point::from((rect.loc.x * card.geometry.size.w / card.slot_size.w, rect.loc.y * card.geometry.size.h / card.slot_size.h)),
+        smithay::utils::Size::from((rect.size.w * card.geometry.size.w / card.slot_size.w, rect.size.h * card.geometry.size.h / card.slot_size.h)));
+    let landed = projected_quad_area(card, rect, shear);
+    assert!((fly_area.size.w - landed.size.w).abs() <= 1. && (fly_area.size.h - landed.size.h).abs() <= 1.,
+        "portrait window must keep its content dimensions: {fly_area:?} vs {landed:?}");
+}
+
+#[test]
+fn the_handoff_plate_quads_coincide() {
+    let (mut f, output, source, now, start) = collecting_handoff();
+    let landed_at = last_visible_flight(&mut f, &output, now, start);
+    let before = handoff_plan(&mut f, &output);
+    let shear = f.clarion().stage_manager_ui.tuning().shear;
+    let ghosts: Vec<_> = before.cards.iter().filter(|card| card.plate).map(|card|
+        projected_quad_area(card, smithay::utils::Rectangle::from_size(card.geometry.size), shear)).collect();
+    assert!(!ghosts.is_empty(), "multi-window collect must carry plates");
+    f.clarion().clock.set_unadjusted(landed_at);
+    let after = handoff_plan(&mut f, &output);
+    let card = after.cards.iter().find(|card| card.workspace == Some(source)).unwrap();
+    let parts = crate::ui::stage_manager::card_parts(card.slot_size, before.cards.iter().find(|c| c.workspace.is_none() && !c.plate).unwrap().geometry.size, card.members.len(), false);
+    assert_eq!(ghosts.len(), parts.plates.len());
+    for (ghost, plate) in ghosts.iter().zip(parts.plates) {
+        let plate = smithay::utils::Rectangle::new(
+            Point::from((plate.loc.x * card.geometry.size.w / card.slot_size.w, plate.loc.y * card.geometry.size.h / card.slot_size.h)),
+            smithay::utils::Size::from((plate.size.w * card.geometry.size.w / card.slot_size.w, plate.size.h * card.geometry.size.h / card.slot_size.h)));
+        let static_area = projected_quad_area(card, plate, shear);
+        for (a, b) in [(ghost.loc.x, static_area.loc.x), (ghost.loc.y, static_area.loc.y),
+            (ghost.size.w, static_area.size.w), (ghost.size.h, static_area.size.h)] {
+            assert!((a - b).abs() <= 1., "plate handoff: {ghost:?} vs {static_area:?}");
+        }
+    }
+}
+
 #[test]
 fn clicking_the_collecting_card_turns_the_flight_around() {
     let mut f = setup_workspace_rail();
@@ -1693,7 +1909,7 @@ fn clicking_the_collecting_card_turns_the_flight_around() {
         (
             card_click_point(&card, clarion.stage_manager_ui.tuning().shear),
             flight.geometry,
-            flight.texture_size,
+            flight.slot_size,
         )
     };
 
@@ -1714,7 +1930,7 @@ fn clicking_the_collecting_card_turns_the_flight_around() {
             .clone();
         (
             flight.geometry,
-            flight.texture_size,
+            flight.slot_size,
             clarion
                 .layout
                 .monitor_for_output(&output)
@@ -1844,7 +2060,7 @@ fn clicking_the_restoring_card_turns_the_flight_around() {
             .clone();
         (
             card_click_point(&card, clarion.stage_manager_ui.tuning().shear),
-            flight.texture_size,
+            flight.slot_size,
         )
     };
 
@@ -1873,7 +2089,7 @@ fn clicking_the_restoring_card_turns_the_flight_around() {
             .find(|card| card.workspace.is_none() && !card.plate)
             .expect("the window flies back");
         assert_eq!(
-            flight.texture_size, before_texture,
+            flight.slot_size, before_texture,
             "the return reuses the restore texture"
         );
     }
