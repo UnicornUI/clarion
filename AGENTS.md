@@ -509,8 +509,11 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   离屏卡片纹理按**实际内容**（窗口/板/占位）裁剪，不是槽位；**侧栏卡片**的 mesh 必须用
   离屏返回的 `rendered_content`（encompassing rect）经 `card_mesh_area_in` 投影，不能拿槽位
   铺满纹理，否则 letterbox 的窗口会被拉伸到槽位（单窗口卡片比飞行窗口宽，交接时会“跳”）。
-  **飞行卡/plate 例外**：它们要把整个纹理铺在飞行姿态上（纹理本来就是窗口/板），用内容矩形
-  会让窗口在飞行中缩小、缩放不对。
+  注意坐标空间：`rendered_content` 在**纹理/槽位空间**，`card_mesh_area_in` 要**几何空间**
+  的矩形，所以先按 `geometry.size / texture_size` 缩放（静止时相等，hover 放大时一起放大）。
+  **飞行卡/plate 例外**：用 `Rectangle::from_size(card.geometry.size)`（几何空间）铺满整个
+  纹理；不要传 `texture_size` 或槽位矩形，否则 mesh 会按窗口纹理尺寸画在飞行姿态之外，
+  飞入/飞出会变成“全尺寸窗口平移”。
   收纳飞行缩到卡片内容的 `WORKSPACE_CARD_TEXTURE_SCALE`（1.5 倍）以内时，飞行卡的离屏纹理
   从窗口尺寸切到“内容 × 1.5”，并把烘进纹理的圆角半径按 `目标半径 × 纹理宽 / 几何宽` 逐帧
   反算，从切换时的有效半径平滑过渡到 `tuning.radius`；`texture_radius` 进纹理缓存键

@@ -454,16 +454,22 @@ impl StageManagerUi {
                 // skipped, so a landing card can fade in without a render hitch.
                 continue;
             }
-            // Only rail cards letterbox the window inside their slot. Flight
-            // cards draw the window texture over the flight pose, so they keep
-            // the full texture rect; using the trimmed content there shrank the
-            // window during the collect/restore animations.
+            // `card_mesh_area_in` works in the card's *geometry* space. The
+            // offscreen content rect is in the texture/slot space, so scale it
+            // by geometry/texture first (equal at rest, grown on hover). Flight
+            // and plate cards draw their whole texture over the pose.
             let content = if card.workspace.is_some() {
-                texture
+                let raw = texture
                     .rendered_content
-                    .unwrap_or_else(|| Rectangle::from_size(slot))
+                    .unwrap_or_else(|| Rectangle::from_size(slot));
+                let sx = card.geometry.size.w / slot.w.max(1.);
+                let sy = card.geometry.size.h / slot.h.max(1.);
+                Rectangle::new(
+                    Point::from((raw.loc.x * sx, raw.loc.y * sy)),
+                    Size::from((raw.size.w * sx, raw.size.h * sy)),
+                )
             } else {
-                Rectangle::from_size(slot)
+                Rectangle::from_size(card.geometry.size)
             };
             let Some((area, vertices)) =
                 card_mesh_area_in(card, self.tuning.shear, content)
@@ -576,16 +582,22 @@ impl StageManagerUi {
                 // skipped, so a landing card can fade in without a render hitch.
                 continue;
             }
-            // Only rail cards letterbox the window inside their slot. Flight
-            // cards draw the window texture over the flight pose, so they keep
-            // the full texture rect; using the trimmed content there shrank the
-            // window during the collect/restore animations.
+            // `card_mesh_area_in` works in the card's *geometry* space. The
+            // offscreen content rect is in the texture/slot space, so scale it
+            // by geometry/texture first (equal at rest, grown on hover). Flight
+            // and plate cards draw their whole texture over the pose.
             let content = if card.workspace.is_some() {
-                texture
+                let raw = texture
                     .rendered_content
-                    .unwrap_or_else(|| Rectangle::from_size(slot))
+                    .unwrap_or_else(|| Rectangle::from_size(slot));
+                let sx = card.geometry.size.w / slot.w.max(1.);
+                let sy = card.geometry.size.h / slot.h.max(1.);
+                Rectangle::new(
+                    Point::from((raw.loc.x * sx, raw.loc.y * sy)),
+                    Size::from((raw.size.w * sx, raw.size.h * sy)),
+                )
             } else {
-                Rectangle::from_size(slot)
+                Rectangle::from_size(card.geometry.size)
             };
             let Some((area, vertices)) =
                 card_mesh_area_in(card, self.tuning.shear, content)

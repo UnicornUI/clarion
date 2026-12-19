@@ -811,6 +811,36 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     // Before the handoff the receiving card stays invisible: the flying
     // window is the only copy of the content on screen.
     let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
+    // Mid-flight the window texture is drawn at the flight pose, not at the
+    // window texture size: the area outside the shrinking pose stays empty.
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms / 5));
+    let flight_pose = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        plan.cards
+            .iter()
+            .find(|card| card.workspace.is_none() && !card.plate)
+            .expect("the focused window flies")
+            .geometry
+    };
+    {
+        let image =
+            super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+        let x = flight_pose.loc.x + flight_pose.size.w + 20.;
+        let y = flight_pose.loc.y + flight_pose.size.h / 2.;
+        let o = (y.round() as usize * 1280 + x.round() as usize) * 4;
+        let px = &image[o..o + 4];
+        assert!(
+            !(px[0] > 200 && px[1] < 50 && px[2] < 50),
+            "the window is not drawn at its texture size outside the pose: {px:?}"
+        );
+    }
     f.clarion()
         .clock
         .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms / 5));
