@@ -879,7 +879,7 @@ fn stack_plate_element<R: ClarionRenderer>(
     .map(StageCardElement::Image)
 }
 
-fn stack_plate_pixels(
+pub(super) fn stack_plate_pixels(
     width: usize,
     height: usize,
     radius: f64,
@@ -906,8 +906,9 @@ fn stack_plate_pixels(
             );
             let mut out = [0_f32; 4];
             // The focused front card must be opaque so the plates behind it
-            // cannot show through its letterboxed margins.
-            over(&mut out, fill_color, outer * if opaque { 1.0 } else { 0.92 });
+            // cannot show through its letterboxed margins. The plates behind
+            // it are glass: half transparent over the wallpaper.
+            over(&mut out, fill_color, outer * if opaque { 1.0 } else { 0.5 });
             over(&mut out, border_color, (outer - inner).max(0.) * 0.22);
             let alpha = (out[3] * 255.).round().clamp(0., 255.) as u8;
             let channel = |value: f32| (value * 255.).round().clamp(0., 255.) as u8;

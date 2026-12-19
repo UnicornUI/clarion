@@ -74,9 +74,10 @@ const WORKSPACE_PLATE_SETTLE: f64 = 0.4;
 /// the plates are already at the card's offsets on the swap frame.
 const WORKSPACE_PLATE_SETTLE_END: f64 = 0.94;
 
-/// Plate opacity at the start of the trail; it reaches the card's own plate
-/// opacity at the handoff.
-const WORKSPACE_PLATE_ALPHA: f64 = 0.45;
+/// Ghost opacity multiplier at the start of the trail; it reaches 1 (the
+/// card's own plate) at the handoff. The plates themselves are half
+/// transparent, so the trail reads as roughly the card's plate opacity.
+const WORKSPACE_PLATE_ALPHA: f64 = 0.8;
 
 /// The window-content rect inside a rail card slot, matching the offscreen card
 /// texture's letterbox fit. Flights use it as their endpoint so the window ends

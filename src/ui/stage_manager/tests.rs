@@ -424,6 +424,23 @@ fn card_content_rect_letterboxes_the_window_inside_the_card() {
 }
 
 #[test]
+fn the_stack_plates_are_half_transparent_unless_they_back_the_front_card() {
+    let center_alpha = |bytes: &[u8]| bytes[(20 * 64 + 32) * 4 + 3];
+    let solid = super::render::stack_plate_pixels(64, 40, 8., 1., true);
+    let glass = super::render::stack_plate_pixels(64, 40, 8., 1., false);
+    assert_eq!(
+        center_alpha(&solid),
+        255,
+        "the plate behind the front window must stay opaque"
+    );
+    let alpha = center_alpha(&glass);
+    assert!(
+        (i32::from(alpha) - 128).abs() <= 2,
+        "the stack plates are half transparent: {alpha}"
+    );
+}
+
+#[test]
 fn the_stack_layout_trails_the_plates_inside_the_card() {
     let slot = size(160., 100.);
     // A 16:9 front window fills the slot's width; the plates trail below.

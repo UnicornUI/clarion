@@ -792,8 +792,8 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         start_front.geometry
     );
     assert!(
-        start_plate_alpha < 0.6,
-        "the trailing plates read as ghosts, not as a full card"
+        start_plate_alpha < 0.9,
+        "the trailing plates are fainter than the card's own plate"
     );
     assert!(
         start_plate.texture_size.w <= start_front.texture_size.w,

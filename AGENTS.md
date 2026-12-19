@@ -494,12 +494,14 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   多窗口 workspace 收纳时，focused 身后的 plate 作为**运动残影**跟着飞
   （`WORKSPACE_PLATE_KEY`）：它们不单独走路径，而是共享 focused 的姿态
   （缩放/角度/shear），第一帧就正好藏在窗口背后（offset 0，不会凭空出现），随运动按
-  `WORKSPACE_PLATE_TRAIL` 的正弦拖尾（alpha `WORKSPACE_PLATE_ALPHA`，低于卡片自身
-  plate），在飞行后段（`WORKSPACE_PLATE_SETTLE`，到 `WORKSPACE_PLATE_SETTLE_END`）
+  `WORKSPACE_PLATE_TRAIL` 的正弦拖尾（`WORKSPACE_PLATE_ALPHA` 起步、交接时到 1），在飞行后段（`WORKSPACE_PLATE_SETTLE`，到 `WORKSPACE_PLATE_SETTLE_END`）
   收进卡片自身的 plate 偏移并回到全不透明，交接帧与接收卡的 plate 四边形完全重合。
   plate 纹理是卡片尺寸的静态单板、同一次飞行共用一张（`collect_card_elements` 的
   `plate` 分支），布局由 `stack_layout` 统一；不要恢复“整卡合成”、成员窗口飞行卡或
   窗口尺寸的离屏纹理，那是之前的卡顿/突兀来源。
+  卡片身后的 stack plate 是 **0.5 透明度** 的玻璃板（`stack_plate_pixels` 的
+  `opaque=false` 分支；只有紧贴窗口的 front plate 是 1.0），飞行残影与卡片共用同一张
+  plate 纹理，所以交接时颜色一致。
   接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
   `workspace_swap` 期间冻结周期纹理刷新，落地后每次只允许一张卡片做周期重绘（每帧一次的
   预算），避免所有卡片同时过期造成落地卡顿。形成期间跳过该卡的 card-entry 动画。
