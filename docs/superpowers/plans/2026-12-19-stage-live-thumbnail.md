@@ -186,7 +186,6 @@ git commit -m "feat(scene): expose a window's live toplevel texture"
       pub(crate) source: WindowTextureSource,
       pub(crate) used: Size<f64, smithay::utils::Buffer>,
       pub(crate) scale: f64,
-      pub(crate) privacy: CardPrivacy,
   }
   #[derive(Clone, Copy, PartialEq)]
   pub(crate) enum CardPrivacy { Normal, Fill, Hide }
@@ -201,12 +200,11 @@ git commit -m "feat(scene): expose a window's live toplevel texture"
 
 ```rust
 #[test]
-fn a_thumbnail_reports_privacy_and_used_size() {
-    let lookup = FakeThumbnails::new(1, CardPrivacy::Hide, size(800., 600.));
-    let tex = lookup.thumbnail(1).expect("window exists");
-    assert_eq!(tex.privacy, CardPrivacy::Hide);
+fn a_thumbnail_reports_the_live_buffer_size() {
+    let lookup = FakeThumbnails::new(1, size(800., 600.));
+    let tex = lookup.texture(1).expect("window exists");
     assert_eq!(tex.used, size(800., 600.).to_buffer(1, Transform::Normal));
-    assert!(lookup.thumbnail(2).is_none());
+    assert!(lookup.texture(2).is_none());
 }
 ```
 
@@ -372,10 +370,24 @@ git commit -m "feat(render): rounded-corner mask for native mesh quads"
 ```rust
 #[test]
 fn a_workspace_card_carries_its_window_and_privacy() {
-    let card = plan_card_fixture(2, CardPrivacy::Normal);
-    assert_eq!(card.window, Some(2));
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    let plan = {
+        let clarion = f.clarion();
+        clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        )
+    };
+    let card = plan
+        .cards
+        .iter()
+        .find(|card| card.window.is_some())
+        .expect("a workspace card previews its focused window");
+    assert!(card.window.is_some());
     assert_eq!(card.privacy, CardPrivacy::Normal);
-    assert_eq!(card.front, Some(2));
+    assert!(card.members.contains(&card.front.unwrap()));
 }
 ```
 

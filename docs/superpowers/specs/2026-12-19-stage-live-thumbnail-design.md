@@ -91,7 +91,6 @@ pub(crate) struct WindowTexture {
     /// 缓冲区 scale/transform，用于 UV 与尺寸换算
     pub(crate) transform: Transform,
     pub(crate) scale: f64,
-    pub(crate) privacy: CardPrivacy,
 }
 
 pub(crate) trait StageThumbnailLookup {
@@ -102,8 +101,8 @@ pub(crate) trait StageThumbnailLookup {
 - `texture` 从窗口资源/渲染器纹理缓存解析 **toplevel 表面**的当前缓冲区纹理；无 buffer、
   未映射、纹理已回收时返回 `None`。
 - 返回的是纹理句柄的克隆（GLES/Vulkan 纹理句柄是引用计数/句柄语义），不复制像素。
-- `privacy` 由 plan 通过窗口规则 + 预览 target 计算后随卡片传入；`texture` 只负责
-  “有没有内容”。
+- `privacy` 由 plan 通过窗口规则 + 预览 target 计算后放进 `StageRailCard.privacy`；
+  `texture` 只负责“有没有内容”。
 
 实现验证点（Phase 1 先做）：Smithay 的 `WaylandSurfaceRenderElement` 不公开纹理；
 需要从我们的窗口资源/原生渲染元素取到纹理，或在 vendored Smithay 增加一个只读访问器。
