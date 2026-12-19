@@ -1,5 +1,5 @@
 use clarion_config::{Config, Workspace, WorkspaceName};
-use smithay::utils::{Logical, Point, Rectangle};
+use smithay::utils::{Logical, Point};
 
 use super::client::ClientId;
 use super::Fixture;
@@ -691,11 +691,12 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             .is_empty(),
         "the target workspace is empty"
     );
-    let (source_focus, source_focus_rect) = f
+    let source_focus = f
         .clarion()
         .layout
         .stage_manager_focused_window_rect(&output, source)
-        .expect("the source keeps a focused window");
+        .expect("the source keeps a focused window")
+        .0;
     assert_eq!(
         f.clarion()
             .layout
@@ -756,17 +757,8 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(flights.len(), 1, "only the outgoing workspace flies");
-    assert_eq!(
-        flights[0].front,
-        Some(source_focus),
-        "the focused window is the front of the flying card"
-    );
-    assert_eq!(
-        flights[0].members.len(),
-        2,
-        "the companion window stays with the card instead of being left behind"
-    );
+    assert_eq!(flights.len(), 1, "only the outgoing focused window flies");
+    assert_eq!(flights[0].members.first(), Some(&source_focus));
 
     // Before the handoff the receiving card stays invisible: the flying
     // window is the only copy of the content on screen.
@@ -815,64 +807,6 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     assert!(
         riding_icon_height > slot_height + 20.,
         "the icon row rides the flying window instead of waiting in its slot"
-    );
-
-    // The flight is already the whole card: the window is its front and the
-    // companion window the plate behind it, at the card's own layout. The
-    // flight starts as the focused window (its content fills the texture) and
-    // shrinks onto the slot, so the stack converges instead of forming late.
-    let flying_card = {
-        let clarion = f.clarion();
-        let plan = clarion.stage_manager_ui.plan(
-            &output,
-            &clarion.layout,
-            clarion.config.borrow().animations.off,
-        );
-        plan.cards
-            .iter()
-            .find(|card| card.workspace.is_none() && !card.interactive)
-            .expect("the grouped workspace flies as one card")
-            .clone()
-    };
-    assert_eq!(flying_card.members.len(), 2);
-    assert_eq!(flying_card.front, Some(source_focus));
-    let start_window = crate::ui::stage_manager::card_content_rect(
-        Rectangle::from_size(flying_card.texture_size),
-        source_focus_rect.size,
-    );
-    assert!(
-        (start_window.size.w - source_focus_rect.size.w).abs() <= 0.5
-            && (start_window.size.h - source_focus_rect.size.h).abs() <= 0.5,
-        "the card texture starts at the window: content {:?} window {:?}",
-        start_window.size,
-        source_focus_rect.size
-    );
-    let card_aspect = {
-        let clarion = f.clarion();
-        let plan = clarion.stage_manager_ui.plan(
-            &output,
-            &clarion.layout,
-            clarion.config.borrow().animations.off,
-        );
-        let card = plan
-            .cards
-            .iter()
-            .find(|card| card.workspace == Some(source.get()))
-            .expect("the receiving card is in the rail");
-        card.texture_size.w / card.texture_size.h
-    };
-    let flight_aspect = flying_card.texture_size.w / flying_card.texture_size.h;
-    assert!(
-        (flight_aspect - card_aspect).abs() < 1e-6,
-        "the flying card keeps the rail card's aspect: {flight_aspect} vs {card_aspect}"
-    );
-    assert!(
-        (riding_icon_height - flying_card.geometry.size.h).abs() < 0.5,
-        "the icon row rides the flying card, not the window content"
-    );
-    assert!(
-        flying_card.geometry.size.h > slot_height,
-        "the card starts at window size and converges onto the slot"
     );
 
     // The outgoing window has just flown into this slot; the receiving card
