@@ -1,4 +1,4 @@
-//! Offscreen card textures and the mesh render path for the Stage Manager
+//! Live card textures and the mesh render path for the Stage Manager
 //! rail.
 
 use clarion_app_catalog::AppCatalog;
@@ -13,7 +13,7 @@ use smithay::backend::renderer::element::memory::{
 use smithay::backend::renderer::element::utils::{
     Relocate, RelocateRenderElement, RescaleRenderElement,
 };
-use smithay::backend::renderer::element::{Element as _, Id, Kind};
+use smithay::backend::renderer::element::{Id, Kind};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::output::Output;
@@ -24,15 +24,15 @@ use crate::layout::scene_source::WindowLookup;
 use crate::layout::{LayoutElement as _, LayoutElementRenderElement};
 use crate::render_helpers::clipped_surface::ClippedSurfaceRenderElement;
 use crate::render_helpers::mesh::MeshRenderElement;
-use crate::render_helpers::offscreen::{NativeOffscreenBuffer, OffscreenBuffer};
 use crate::render_helpers::renderer::ClarionRenderer;
 use crate::render_helpers::vulkan::native::NativeRenderer;
 use crate::render_helpers::vulkan::VulkanTexture;
 use crate::render_helpers::RenderCtx;
+use crate::window::mapped::ToplevelTextureSource;
 use crate::window::Mapped;
 
 use super::mesh::card_mesh_area_in;
-use super::{stack_layout, StageManagerUi, StageRailPlan};
+use super::{StageManagerUi, StageRailPlan};
 
 clarion_render_elements! {
     StageRailRenderElement<R> => {
@@ -44,12 +44,40 @@ clarion_render_elements! {
     }
 }
 
-clarion_render_elements! {
-    StageCardElement<R> => {
-        Element = RelocateRenderElement<RescaleRenderElement<LayoutElementRenderElement<R>>>,
-        Clipped = RelocateRenderElement<RescaleRenderElement<ClippedSurfaceRenderElement<R>>>,
-        Image = MemoryRenderBufferRenderElement<R>,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum QuadKind { Window, FrontPlate, Plate(usize), Drop, Placeholder }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PartKind { FrontPlate, Plate, Drop, Placeholder, Solid }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct PartKey {
+    part: PartKind,
+    size_px: (usize, usize),
+    radius_px: usize,
+    scale: u64,
+    color: Option<[u8; 4]>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct PartTexture {
+    gles: Option<GlesTexture>,
+    native: Option<VulkanTexture>,
+}
+
+trait PartBackend: ClarionRenderer {
+    fn get(part: &PartTexture) -> Option<Self::TextureId>;
+    fn set(part: &mut PartTexture, texture: Self::TextureId);
+}
+
+impl PartBackend for GlesRenderer {
+    fn get(part: &PartTexture) -> Option<GlesTexture> { part.gles.clone() }
+    fn set(part: &mut PartTexture, texture: GlesTexture) { part.gles = Some(texture); }
+}
+
+impl PartBackend for NativeRenderer {
+    fn get(part: &PartTexture) -> Option<VulkanTexture> { part.native.clone() }
+    fn set(part: &mut PartTexture, texture: VulkanTexture) { part.native = Some(texture); }
 }
 
 /// Resolves and rasterises application icons for grouped rail cards. The
@@ -211,38 +239,6 @@ fn rasterize_icon(path: &std::path::Path) -> Option<(MemoryRenderBuffer, Size<f6
     ))
 }
 
-/// Persistent offscreen card texture: the window content + rounded clip is
-/// rendered once per frame, then sampled by the perspective mesh.
-#[derive(Debug)]
-pub(super) struct CardTexture {
-    /// Output that owns this card. The compositor plans every output in one
-    /// frame; keeping the owner here stops one output's prune from deleting a
-    /// rail/flight texture that another output is still drawing.
-    pub(super) output: Output,
-    pub(super) core_id: u64,
-    pub(super) id: Id,
-    pub(super) commit: CommitCounter,
-    pub(super) gles: OffscreenBuffer,
-    pub(super) native: NativeOffscreenBuffer,
-    /// Last rendered GLES sampling source, reused until the content or the
-    /// card slot changes.
-    pub(super) last_gles: Option<(GlesTexture, Size<f64, smithay::utils::Buffer>)>,
-    /// Last rendered Vulkan sampling source.
-    pub(super) last_native: Option<(VulkanTexture, Size<f64, smithay::utils::Buffer>)>,
-    pub(super) rendered_at: Option<std::time::Instant>,
-    pub(super) rendered_size: Option<Size<f64, Logical>>,
-    pub(super) rendered_scale: Option<f64>,
-    pub(super) rendered_members: Option<Vec<u64>>,
-    pub(super) rendered_drop_target: Option<bool>,
-    /// Baked corner radius of the last render. A collect flight animates it as
-    /// its texture switches to card scale, so it is part of the cache key.
-    pub(super) rendered_radius: Option<f64>,
-    /// Visible content rect inside the card slot, in logical slot coordinates.
-    /// The offscreen texture is trimmed to it, so the mesh must use it instead
-    /// of the whole slot.
-    pub(super) rendered_content: Option<Rectangle<f64, Logical>>,
-}
-
 impl StageManagerUi {
     /// Render the rail. `windows` resolves core identities to live windows.
     pub(crate) fn render_output<R: ClarionRenderer>(
@@ -366,255 +362,135 @@ impl StageManagerUi {
     }
 
     fn render_cards_gles<R: ClarionRenderer>(
-        &self,
-        plan: &StageRailPlan,
-        output: &Output,
-        output_scale: f64,
-        windows: &dyn WindowLookup<Mapped>,
-        ctx: &mut RenderCtx<'_, GlesRenderer>,
+        &self, plan: &StageRailPlan, output: &Output, scale: f64,
+        windows: &dyn WindowLookup<Mapped>, ctx: &mut RenderCtx<'_, GlesRenderer>,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
-        // At most one periodic texture refresh per frame. When a workspace
-        // flight ends, every card is older than the interval; refreshing them
-        // all in one frame is the hitch right after the landing.
-        let mut periodic_refresh_budget = plan.refresh_textures;
-        for card in &plan.cards {
-            let slot = card.texture_size;
-            self.ensure_texture(output, card.core_id);
-            let mut textures = self.textures.borrow_mut();
-            let Some(texture) = textures
-                .iter_mut()
-                .find(|texture| texture.output == *output && texture.core_id == card.core_id)
-            else {
-                continue;
-            };
-            let structural = texture.last_gles.is_none()
-                || texture.rendered_size != Some(slot)
-                || texture.rendered_scale != Some(output_scale)
-                || texture.rendered_members.as_deref() != Some(card.members.as_slice())
-                || texture.rendered_drop_target != Some(card.drop_target)
-                || texture.rendered_radius != Some(card.texture_radius);
-            let periodic = plan.refresh_textures
-                && texture.rendered_at.is_none_or(|at| {
-                    at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
-                });
-            let stale = structural || (periodic && periodic_refresh_budget);
-            if periodic && periodic_refresh_budget {
-                periodic_refresh_budget = false;
-            }
-            if stale {
-                let elements = collect_card_elements(
-                    ctx,
-                    CardMembers {
-                        members: &card.members,
-                        front: card.front,
-                        plate: card.plate,
-                    },
-                    windows,
-                    slot,
-                    output_scale,
-                    card.texture_radius,
-                    card.drop_target,
-                );
-                if elements.is_empty() {
-                    continue;
-                }
-                let rendered =
-                    texture
-                        .gles
-                        .render(ctx.renderer, Scale::from(output_scale), &elements);
-                match rendered {
-                    Ok((rendered, _sync, _data)) => {
-                        texture.last_gles = Some((rendered.texture().clone(), rendered.src().size));
-                        texture.rendered_at = Some(std::time::Instant::now());
-                        texture.rendered_size = Some(slot);
-                        texture.rendered_scale = Some(output_scale);
-                        texture.rendered_members = Some(card.members.clone());
-                        texture.rendered_drop_target = Some(card.drop_target);
-                        texture.rendered_radius = Some(card.texture_radius);
-                        texture.rendered_content = Some(Rectangle::new(
-                            rendered.offset(),
-                            rendered.logical_size(),
-                        ));
-                        texture.commit.increment();
-                    }
-                    Err(error) => {
-                        tracing::warn!("stage card offscreen render failed: {error:?}");
-                        if texture.last_gles.is_none() {
-                            continue;
-                        }
-                    }
-                }
-            }
-            let Some((texture_id, src)) = &texture.last_gles else {
-                continue;
-            };
-            if card.alpha <= 0.001 {
-                // The texture is prepared above; only the invisible mesh is
-                // skipped, so a landing card can fade in without a render hitch.
-                continue;
-            }
-            // `card_mesh_area_in` works in the card's *geometry* space. The
-            // offscreen content rect is in the texture/slot space, so scale it
-            // by geometry/texture first (equal at rest, grown on hover). Flight
-            // and plate cards draw their whole texture over the pose.
-            let content = if card.workspace.is_some() {
-                let raw = texture
-                    .rendered_content
-                    .unwrap_or_else(|| Rectangle::from_size(slot));
-                let sx = card.geometry.size.w / slot.w.max(1.);
-                let sy = card.geometry.size.h / slot.h.max(1.);
-                Rectangle::new(
-                    Point::from((raw.loc.x * sx, raw.loc.y * sy)),
-                    Size::from((raw.size.w * sx, raw.size.h * sy)),
-                )
-            } else {
-                Rectangle::from_size(card.geometry.size)
-            };
-            let Some((area, vertices)) =
-                card_mesh_area_in(card, self.tuning.shear, content)
-            else {
-                continue;
-            };
-            push(StageRailRenderElement::Mesh(MeshRenderElement::new(
-                texture.id.clone(),
-                texture.commit,
-                texture_id.clone(),
-                *src,
-                area,
-                vertices,
-                plan.alpha * card.alpha,
-                Kind::Unspecified,
-            )));
-        }
+        self.render_live_cards(plan, output, scale, windows, ctx.renderer, push, MeshRenderElement::new);
     }
 
     fn render_cards_native<R: ClarionRenderer>(
-        &self,
-        plan: &StageRailPlan,
-        output: &Output,
-        output_scale: f64,
-        windows: &dyn WindowLookup<Mapped>,
-        ctx: &mut RenderCtx<'_, NativeRenderer>,
+        &self, plan: &StageRailPlan, output: &Output, scale: f64,
+        windows: &dyn WindowLookup<Mapped>, ctx: &mut RenderCtx<'_, NativeRenderer>,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
-        let mut periodic_refresh_budget = plan.refresh_textures;
+        self.render_live_cards(plan, output, scale, windows, ctx.renderer, push, MeshRenderElement::new_vulkan);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_live_cards<R: ClarionRenderer, T: PartBackend>(
+        &self, plan: &StageRailPlan, _output: &Output, scale: f64,
+        windows: &dyn WindowLookup<Mapped>, renderer: &mut T,
+        push: &mut dyn FnMut(StageRailRenderElement<R>),
+        mesh: impl Fn(Id, CommitCounter, T::TextureId, Size<f64, smithay::utils::Buffer>,
+            Rectangle<f64, Logical>, Vec<crate::render_helpers::mesh::MeshVertex>, f32, Kind) -> MeshRenderElement,
+    ) {
         for card in &plan.cards {
-            let slot = card.texture_size;
-            self.ensure_texture(output, card.core_id);
-            let mut textures = self.textures.borrow_mut();
-            let Some(texture) = textures
-                .iter_mut()
-                .find(|texture| texture.output == *output && texture.core_id == card.core_id)
-            else {
-                continue;
+            if card.alpha <= 0.001 { continue; }
+            let alpha = plan.alpha * card.alpha;
+            let mut draw = |kind: QuadKind, rect: Rectangle<f64, Logical>, texture: T::TextureId,
+                            used: Size<f64, smithay::utils::Buffer>, commit: CommitCounter, radius: bool| {
+                let Some((area, vertices)) = card_mesh_area_in(card, self.tuning.shear, rect) else { return; };
+                let id = self.quad_id(card.core_id, kind);
+                let element = mesh(id, commit, texture, used, area, vertices, alpha, Kind::Unspecified);
+                push(StageRailRenderElement::Mesh(if radius {
+                    element.with_corner_radius(self.tuning.radius as f32, rect.size)
+                } else { element }));
             };
-            let structural = texture.last_native.is_none()
-                || texture.rendered_size != Some(slot)
-                || texture.rendered_scale != Some(output_scale)
-                || texture.rendered_members.as_deref() != Some(card.members.as_slice())
-                || texture.rendered_drop_target != Some(card.drop_target)
-                || texture.rendered_radius != Some(card.texture_radius);
-            let periodic = plan.refresh_textures
-                && texture.rendered_at.is_none_or(|at| {
-                    at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
-                });
-            let stale = structural || (periodic && periodic_refresh_budget);
-            if periodic && periodic_refresh_budget {
-                periodic_refresh_budget = false;
-            }
-            if stale {
-                let elements = collect_card_elements(
-                    ctx,
-                    CardMembers {
-                        members: &card.members,
-                        front: card.front,
-                        plate: card.plate,
-                    },
-                    windows,
-                    slot,
-                    output_scale,
-                    card.texture_radius,
-                    card.drop_target,
-                );
-                if elements.is_empty() {
-                    continue;
+            let slot = card.geometry.size;
+            if card.plate {
+                let rect = Rectangle::from_size(slot);
+                if let Some((texture, used)) = self.part_texture(renderer, PartKind::Plate, rect.size, scale, self.tuning.radius, None) {
+                    draw(QuadKind::Plate(0), rect, texture, used, CommitCounter::default(), false);
                 }
-                let rendered =
-                    texture
-                        .native
-                        .render(ctx.renderer, Scale::from(output_scale), &elements);
-                match rendered {
-                    Ok((rendered, _sync, geometry, _states, _commit)) => {
-                        let used =
-                            Size::from((f64::from(geometry.size.w), f64::from(geometry.size.h)));
-                        texture.last_native = Some((rendered, used));
-                        texture.rendered_at = Some(std::time::Instant::now());
-                        texture.rendered_size = Some(slot);
-                        texture.rendered_scale = Some(output_scale);
-                        texture.rendered_members = Some(card.members.clone());
-                        texture.rendered_drop_target = Some(card.drop_target);
-                        texture.rendered_radius = Some(card.texture_radius);
-                        texture.rendered_content = Some(
-                            geometry.to_f64().to_logical(Scale::from(output_scale)),
-                        );
-                        texture.commit.increment();
+                continue;
+            }
+            let front = card.front.filter(|id| card.members.contains(id)).or_else(|| card.members.first().copied());
+            let mapped = front.and_then(|id| windows.window(id));
+            let window_size = mapped.map(|m| m.size().to_f64()).unwrap_or_else(|| Size::from((0., 0.)));
+            let parts = super::card_parts(slot, window_size, card.members.len(), card.drop_target);
+            if let Some(rect) = parts.drop_target {
+                if let Some((texture, used)) = self.part_texture(renderer, PartKind::Drop, rect.size, scale, self.tuning.radius, None) {
+                    draw(QuadKind::Drop, rect, texture, used, CommitCounter::default(), false);
+                }
+            }
+            let rect = super::card_window_rect(slot, window_size, card.members.len());
+            let mut window_drawn = false;
+            if let Some(rect) = rect {
+                let source = match card.privacy {
+                    super::CardPrivacy::Normal => mapped.and_then(|mapped| mapped.toplevel_texture(renderer)),
+                    super::CardPrivacy::Fill => None,
+                    super::CardPrivacy::Hide => None,
+                };
+                if card.privacy == super::CardPrivacy::Fill {
+                    if let Some((texture, used)) = self.part_texture(renderer, PartKind::Solid, Size::from((1., 1.)), scale, 0., Some([0, 0, 0, 255])) {
+                        draw(QuadKind::Window, rect, texture, used, CommitCounter::default(), true);
+                        window_drawn = true;
                     }
-                    Err(error) => {
-                        if !crate::render_helpers::vulkan::native::NativeError::is_backpressure(
-                            error.as_ref(),
-                        ) {
-                            tracing::warn!(
-                                "stage card native offscreen render failed: {error:?}"
-                            );
+                } else if let Some(source) = source {
+                    let (texture, used) = match source.source {
+                        ToplevelTextureSource::Texture(texture) => (Some(texture), source.used),
+                        ToplevelTextureSource::Solid(color) => {
+                            let color = color.components().map(|v| (v * 255.).round().clamp(0., 255.) as u8);
+                            let bgra = [color[2], color[1], color[0], color[3]];
+                            let texture = self.part_texture(renderer, PartKind::Solid, Size::from((1., 1.)), scale, 0., Some(bgra)).map(|(texture, _)| texture);
+                            (texture, Size::from((1., 1.)))
                         }
-                        if texture.last_native.is_none() {
-                            continue;
-                        }
+                    };
+                    if let Some(texture) = texture {
+                        draw(QuadKind::Window, rect, texture, used, source.commit, true);
+                        window_drawn = true;
                     }
                 }
             }
-            let Some((texture_id, used)) = &texture.last_native else {
-                continue;
-            };
-            if card.alpha <= 0.001 {
-                // The texture is prepared above; only the invisible mesh is
-                // skipped, so a landing card can fade in without a render hitch.
-                continue;
+            if let Some(rect) = parts.front_plate {
+                if let Some((texture, used)) = self.part_texture(renderer, PartKind::FrontPlate, rect.size, scale, self.tuning.radius, None) {
+                    draw(QuadKind::FrontPlate, rect, texture, used, CommitCounter::default(), false);
+                }
             }
-            // `card_mesh_area_in` works in the card's *geometry* space. The
-            // offscreen content rect is in the texture/slot space, so scale it
-            // by geometry/texture first (equal at rest, grown on hover). Flight
-            // and plate cards draw their whole texture over the pose.
-            let content = if card.workspace.is_some() {
-                let raw = texture
-                    .rendered_content
-                    .unwrap_or_else(|| Rectangle::from_size(slot));
-                let sx = card.geometry.size.w / slot.w.max(1.);
-                let sy = card.geometry.size.h / slot.h.max(1.);
-                Rectangle::new(
-                    Point::from((raw.loc.x * sx, raw.loc.y * sy)),
-                    Size::from((raw.size.w * sx, raw.size.h * sy)),
-                )
-            } else {
-                Rectangle::from_size(card.geometry.size)
-            };
-            let Some((area, vertices)) =
-                card_mesh_area_in(card, self.tuning.shear, content)
-            else {
-                continue;
-            };
-            push(StageRailRenderElement::Mesh(MeshRenderElement::new_vulkan(
-                texture.id.clone(),
-                texture.commit,
-                texture_id.clone(),
-                *used,
-                area,
-                vertices,
-                plan.alpha * card.alpha,
-                Kind::Unspecified,
-            )));
+            for (index, rect) in parts.plates.into_iter().enumerate() {
+                if let Some((texture, used)) = self.part_texture(renderer, PartKind::Plate, rect.size, scale, self.tuning.radius, None) {
+                    draw(QuadKind::Plate(index), rect, texture, used, CommitCounter::default(), false);
+                }
+            }
+            if let Some(rect) = parts.placeholder.or_else(|| (!window_drawn && card.members.len() <= 1).then(|| Rectangle::from_size(slot))) {
+                if let Some((texture, used)) = self.part_texture(renderer, PartKind::Placeholder, rect.size, scale, self.tuning.radius, None) {
+                    draw(QuadKind::Placeholder, rect, texture, used, CommitCounter::default(), false);
+                }
+            }
         }
+    }
+
+    fn quad_id(&self, core: u64, kind: QuadKind) -> Id {
+        self.quad_ids.borrow_mut().entry((core, kind)).or_insert_with(Id::new).clone()
+    }
+
+    fn part_texture<T: PartBackend>(
+        &self, renderer: &mut T, part: PartKind, size: Size<f64, Logical>, scale: f64,
+        radius: f64, color: Option<[u8; 4]>,
+    ) -> Option<(T::TextureId, Size<f64, smithay::utils::Buffer>)> {
+        let width = (size.w * scale).round().max(1.) as usize;
+        let height = (size.h * scale).round().max(1.) as usize;
+        let radius_px = (radius * scale).round().clamp(0., width.min(height) as f64 / 2.);
+        let key = PartKey { part, size_px: (width, height), radius_px: radius_px as usize,
+            scale: scale.to_bits(), color };
+        let mut cache = self.part_textures.borrow_mut();
+        let entry = cache.entry(key).or_default();
+        let texture = T::get(entry);
+        let texture = match texture {
+            Some(texture) => texture,
+            None => {
+                let bytes = match part {
+                    PartKind::FrontPlate | PartKind::Plate => stack_plate_pixels(width, height, radius_px, scale, part == PartKind::FrontPlate),
+                    PartKind::Placeholder | PartKind::Drop => card_overlay_pixels(width, height, radius_px, scale, part == PartKind::Placeholder, part == PartKind::Drop),
+                    PartKind::Solid => color?.to_vec(),
+                };
+                let texture = renderer.import_memory(&bytes, Fourcc::Argb8888, (width as i32, height as i32).into(), false).ok()?;
+                T::set(entry, texture.clone());
+                texture
+            }
+        };
+        Some((texture, Size::from((width as f64, height as f64))))
     }
 
     fn render_cards_flat<R: ClarionRenderer>(
@@ -725,221 +601,6 @@ impl StageManagerUi {
         }
     }
 
-    fn ensure_texture(&self, output: &Output, core_id: u64) {
-        let mut textures = self.textures.borrow_mut();
-        if !textures
-            .iter()
-            .any(|texture| texture.output == *output && texture.core_id == core_id)
-        {
-            textures.push(CardTexture {
-                output: output.clone(),
-                core_id,
-                id: Id::new(),
-                commit: CommitCounter::default(),
-                gles: OffscreenBuffer::default(),
-                native: NativeOffscreenBuffer::default(),
-                last_gles: None,
-                last_native: None,
-                rendered_at: None,
-                rendered_size: None,
-                rendered_scale: None,
-                rendered_members: None,
-                rendered_drop_target: None,
-                rendered_radius: None,
-                rendered_content: None,
-            });
-        }
-    }
-}
-
-/// The members of one card plus the member that owns the visible surface.
-#[derive(Clone, Copy)]
-struct CardMembers<'a> {
-    members: &'a [u64],
-    front: Option<u64>,
-    /// Render a single stack plate: a collect flight's ghost layers use it.
-    plate: bool,
-}
-
-/// Collect the card content scaled to the card size, clipped to rounded
-/// corners, for an offscreen render.
-fn collect_card_elements<R: ClarionRenderer>(
-    ctx: &mut RenderCtx<'_, R>,
-    card_members: CardMembers<'_>,
-    windows: &dyn WindowLookup<Mapped>,
-    slot: Size<f64, Logical>,
-    output_scale: f64,
-    corner_radius: f64,
-    drop_target: bool,
-) -> Vec<StageCardElement<R>> {
-    let members = card_members.members;
-    let front = card_members.front;
-    if slot.w < 1. || slot.h < 1. {
-        return Vec::new();
-    }
-    if card_members.plate {
-        return stack_plate_element(
-            ctx,
-            slot,
-            output_scale,
-            corner_radius,
-            Point::<i32, smithay::utils::Physical>::from((0, 0)),
-            false,
-        )
-        .into_iter()
-        .collect();
-    }
-    if members.is_empty() {
-        return card_overlay_element(ctx, slot, output_scale, corner_radius, true, drop_target)
-            .into_iter()
-            .collect();
-    }
-    if members.len() == 1 {
-        let Some(mapped) = windows.window(members[0]) else {
-            return Vec::new();
-        };
-        let mut elements = Vec::new();
-        // The offscreen scene list is front-to-back: the drop overlay is the
-        // front-most element, then the window content.
-        if drop_target {
-            elements.extend(card_overlay_element(
-                ctx,
-                slot,
-                output_scale,
-                corner_radius,
-                false,
-                true,
-            ));
-        }
-        elements.extend(collect_one_card_element(
-            ctx,
-            mapped,
-            slot,
-            output_scale,
-            corner_radius,
-            Point::<i32, smithay::utils::Physical>::from((0, 0)),
-        ));
-        return elements;
-    }
-
-    // A grouped card fans a small stack: only the focused member keeps its
-    // window content; the members behind it are cheap rounded plates. The
-    // stack depth is capped so the card cost cannot grow with the number of
-    // windows in the workspace. The focused member is drawn last so it is the
-    // visible surface card.
-    let front = front
-        .filter(|id| members.contains(id))
-        .or_else(|| members.first().copied());
-    let front_mapped = front.and_then(|id| windows.window(id));
-    // The stack cards take the front window's aspect instead of the workspace
-    // slot aspect. The focused card then reads as a window thumbnail (the
-    // window fills it exactly) and the plates behind share the same shape,
-    // rather than looking like a texture pasted inside a larger card. The
-    // collect flight derives its trailing plate targets from the same layout.
-    let front_size = front_mapped
-        .map(|mapped| mapped.size().to_f64())
-        .unwrap_or_else(|| Size::from((0., 0.)));
-    let Some(layout) = stack_layout(slot, front_size, members.len()) else {
-        return Vec::new();
-    };
-    let card = layout.card;
-    let base_for = |index: usize| {
-        let rect = layout.card_rect(index);
-        Point::<i32, smithay::utils::Physical>::from((
-            (rect.loc.x * output_scale).round() as i32,
-            (rect.loc.y * output_scale).round() as i32,
-        ))
-    };
-    let mut elements = Vec::new();
-    let plates = layout.count.saturating_sub(1);
-    // The offscreen scene list is front-to-back. The focused window is the
-    // visible surface, so it goes first; its opaque plate sits behind it and
-    // covers the stack plates, which trail further down and right.
-    if drop_target {
-        elements.extend(card_overlay_element(
-            ctx,
-            slot,
-            output_scale,
-            corner_radius,
-            false,
-            true,
-        ));
-    }
-    if let Some(mapped) = front_mapped {
-        elements.extend(collect_one_card_element(
-            ctx,
-            mapped,
-            card,
-            output_scale,
-            corner_radius,
-            base_for(0),
-        ));
-    }
-    if let Some(plate) = stack_plate_element(
-        ctx,
-        card,
-        output_scale,
-        corner_radius,
-        base_for(0),
-        true,
-    ) {
-        elements.push(plate);
-    }
-    for index in 1..=plates {
-        if let Some(plate) = stack_plate_element(
-            ctx,
-            card,
-            output_scale,
-            corner_radius,
-            base_for(index),
-            false,
-        ) {
-            elements.push(plate);
-        }
-    }
-    elements
-}
-
-/// One rounded plate behind the focused window of a workspace card. The plate
-/// is generated into the small card texture, never into a window-sized
-/// texture, so stacked members cost almost nothing.
-fn stack_plate_element<R: ClarionRenderer>(
-    ctx: &mut RenderCtx<R>,
-    size: Size<f64, Logical>,
-    output_scale: f64,
-    corner_radius: f64,
-    base: Point<i32, smithay::utils::Physical>,
-    opaque: bool,
-) -> Option<StageCardElement<R>> {
-    let px_w = (size.w * output_scale).round().max(1.) as usize;
-    let px_h = (size.h * output_scale).round().max(1.) as usize;
-    let radius = (corner_radius * output_scale).clamp(0., px_w.min(px_h) as f64 / 2.);
-    let bytes = stack_plate_pixels(px_w, px_h, radius, output_scale, opaque);
-    let buffer = MemoryRenderBuffer::from_slice(
-        &bytes,
-        Fourcc::Argb8888,
-        (px_w as i32, px_h as i32),
-        1,
-        Transform::Normal,
-        None,
-    );
-    MemoryRenderBufferRenderElement::from_buffer(
-        ctx.renderer,
-        Point::<f64, smithay::utils::Physical>::from((f64::from(base.x), f64::from(base.y))),
-        &buffer,
-        Some(1.),
-        Some(Rectangle::from_size(Size::from((
-            px_w as f64,
-            px_h as f64,
-        )))),
-        Some(Size::from((
-            size.w.round() as i32,
-            size.h.round() as i32,
-        ))),
-        Kind::Unspecified,
-    )
-    .ok()
-    .map(StageCardElement::Image)
 }
 
 pub(super) fn stack_plate_pixels(
@@ -979,40 +640,6 @@ pub(super) fn stack_plate_pixels(
         }
     }
     bytes
-}
-
-fn card_overlay_element<R: ClarionRenderer>(
-    ctx: &mut RenderCtx<'_, R>,
-    slot: Size<f64, Logical>,
-    output_scale: f64,
-    corner_radius: f64,
-    empty: bool,
-    drop_target: bool,
-) -> Option<StageCardElement<R>> {
-    let px_w = (slot.w * output_scale).round().max(1.) as usize;
-    let px_h = (slot.h * output_scale).round().max(1.) as usize;
-    let radius = (corner_radius * output_scale).clamp(0., px_w.min(px_h) as f64 / 2.);
-    let bytes = card_overlay_pixels(px_w, px_h, radius, output_scale, empty, drop_target);
-    let buffer = MemoryRenderBuffer::from_slice(
-        &bytes,
-        Fourcc::Argb8888,
-        (px_w as i32, px_h as i32),
-        1,
-        Transform::Normal,
-        None,
-    );
-    let src = Rectangle::from_size(Size::from((px_w as f64, px_h as f64)));
-    MemoryRenderBufferRenderElement::from_buffer(
-        ctx.renderer,
-        Point::<f64, smithay::utils::Physical>::from((0., 0.)),
-        &buffer,
-        Some(1.),
-        Some(src),
-        Some(Size::from((slot.w.round() as i32, slot.h.round() as i32))),
-        Kind::Unspecified,
-    )
-    .ok()
-    .map(StageCardElement::Image)
 }
 
 pub(super) fn card_overlay_pixels(
@@ -1112,87 +739,4 @@ fn over(out: &mut [f32; 4], color: [f32; 3], alpha: f32) {
     out[1] = color[1] * alpha + out[1] * inverse;
     out[2] = color[2] * alpha + out[2] * inverse;
     out[3] = alpha + out[3] * inverse;
-}
-
-fn collect_one_card_element<R: ClarionRenderer>(
-    ctx: &mut RenderCtx<'_, R>,
-    mapped: &Mapped,
-    slot: Size<f64, Logical>,
-    output_scale: f64,
-    corner_radius: f64,
-    base: Point<i32, smithay::utils::Physical>,
-) -> Vec<StageCardElement<R>> {
-    let size = mapped.size().to_f64();
-    if size.w < 1. || size.h < 1. || slot.w < 1. || slot.h < 1. {
-        return Vec::new();
-    }
-    let fit = (slot.w / size.w).min(slot.h / size.h).max(0.01);
-    let thumb = Scale::from(fit);
-    let content: Size<f64, Logical> = Size::from((size.w * fit, size.h * fit));
-    let offset = Point::from((
-        (((slot.w - content.w) / 2.) * output_scale).round() as i32 + base.x,
-        (((slot.h - content.h) / 2.) * output_scale).round() as i32 + base.y,
-    ));
-    let window_geo = Rectangle::from_size(size);
-    let radius = CornerRadius::from((corner_radius / fit.max(f64::EPSILON)) as f32);
-    let clip_shader = ClippedSurfaceRenderElement::clip_program(ctx.renderer);
-    let mut elements = Vec::new();
-    mapped.render_normal(
-        ctx.r(),
-        Point::from((0., 0.)),
-        Scale::from(output_scale),
-        1.,
-        &mut |elem| match elem {
-            LayoutElementRenderElement::Wayland(elem) => {
-                let clip = clip_shader.clone().filter(|_| {
-                    ClippedSurfaceRenderElement::will_clip(
-                        &elem,
-                        Scale::from(output_scale),
-                        window_geo,
-                        radius,
-                    )
-                });
-                match clip {
-                    Some(shader) => {
-                        let elem = ClippedSurfaceRenderElement::new(
-                            elem,
-                            Scale::from(output_scale),
-                            window_geo,
-                            shader,
-                            radius,
-                        );
-                        let elem = RescaleRenderElement::from_element(
-                            elem,
-                            Point::<i32, smithay::utils::Physical>::from((0, 0)),
-                            thumb,
-                        );
-                        elements.push(StageCardElement::Clipped(
-                            RelocateRenderElement::from_element(elem, offset, Relocate::Relative),
-                        ));
-                    }
-                    None => {
-                        let elem = RescaleRenderElement::from_element(
-                            LayoutElementRenderElement::Wayland(elem),
-                            Point::<i32, smithay::utils::Physical>::from((0, 0)),
-                            thumb,
-                        );
-                        elements.push(StageCardElement::Element(
-                            RelocateRenderElement::from_element(elem, offset, Relocate::Relative),
-                        ));
-                    }
-                }
-            }
-            other => {
-                let elem = RescaleRenderElement::from_element(
-                    other,
-                    Point::<i32, smithay::utils::Physical>::from((0, 0)),
-                    thumb,
-                );
-                elements.push(StageCardElement::Element(
-                    RelocateRenderElement::from_element(elem, offset, Relocate::Relative),
-                ));
-            }
-        },
-    );
-    elements
 }

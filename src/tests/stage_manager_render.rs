@@ -3,6 +3,8 @@ use clarion_config::{
 };
 use smithay::output::Output;
 use smithay::utils::{Logical, Point};
+use wayland_client::Proxy as _;
+use wayland_server::Resource as _;
 
 use super::client::ClientId;
 use super::Fixture;
@@ -1351,6 +1353,73 @@ fn resting_source_card_center(
     };
     f.clarion().stage_manager_ui.update_config(false);
     center
+}
+
+#[test]
+fn a_card_draws_the_live_window() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    let center = resting_source_card_center(&mut f, &output);
+    let image = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let offset = (center.y.round() as usize * 1280 + center.x.round() as usize) * 4;
+    assert!(image[offset] > 200 && image[offset + 1] < 50 && image[offset + 2] < 50,
+        "the live card samples its window: {:?}", &image[offset..offset + 4]);
+}
+
+#[test]
+fn a_shm_card_keeps_top_and_bottom_in_order() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    let client = f.add_client();
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(client);
+    let mut bytes = Vec::new();
+    for y in 0..48 {
+        bytes.extend((0..64).flat_map(|_| if y < 24 { 0xffff0000_u32 } else { 0xff00ff00_u32 }.to_ne_bytes()));
+    }
+    let shm = f.client(client).state.shm.clone().unwrap();
+    let window = f.client(client).window(&surface);
+    window.attach_shm_pixels(&shm, 64, 48, &bytes);
+    window.set_size(64, 48);
+    window.ack_last_and_commit();
+    f.double_roundtrip(client);
+    let (core_id, mapped) = f.clarion().layout.windows()
+        .find(|(_, mapped)| mapped.toplevel().wl_surface().id().protocol_id() == surface.id().protocol_id())
+        .map(|(_, mapped)| (mapped.core_id(), mapped.window.clone()))
+        .expect("shm window mapped");
+    let target = f.clarion().layout.stage_manager_workspaces(&output).into_iter().find(|ws| !ws.active).unwrap();
+    let index = f.clarion().layout.monitor_for_output(&output).unwrap().idx_of_ws(target.id).unwrap();
+    let active = f.clarion().layout.monitor_for_output(&output).unwrap().active_workspace_ref().id();
+    let active_index = f.clarion().layout.monitor_for_output(&output).unwrap().idx_of_ws(active).unwrap();
+    let existing: Vec<_> = f.clarion().layout.windows()
+        .filter(|(_, m)| target.members.contains(&m.core_id()))
+        .map(|(_, m)| m.window.clone()).collect();
+    for old in existing { f.clarion().layout.move_to_workspace(Some(&old), active_index, crate::layout::ActivateWindow::No); }
+    f.clarion().layout.move_to_workspace(Some(&mapped), index, crate::layout::ActivateWindow::No);
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+    f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    { let c = f.clarion(); let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off); }
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_secs(2));
+    f.clarion().advance_animations();
+    let (center, card_height) = {
+        let c = f.clarion();
+        let cards = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off).cards;
+        let card = cards.iter().find(|card| card.front == Some(core_id))
+            .unwrap_or_else(|| panic!("shm {core_id} not focused; cards: {cards:?}"));
+        assert!(card.alpha > 0.9 && card.geometry.size.h > 30., "shm card visible: {card:?}");
+        (card_click_point(&card, c.stage_manager_ui.tuning().shear), card.geometry.size.h)
+    };
+    let image = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let pixel = |y: f64| { let p = (y.round() as usize * 1280 + center.x.round() as usize) * 4; &image[p..p+4] };
+    let top = pixel(center.y - card_height * 0.25);
+    let bottom = pixel(center.y + card_height * 0.25);
+    assert!(top[0] > 180 && top[1] < 70, "top should be red: {top:?}");
+    assert!(bottom[1] > 180 && bottom[0] < 70, "bottom should be green: {bottom:?}");
 }
 
 #[test]

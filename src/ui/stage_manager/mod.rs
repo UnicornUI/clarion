@@ -28,7 +28,7 @@ use crate::window::Mapped;
 use crate::render_helpers::RenderTarget;
 
 use rail::{grow, rail_geometry};
-use render::{AppIconCache, CardTexture};
+use render::{AppIconCache, PartKey, PartTexture, QuadKind};
 
 mod mesh;
 mod rail;
@@ -220,6 +220,46 @@ pub(crate) fn stack_layout(
     })
 }
 
+/// The front window's unprojected rect in the card plane.
+pub(crate) fn card_window_rect(
+    slot: Size<f64, Logical>,
+    window: Size<f64, Logical>,
+    members: usize,
+) -> Option<Rectangle<f64, Logical>> {
+    if members == 0 || window.w < 1. || window.h < 1. {
+        return None;
+    }
+    stack_layout(slot, window, members).map(|layout| layout.card_rect(0))
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct CardParts {
+    pub(crate) drop_target: Option<Rectangle<f64, Logical>>,
+    pub(crate) front_plate: Option<Rectangle<f64, Logical>>,
+    pub(crate) plates: Vec<Rectangle<f64, Logical>>,
+    pub(crate) placeholder: Option<Rectangle<f64, Logical>>,
+}
+
+pub(crate) fn card_parts(
+    slot: Size<f64, Logical>,
+    window: Size<f64, Logical>,
+    members: usize,
+    drop_target: bool,
+) -> CardParts {
+    let Some(layout) = stack_layout(slot, window, members) else {
+        return CardParts::default();
+    };
+    CardParts {
+        drop_target: drop_target.then(|| Rectangle::from_size(slot)),
+        front_plate: (members >= 2).then(|| layout.card_rect(0)),
+        plates: (1..layout.count)
+            .filter(|_| members >= 2)
+            .map(|index| layout.card_rect(index))
+            .collect(),
+        placeholder: (members == 0).then(|| Rectangle::from_size(slot)),
+    }
+}
+
 /// One clickable workspace preview, already positioned for the current reveal.
 #[derive(Debug, Clone)]
 pub(crate) struct StageRailCard {
@@ -270,6 +310,7 @@ pub(crate) struct StageRailPlan {
     /// Whether the periodic offscreen refresh may run this frame. Scrolling
     /// and reveal animations reuse the cached card textures; forcing a
     /// 100ms redraw of every visible window is what makes a long strip hitch.
+    #[allow(dead_code)] // Retained until the flight texture fields are removed in Task 7.
     pub(crate) refresh_textures: bool,
 }
 
@@ -553,7 +594,8 @@ pub struct StageManagerUi {
     /// When true (animations disabled), transitions snap to their target.
     instant: bool,
     outputs: RefCell<HashMap<Output, OutputState>>,
-    textures: RefCell<Vec<CardTexture>>,
+    part_textures: RefCell<HashMap<PartKey, PartTexture>>,
+    quad_ids: RefCell<HashMap<(u64, QuadKind), smithay::backend::renderer::element::Id>>,
     /// Application badges for grouped rail cards, resolved lazily from the
     /// installed icon theme.
     app_icons: RefCell<AppIconCache>,
@@ -572,7 +614,8 @@ impl StageManagerUi {
             tuning,
             instant: false,
             outputs: RefCell::new(HashMap::new()),
-            textures: RefCell::new(Vec::new()),
+            part_textures: RefCell::new(HashMap::new()),
+            quad_ids: RefCell::new(HashMap::new()),
             app_icons: RefCell::new(AppIconCache::default()),
         }
     }
@@ -629,9 +672,6 @@ impl StageManagerUi {
 
     pub fn remove_output(&mut self, output: &Output) {
         self.outputs.borrow_mut().remove(output);
-        self.textures
-            .borrow_mut()
-            .retain(|texture| texture.output != *output);
     }
 
     /// The pointer moved inside `output`. Returns whether a redraw is needed.
@@ -1294,11 +1334,6 @@ impl StageManagerUi {
         };
         let area = monitor.working_area();
         let workspaces = layout.stage_manager_workspaces(output);
-        let inactive_workspaces: Vec<u64> = workspaces
-            .iter()
-            .filter(|workspace| !workspace.active)
-            .map(|workspace| workspace.id.get())
-            .collect();
         let windows: Vec<PlannedWorkspace> = workspaces
             .into_iter()
             .filter(|workspace| !workspace.active)
@@ -1311,6 +1346,9 @@ impl StageManagerUi {
             .collect();
 
         let mut outputs = self.outputs.borrow_mut();
+        let other_rails_hidden = outputs.iter().all(|(other, state)| {
+            other == output || (state.reveal <= 0.01 && state.workspace_flights.is_empty())
+        });
         let state = outputs
             .entry(output.clone())
             .or_insert_with(OutputState::new);
@@ -1830,22 +1868,11 @@ impl StageManagerUi {
         // rail can show every workspace and a flight card for every moving
         // window; without this sweep each one ever shown would retain a GPU
         // buffer after it leaves the rail.
-        let mut keep: HashSet<u64> = cards.iter().map(|card| card.core_id).collect();
-        if state.reveal <= 0.01 {
-            // The rail is fully hidden. Keep the small inactive-workspace card
-            // textures so revealing it again does not re-render every focused
-            // window; flight textures are still pruned because their window
-            // sizes are much larger.
-            keep.extend(
-                inactive_workspaces
-                    .iter()
-                    .map(|workspace| workspace_card_key(*workspace)),
-            );
+        // IDs persist through a hidden rail and across other outputs' plans;
+        // pruning one output here would reassign IDs to its neighbors.
+        if other_rails_hidden && state.reveal <= 0.01 && !cards.iter().any(|card| card.workspace.is_none()) {
+            self.part_textures.borrow_mut().clear();
         }
-        self.textures.borrow_mut().retain(|texture| {
-            // Another output owns this texture; only prune this output's cards.
-            texture.output != *output || keep.contains(&texture.core_id)
-        });
         state.cards = cards.clone();
         if state
             .hover

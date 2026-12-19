@@ -382,6 +382,12 @@ impl State {
 impl Window {
     /// Attach a uniformly colored ARGB8888 shm buffer.
     pub fn attach_shm_buffer(&self, shm: &WlShm, w: u32, h: u32, argb: u32) {
+        self.attach_shm_pixels(shm, w, h, &argb.to_ne_bytes().repeat((w * h) as usize));
+    }
+
+    /// Attach raw, top-to-bottom ARGB8888 pixels (native byte order).
+    pub fn attach_shm_pixels(&self, shm: &WlShm, w: u32, h: u32, bytes: &[u8]) {
+        assert_eq!(bytes.len(), (w * h * 4) as usize);
         static NEXT_SHM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let stride = w * 4;
         let len = stride * h;
@@ -398,8 +404,7 @@ impl Window {
             .unwrap();
         std::fs::remove_file(&path).unwrap();
         file.set_len(u64::from(len)).unwrap();
-        let bytes = argb.to_ne_bytes().repeat((w * h) as usize);
-        file.write_all_at(&bytes, 0).unwrap();
+        file.write_all_at(bytes, 0).unwrap();
         let pool = shm.create_pool(file.as_fd(), len as i32, &self.qh, ());
         let buffer = pool.create_buffer(
             0,

@@ -174,6 +174,26 @@ fn size(w: f64, h: f64) -> Size<f64, Logical> {
     Size::from((w, h))
 }
 
+#[test]
+fn card_parts_match_the_stack_layout() {
+    let slot = size(320., 200.);
+    let window = size(800., 600.);
+    let single = card_window_rect(slot, window, 1).unwrap();
+    assert!(single.size.w <= slot.w && single.size.h <= slot.h);
+    let parts = card_parts(slot, window, 1, false);
+    assert!(parts.front_plate.is_none() && parts.plates.is_empty());
+    assert!(parts.placeholder.is_none());
+
+    let parts = card_parts(slot, window, 3, false);
+    assert!(parts.front_plate.is_some());
+    assert_eq!(parts.plates.len(), 2);
+
+    let empty = card_parts(slot, size(0., 0.), 0, true);
+    assert!(empty.placeholder.is_some());
+    assert!(empty.drop_target.is_some());
+    assert!(card_window_rect(slot, size(0., 0.), 0).is_none());
+}
+
 /// The visible bounds of the sheared card mesh, not its layout slot.
 fn visual_bounds(rect: Rectangle<f64, Logical>, tuning: &StageRailTuning) -> (f64, f64) {
     let extra = rect.size.w * tuning.resting_angle.sin().abs() * tuning.shear;
