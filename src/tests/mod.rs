@@ -11,6 +11,7 @@ mod color_management_native;
 mod commit_timing;
 mod content_type;
 mod explicit_sync;
+mod focus_previous;
 mod expo_render;
 mod fifo;
 mod floating;

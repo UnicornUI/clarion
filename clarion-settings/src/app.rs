@@ -5184,6 +5184,25 @@ impl SettingsApp {
             widgets::row("登录时聚焦此显示器", focus_toggle, p, cx),
         ));
 
+        let lease = entity.clone();
+        let lease_toggle = widgets::toggle(
+            "display-drm-lease",
+            page.draft.drm_lease,
+            p,
+            move |value, _, cx| display_change(&lease, cx, |draft| draft.drm_lease = value),
+        );
+        root = root.child(widgets::section(
+            "DRM 租约",
+            p,
+            cx,
+            widgets::row(
+                "提供给 VR 头显或其它 DRM 租约客户端",
+                lease_toggle,
+                p,
+                cx,
+            ),
+        ));
+
         if self.display_preview.is_none() {
             if let Some((message, error)) = &self.display_message {
                 root = root.child(widgets::label(
@@ -7594,6 +7613,44 @@ impl SettingsApp {
         p: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let pointer_entity = entity.clone();
+        let pointer = widgets::stack(
+            vec![
+                common_toggle_row(
+                    "焦点跟随鼠标",
+                    "focus-follows-mouse",
+                    self.commons_draft.focus_follows_mouse,
+                    p,
+                    cx,
+                    entity.clone(),
+                    |commons, value| {
+                        commons.focus_follows_mouse = value;
+                        if !value {
+                            commons.focus_follows_mouse_outputs_only = false;
+                        }
+                    },
+                ),
+                widgets::row(
+                    "仅切换显示器",
+                    widgets::toggle_state(
+                        "focus-follows-mouse-outputs-only",
+                        self.commons_draft.focus_follows_mouse_outputs_only,
+                        self.commons_draft.focus_follows_mouse,
+                        p,
+                        move |value, _, cx| {
+                            common_change(&pointer_entity, cx, |commons| {
+                                commons.focus_follows_mouse_outputs_only = value
+                            });
+                        },
+                    ),
+                    p,
+                    cx,
+                )
+                .into_any_element(),
+            ],
+            p,
+        );
+
         let mut touchpad = Vec::new();
         touchpad.push(common_toggle_row(
             "轻点来点按",
@@ -7886,6 +7943,7 @@ impl SettingsApp {
         div()
             .flex()
             .flex_col()
+            .child(widgets::section("指针", p, cx, pointer))
             .child(widgets::section("触控板", p, cx, touchpad))
             .child(widgets::section("鼠标", p, cx, mouse))
             .child(widgets::section("指点杆", p, cx, trackpoint))

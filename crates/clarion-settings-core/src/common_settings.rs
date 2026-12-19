@@ -69,6 +69,8 @@ pub struct CommonSettings {
     pub touchpad_scroll_factor: f64,
     pub mouse_natural_scroll: bool,
     pub mouse_speed: f64,
+    pub focus_follows_mouse: bool,
+    pub focus_follows_mouse_outputs_only: bool,
     pub keyboard_numlock: bool,
     pub keyboard_repeat_rate: u8,
     pub keyboard_repeat_delay: u16,
@@ -274,6 +276,11 @@ impl CommonSettings {
             touchpad_scroll_factor: t.scroll_factor.and_then(|f| f.base).map_or(1., |f| f.0),
             mouse_natural_scroll: m.natural_scroll,
             mouse_speed: m.accel_speed.0,
+            focus_follows_mouse: config.input.focus_follows_mouse.is_some(),
+            focus_follows_mouse_outputs_only: config
+                .input
+                .focus_follows_mouse
+                .is_some_and(|ffm| ffm.outputs_only == Some(true)),
             keyboard_numlock: k.numlock,
             keyboard_repeat_rate: k.repeat_rate,
             keyboard_repeat_delay: k.repeat_delay,
@@ -1198,6 +1205,39 @@ pub fn apply(
         after.keyboard_repeat_delay,
         desired.input.keyboard.repeat_delay
     );
+
+    if changed!(focus_follows_mouse) || changed!(focus_follows_mouse_outputs_only) {
+        if !after.focus_follows_mouse {
+            content = remove(&content, &["input", "focus-follows-mouse"])?;
+            desired.input.focus_follows_mouse = None;
+        } else {
+            // The whole node is rewritten, so keep the unrelated max-scroll-amount property.
+            let max_scroll = desired
+                .input
+                .focus_follows_mouse
+                .as_ref()
+                .and_then(|ffm| ffm.max_scroll_amount);
+            let mut node = String::from("focus-follows-mouse");
+            if let Some(percent) = max_scroll {
+                node.push_str(&format!(
+                    " max-scroll-amount=\"{}%\"",
+                    percent_text(percent.0)
+                ));
+            }
+            if after.focus_follows_mouse_outputs_only {
+                node.push_str(" outputs-only=true");
+            }
+            ensure_unique(&content, &["input", "focus-follows-mouse"])?;
+            let mut editor = Editor::new(&content)?;
+            editor.upsert(&["input"], "focus-follows-mouse", &node)?;
+            content = editor.finish();
+            desired.input.focus_follows_mouse =
+                Some(clarion_config::input::FocusFollowsMouse {
+                    outputs_only: after.focus_follows_mouse_outputs_only.then_some(true),
+                    max_scroll_amount: max_scroll,
+                });
+        }
+    }
 
     // Idle policy, cursor, XKB, hot corners and the remaining blur knobs are
     // flat options. Their blocks may be absent or inherited from an include;
@@ -2156,6 +2196,16 @@ fn remove(source: &str, path: &[&str]) -> Result<String> {
     Ok(editor.finish())
 }
 
+/// Formats a 0..1 fraction as a percent without floating point noise (0.1 -> "10").
+fn percent_text(value: f64) -> String {
+    let rounded = (value * 100. * 10_000.).round() / 10_000.;
+    let mut text = format!("{rounded}");
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
+    }
+    text
+}
+
 fn set_bare_flag(source: &str, path: &[&str], value: bool) -> Result<String> {
     ensure_unique(source, path)?;
     let mut editor = Editor::new(source)?;
@@ -2961,6 +3011,38 @@ mod tests {
         assert!(!content.contains("click-method"));
         assert!(!content.contains("accel-profile"), "{content}");
         assert!(!content.contains("scroll-method"));
+    }
+
+    #[test]
+    fn focus_follows_mouse_toggles_roundtrip() {
+        let source = "input { focus-follows-mouse max-scroll-amount=\"10%\"; }\n";
+        let (_dir, mut manager) = manager(source);
+        let before = read(&manager).unwrap();
+        assert!(before.focus_follows_mouse);
+        assert!(!before.focus_follows_mouse_outputs_only);
+
+        let mut after = before.clone();
+        after.focus_follows_mouse_outputs_only = true;
+        apply(&mut manager, &before, &after).unwrap();
+        assert_eq!(read(&manager).unwrap(), after);
+        let content = manager.raw_content();
+        assert!(content.contains("outputs-only=true"), "{content}");
+        assert!(content.contains("max-scroll-amount=\"10%\""), "{content}");
+
+        let before = read(&manager).unwrap();
+        let mut after = before.clone();
+        after.focus_follows_mouse = false;
+        after.focus_follows_mouse_outputs_only = false;
+        apply(&mut manager, &before, &after).unwrap();
+        assert_eq!(read(&manager).unwrap(), after);
+        assert!(!manager.raw_content().contains("focus-follows-mouse"));
+
+        let before = read(&manager).unwrap();
+        let mut after = before.clone();
+        after.focus_follows_mouse = true;
+        apply(&mut manager, &before, &after).unwrap();
+        assert_eq!(read(&manager).unwrap(), after);
+        assert!(manager.raw_content().contains("focus-follows-mouse"));
     }
 
     #[test]

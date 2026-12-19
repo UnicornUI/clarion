@@ -47,6 +47,8 @@ pub struct OutputSettings {
     pub max_bpc: Option<u8>,
     /// Give this output keyboard focus when the session starts.
     pub focus_at_startup: bool,
+    /// Offer this output for DRM leasing (e.g. a VR headset) instead of using it as a monitor.
+    pub drm_lease: bool,
 }
 
 impl Default for OutputSettings {
@@ -75,6 +77,7 @@ impl OutputSettings {
             custom_modeline: output.modeline.is_some(),
             max_bpc: output.max_bpc.map(|value| value.0 as u8),
             focus_at_startup: output.focus_at_startup,
+            drm_lease: output.drm_lease,
         }
     }
 
@@ -324,6 +327,9 @@ fn changed_output(
     if changed!(focus_at_startup) {
         desired.focus_at_startup = after.focus_at_startup;
     }
+    if changed!(drm_lease) {
+        desired.drm_lease = after.drm_lease;
+    }
     Ok(desired)
 }
 
@@ -401,6 +407,9 @@ fn patch_block(
     }
     if before.focus_at_startup != after.focus_at_startup {
         result = set_flag(&result, "focus-at-startup", after.focus_at_startup)?;
+    }
+    if before.drm_lease != after.drm_lease {
+        result = set_flag(&result, "drm-lease", after.drm_lease)?;
     }
     for (name, previous, next) in [
         (
@@ -639,6 +648,26 @@ mod tests {
         let content = manager.raw_content();
         assert!(content.contains("max-bpc 10"));
         assert!(content.contains("focus-at-startup"));
+    }
+
+    #[test]
+    fn drm_lease_roundtrip() {
+        let source = "output \"DP-1\" { scale 1; }\n";
+        let (_directory, mut manager) = manager(source);
+        let target = target();
+        let before = OutputSettings::read(&manager, &target).unwrap();
+        let mut after = before.clone();
+        after.drm_lease = true;
+        OutputSettings::apply(&mut manager, &target, &before, &after).unwrap();
+        assert_eq!(OutputSettings::read(&manager, &target).unwrap(), after);
+        assert!(manager.raw_content().contains("drm-lease"));
+
+        let before = OutputSettings::read(&manager, &target).unwrap();
+        let mut after = before.clone();
+        after.drm_lease = false;
+        OutputSettings::apply(&mut manager, &target, &before, &after).unwrap();
+        assert_eq!(OutputSettings::read(&manager, &target).unwrap(), after);
+        assert!(!manager.raw_content().contains("drm-lease"));
     }
 
     #[test]

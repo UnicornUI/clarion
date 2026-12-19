@@ -496,11 +496,13 @@ HDR（需 HDR 显示/内容）。这些不阻塞合入，记录为后续人工�
 
 ### 11.4 优化机会（按优先级）
 
-1. **[高] `FocusWindowPrevious` 缺行为测试**：mock 客户端不支持 app_id，目前只有 schema/parse
-   覆盖。给 `src/tests/client.rs` 支持设置 app_id，补 `scope=workspace` 与 `filter=app-id`
-   两组用例（`recent_windows.debounce_ms = 0` 保证确定性）。
-2. **[高] 设置应用暴露 `drm-lease` 与 `focus-follows-mouse outputs-only`**：两个都是用户可达的
-   开关，现在只能手写 KDL，与“设置应用是唯一设置入口”的定位不一致。
+1. **[高·已完成] `FocusWindowPrevious` 行为测试**：mock 客户端新增 `set_app_id`，新增
+   `src/tests/focus_previous.rs`，覆盖 `scope=workspace`（跳过其它工作区）、`filter=app-id`
+   （跳过其它应用）与“无匹配候选保持焦点”三个用例（`recent_windows.debounce_ms = 0`）。
+2. **[高·已完成] 设置应用暴露 `drm-lease` 与 `focus-follows-mouse outputs-only`**：显示器页新增
+   “DRM 租约”开关（走 15 秒预览确认，与启用/禁用输出一致）；输入页新增“指针”区，包含
+   “焦点跟随鼠标”和“仅切换显示器”两个开关（后者仅在启用时可用，关闭时一并清除
+   `outputs-only`，避免 KDL 里留下隐含启用的节点）。两者各有 roundtrip 测试。
 3. **[中] `Spawner` 生产侧 eager**：`main` 用 `Spawner::eager()`，首条 spawn 少一次子进程冷启动；
    测试继续用 lazy 构造。
 4. **[中] schema 契约模板化**：本轮为 5 类“unit/tuple 变体新增 property”各写了一段几乎相同的

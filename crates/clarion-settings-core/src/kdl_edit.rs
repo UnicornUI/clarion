@@ -39,9 +39,9 @@ impl Editor {
         let span = self.node(path)?.children.as_ref()?.span();
         Some(span.0 + 1..span.1 - 1)
     }
-    pub fn argument(&self, path: &[&str]) -> Option<String> {
-        let value = &self.node(path)?.arguments.first()?.literal;
-        match &**value {
+    fn value_text(&self, value: &knuffel::ast::Value<Span>) -> Option<String> {
+        let literal = &value.literal;
+        match &**literal {
             Literal::String(s) => return Some(s.to_string()),
             Literal::Int(number) => {
                 return i64::try_from(number)
@@ -51,8 +51,21 @@ impl Editor {
             }
             _ => {}
         }
-        let span = value.span();
+        let span = literal.span();
         Some(self.source[span.0..span.1].replace('_', ""))
+    }
+    pub fn argument(&self, path: &[&str]) -> Option<String> {
+        self.value_text(self.node(path)?.arguments.first()?)
+    }
+    /// Raw text of a named property, e.g. `max-scroll-amount` of `focus-follows-mouse`.
+    pub fn property(&self, path: &[&str], key: &str) -> Option<String> {
+        let node = self.node(path)?;
+        let value = node
+            .properties
+            .iter()
+            .find(|(name, _)| name.as_ref() == key)
+            .map(|(_, value)| value)?;
+        self.value_text(value)
     }
     fn replace(&mut self, range: Range<usize>, replacement: &str) -> Result<()> {
         let mut next = self.source.clone();
