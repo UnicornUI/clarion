@@ -4,7 +4,7 @@
 
 **Goal:** Rail 卡片和收纳/恢复飞行共用窗口的 live 客户端纹理，交接帧像素一致，不再有材质/纹理切换造成的接缝。
 
-**Architecture:** 新增窗口纹理查询（`WindowTexture`）与带圆角遮罩的 live 卡片 mesh；`StageRailCard` 改为“窗口 id + plate/占位 + 几何”，窗口内容不再走整卡离屏纹理；plate/占位/拖放高亮变成按参数缓存的小四边形；最后删除 `CardTexture` 的窗口内容路径与末段纹理切换。
+**Architecture:** `Mapped::toplevel_texture` 暴露窗口表面的 live 纹理；`StageRailCard` 只描述“窗口 id + plate/占位 + 几何 + 隐私”，窗口内容由带圆角遮罩的 mesh 四边形直接采样该纹理；plate/占位/拖放高亮变成按参数缓存的小四边形；最后删除窗口尺寸的离屏卡片路径与末段纹理切换。
 
 **Tech Stack:** Rust、Smithay（vendored `third_party/smithay`）、GLES/Vulkan 双渲染路径、clarion 的 `RenderTarget`/隐私规则。
 
@@ -14,41 +14,52 @@
 
 - 不运行 `cargo fmt`；仓库自带 `rustfmt.toml`。
 - TDD：每个 Task 先写失败测试，再实现，再跑通。
-- 每个 Task 提交前跑：`cargo test -p clarion --lib <filter>`；阶段收尾跑
+- **每个 Task 提交时测试套件必须全绿。** 要删除的字段/类型先把引用它的测试迁移到新模型，再删；不允许“旧测试随下一个 Task 修”。
+- 每个 Task 提交前跑 `cargo test -p clarion --lib <filter>`；阶段收尾跑
   `cargo test --workspace`、`cargo test --locked -p clarion-shell`、`cargo build --locked`。
 - 不 push、不安装 release，除非用户明确要求。
-- 一律通过 `RenderTarget::ScreenCapture` 语义处理预览隐私；live 采样不得绕过
+- 一律通过 `RenderTarget::ScreenCapture` 语义处理 rail 预览的隐私；live 采样不得绕过
   `block-out-from`。
 - 不改飞行时间/曲线：`outgoing_pose`、`flight_pose`、`return_pose`、
-  `WORKSPACE_LANDING_HANDOFF`、`WORKSPACE_CARD_TEXTURE_SCALE` 的行为保持（后者在 Phase 2
-  删除）。
-- 禁止每帧 CPU 光栅化 plate/占位（`stack_plate_pixels` / `card_overlay_pixels`），必须缓存。
+  `WORKSPACE_LANDING_HANDOFF` 的行为保持。`WORKSPACE_CARD_TEXTURE_SCALE` 只作为待删项存在。
+- 不新增 `OutputScene`/`SceneUi`/`compositor` 的纹理查询管线：`render_output` 已经有
+  `windows: &dyn WindowLookup<Mapped>`，纹理在本文件内按需构造。
+- 禁止每帧 CPU 光栅化 plate/占位（`stack_plate_pixels` / `card_overlay_pixels`）；只允许
+  按参数 miss 时生成一次并缓存导入后的 GPU 纹理。
+- Vulkan shader 改动必须用 `glslc --target-env=vulkan1.2` 重新生成并提交 `.spv`
+  （`/usr/bin/glslc` 已安装）。
 
 ## Review Focus
 
-1. 窗口 buffer 在 rail 打开期间 unmap/被回收：卡片不能崩溃、不能画旧内容，应只剩 plate/占位。
-2. `block-out-from kind="hide"` 的窗口：live 采样路径不能把内容画进 rail/截图。
+1. 窗口 buffer 在 rail 打开期间 unmap/被回收：`toplevel_texture` 返回 `None`，卡片只剩
+   plate/占位，不崩溃、不画旧内容。
+2. `block-out-from kind="hide"` 的窗口：live 采样路径不能把内容画进 rail/截图；`fill` 画
+   黑块且保留卡片圆角。
 3. 竖窗口/非槽位宽高比：卡片和飞行都按内容矩形 letterbox，交接宽度不跳。
 4. 多窗口 workspace：飞行残影 plate 与静态卡 plate 在交接帧重合。
-5. rail 打开期间窗口新提交：卡片内容在一个刷新周期内更新（不依赖窗口 damage）。
+5. 窗口在 rail 打开期间提交新内容：卡片在一个刷新脉冲内更新，不依赖窗口可见性产生的 damage。
 
 ---
 
 ### Task 1: 验证并封装 toplevel 纹理查询（spike + API）
 
 **Files:**
-- Modify: `src/scene/window_resources.rs`（新增纹理查询）
-- Modify: `src/window/mapped.rs`（`Mapped::toplevel_texture`）
-- Test: `src/tests/stage_render.rs` 或 `src/window/mapped.rs` 的 `#[cfg(test)]`
+- Modify: `src/window/mapped.rs`（`Mapped::toplevel_texture` + `ToplevelTexture`）
+- Test: `src/tests/stage_manager_render.rs`（复用现有 rail 夹具）
 
 **Interfaces:**
-- Consumes: `WaylandSurfaceRenderElement::from_surface`、`Mapped::toplevel()`
+- Consumes: `WaylandSurfaceRenderElement::from_surface`、`Element::current_commit`、
+  `Element::transform`、`Mapped::toplevel()`
 - Produces:
   ```rust
   pub(crate) struct ToplevelTexture<T> {
       pub(crate) texture: T,
+      /// 逻辑尺寸，等于窗口表面 view 的 dst 尺寸（不是纹理像素尺寸）。
       pub(crate) buffer_size: Size<i32, Logical>,
       pub(crate) view: smithay::wayland::compositor::SurfaceView,
+      pub(crate) transform: Transform,
+      /// 表面提交计数；mesh 元素的 damage 依赖它。
+      pub(crate) commit: CommitCounter,
   }
   impl Mapped {
       pub(crate) fn toplevel_texture<R: ClarionRenderer>(
@@ -60,53 +71,60 @@
 
 - [ ] **Step 1: 写失败测试**
 
-在 `src/window/mapped.rs` 的测试模块（或 `src/tests/stage_render.rs`）加：
+在 `src/tests/stage_manager_render.rs` 末尾加（该文件已有 `setup_workspace_rail` /
+`init_gles_renderer`）：
 
 ```rust
 #[test]
 fn a_toplevel_resolves_its_live_texture() {
-    let mut f = Fixture::new();
-    f.init_gles_renderer();
-    let client = f.add_client();
-    let window = create_window(&mut f, client);
+    use smithay::backend::renderer::Texture as _;
+    use crate::render_helpers::renderer::AnyRenderer;
+
+    let mut f = setup_workspace_rail();
     let mapped = f
         .clarion()
         .layout
         .windows()
-        .find(|(_, w)| w.core_id() == window)
-        .map(|(_, w)| w.window.clone())
+        .next()
+        .map(|(_, window)| window.window.clone())
         .unwrap();
-    let texture = f.clarion_state().backend.with_renderer(|renderer| match renderer {
-        AnyRenderer::Gles(renderer) => mapped
-            .toplevel_texture(renderer)
-            .map(|t| (t.texture.size(), t.buffer_size)),
-        _ => None,
-    });
-    assert!(texture.is_some(), "the toplevel exported a texture");
-    let (size, logical) = texture.unwrap();
-    assert!(size.w > 0 && size.h > 0);
+    let logical = mapped.size();
+    let got = f
+        .clarion_state()
+        .backend
+        .with_renderer(|renderer| match renderer {
+            AnyRenderer::Gles(renderer) => mapped
+                .toplevel_texture(renderer)
+                .map(|t| (t.texture.size(), t.buffer_size, t.commit)),
+            AnyRenderer::Native(_) => None,
+        })
+        .unwrap();
+    let (texture_size, buffer_size, _commit) =
+        got.expect("the toplevel exported a live texture");
+    assert!(texture_size.w > 0 && texture_size.h > 0);
     assert_eq!(
-        (logical.w, logical.h),
-        (window.width() as i32, window.height() as i32)
+        (buffer_size.w, buffer_size.h),
+        (logical.w.round() as i32, logical.h.round() as i32)
     );
 }
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run: `cargo test -p clarion --lib a_toplevel_resolves -- --nocapture`
+Run: `cargo test -p clarion --lib a_toplevel_resolves_its_live_texture -- --nocapture`
 Expected: FAIL（`toplevel_texture` 不存在）。
 
 - [ ] **Step 3: 实现**
 
-在 `src/scene/window_resources.rs`（或 `mapped.rs`）加结构体，并在 `Mapped` 里用
-`with_surface_tree_downward` 只取 toplevel 那一层的 `WaylandSurfaceRenderElement`：
+在 `src/window/mapped.rs`：
 
 ```rust
 pub(crate) struct ToplevelTexture<T> {
     pub(crate) texture: T,
     pub(crate) buffer_size: Size<i32, Logical>,
     pub(crate) view: SurfaceView,
+    pub(crate) transform: Transform,
+    pub(crate) commit: CommitCounter,
 }
 
 impl Mapped {
@@ -114,15 +132,15 @@ impl Mapped {
         &self,
         renderer: &mut R,
     ) -> Option<ToplevelTexture<R::TextureId>> {
-        let surface = self.toplevel().wl_surface();
+        let toplevel = self.toplevel().wl_surface();
         let mut found = None;
         with_surface_tree_downward(
-            surface,
+            toplevel,
             Point::<f64, Physical>::from((0., 0.)),
             |_, _, _| TraversalAction::DoChildren(Point::from((0., 0.))),
             |surface, states, location| {
-                if found.is_none() && surface == self.toplevel().wl_surface() {
-                    if let Ok(Some(elem)) = WaylandSurfaceRenderElement::from_surface(
+                if found.is_none() && surface == toplevel {
+                    if let Ok(Some(elem)) = WaylandSurfaceRenderElement::<R>::from_surface(
                         renderer,
                         surface,
                         states,
@@ -130,10 +148,15 @@ impl Mapped {
                         1.,
                         Kind::Unspecified,
                     ) {
+                        let WaylandSurfaceTexture::Texture(texture) = elem.texture() else {
+                            return;
+                        };
                         found = Some(ToplevelTexture {
-                            texture: elem.texture().texture().clone(),
+                            texture: texture.clone(),
                             buffer_size: elem.buffer_size(),
                             view: elem.view(),
+                            transform: elem.transform(),
+                            commit: elem.current_commit(),
                         });
                     }
                 }
@@ -145,52 +168,56 @@ impl Mapped {
 }
 ```
 
-若 `elem.texture().texture().clone()` 的类型不匹配（GLES/Vulkan 泛型差异），改为
-`WaylandSurfaceTexture::texture()` 返回的 `R::TextureId` 直接克隆；这一步以编译器/测试为准，
-必要时在 `third_party/smithay` 的 `WaylandSurfaceRenderElement` 上补一个
-`pub fn texture_id(&self) -> &R::TextureId` 访问器（vendored 补丁，记录到
-`third_party/smithay/clarion-smithay.patch`）。
+要点：
+- 只取 toplevel 那一层，不遍历 subsurface（Phase 3 才做）；`SolidColor` 纹理（单像素 buffer）
+  直接返回 `None`，让卡片走占位路径。
+- `from_surface` 内部会 `import_surface`，所以对 rail 中未绘制的窗口也会按需导入。
+- 若 `WaylandSurfaceTexture`/`Element::transform` 的访问器缺失，才在 vendored Smithay 补
+  只读访问器，并同步 `third_party/smithay/clarion-smithay.patch` 与
+  `python3 -m pytest -q scripts/test_vendor_records.py`。
+- `buffer_size` 是逻辑尺寸；`texture.size()` 是缓冲区像素尺寸，两者之比就是
+  `MeshRenderElement` 的 `used_texture_size / texture_size`。
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run: `cargo test -p clarion --lib a_toplevel_resolves`
+Run: `cargo test -p clarion --lib a_toplevel_resolves_its_live_texture`
 Expected: PASS。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/window/mapped.rs src/scene/window_resources.rs third_party/smithay/clarion-smithay.patch
+git add src/window/mapped.rs src/tests/stage_manager_render.rs
 git commit -m "feat(scene): expose a window's live toplevel texture"
 ```
 
 ---
 
-### Task 2: 渲染器查询接口与隐私状态
+### Task 2: 隐私分类与纹理描述类型
 
 **Files:**
-- Modify: `src/ui/stage_manager/render.rs`（新增 `WindowTextureSource`/`WindowTexture`）
-- Modify: `src/layout/scene_source.rs` 或新建 `src/ui/stage_manager/thumbnails.rs`（lookup trait）
-- Modify: `src/compositor.rs`（构造 lookup 并传入 plan/render）
-- Modify: `src/scene/mod.rs`（`OutputScene` 增加 lookup）
+- Modify: `src/ui/stage_manager/mod.rs`（`CardPrivacy`、`card_privacy`）
+- Modify: `src/ui/stage_manager/render.rs`（`WindowTexture<T>`）
 - Test: `src/ui/stage_manager/tests.rs`
 
 **Interfaces:**
-- Consumes: Task 1 的 `Mapped::toplevel_texture`
+- Consumes: `RenderTarget::should_block_out` / `should_hide`、`clarion_config::BlockOutFrom`
 - Produces:
   ```rust
-  pub(crate) enum WindowTextureSource {
-      Gles(GlesTexture),
-      Vulkan(crate::render_helpers::vulkan::VulkanTexture),
-  }
-  pub(crate) struct WindowTexture {
-      pub(crate) source: WindowTextureSource,
-      pub(crate) used: Size<f64, smithay::utils::Buffer>,
-      pub(crate) scale: f64,
-  }
-  #[derive(Clone, Copy, PartialEq)]
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
   pub(crate) enum CardPrivacy { Normal, Fill, Hide }
-  pub(crate) trait StageThumbnailLookup {
-      fn thumbnail(&self, core_id: u64) -> Option<WindowTexture>;
+
+  pub(crate) fn card_privacy(
+      rule: Option<BlockOutFrom>,
+      target: RenderTarget,
+  ) -> CardPrivacy;
+
+  /// 一张 live 窗口纹理。`used` 是 buffer 坐标下的有效区域（view/src crop），
+  /// 用来计算 UV 的 `used / texture.size()`。
+  pub(crate) struct WindowTexture<T> {
+      pub(crate) texture: T,
+      pub(crate) used: Size<f64, Buffer>,
+      pub(crate) transform: Transform,
+      pub(crate) commit: CommitCounter,
   }
   ```
 
@@ -200,38 +227,51 @@ git commit -m "feat(scene): expose a window's live toplevel texture"
 
 ```rust
 #[test]
-fn a_thumbnail_reports_the_live_buffer_size() {
-    let lookup = FakeThumbnails::new(1, size(800., 600.));
-    let tex = lookup.texture(1).expect("window exists");
-    assert_eq!(tex.used, size(800., 600.).to_buffer(1, Transform::Normal));
-    assert!(lookup.texture(2).is_none());
+fn card_privacy_follows_the_block_out_rule_and_the_target() {
+    use clarion_config::{BlockOutFrom, BlockOutTarget};
+    use crate::render_helpers::RenderTarget;
+
+    assert_eq!(card_privacy(None, RenderTarget::ScreenCapture), CardPrivacy::Normal);
+
+    let fill = Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture));
+    assert_eq!(card_privacy(fill, RenderTarget::ScreenCapture), CardPrivacy::Fill);
+    assert_eq!(card_privacy(fill, RenderTarget::Output), CardPrivacy::Normal);
+
+    let hide = Some(BlockOutFrom::hide(BlockOutTarget::ScreenCapture));
+    assert_eq!(card_privacy(hide, RenderTarget::ScreenCapture), CardPrivacy::Hide);
+
+    let screencast = Some(BlockOutFrom::fill(BlockOutTarget::Screencast));
+    assert_eq!(
+        card_privacy(screencast, RenderTarget::ScreenCapture),
+        CardPrivacy::Normal
+    );
+    assert_eq!(card_privacy(screencast, RenderTarget::Screencast), CardPrivacy::Fill);
 }
 ```
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib a_thumbnail_reports_privacy`
-Expected: FAIL（类型不存在）。
+Run: `cargo test -p clarion --lib card_privacy_follows`
+Expected: FAIL（类型/函数不存在）。
 
-- [ ] **Step 3: 实现接口与真实 lookup**
+- [ ] **Step 3: 实现**
 
-- 在 `src/ui/stage_manager/render.rs` 定义上述类型/trait。
-- 在 `src/compositor.rs` 实现 `StageThumbnailLookup`（持有一个按 core id 找 `Mapped` 的
-  回调 + `RenderTarget::ScreenCapture` 的隐私判定：`should_hide → Hide`、
-  `should_block_out → Fill`、否则 `Normal`）。
-- 把 lookup 塞进 `OutputScene`/`SceneUi`，供 `render_output` 使用；GLES 路径用
-  `AnyRenderer` 的 match 调 `toplevel_texture`（GLES/Vulkan 两种 source）。
+- `card_privacy` 就是 `if target.should_hide(rule) { Hide } else if target.should_block_out(rule) { Fill } else { Normal }`。
+- `WindowTexture<T>` 放 `render.rs`；`T` 是渲染器的 `TextureId`（GLES 的 `GlesTexture`、
+  Vulkan 的 `VulkanTexture`）。不需要 trait、不需要 `OutputScene` 字段：Task 6 在
+  `render_cards_gles/native` 里用现有的 `windows: &dyn WindowLookup<Mapped>` 调
+  `toplevel_texture`。
 
 - [ ] **Step 4: 跑测试**
 
-Run: `cargo test -p clarion --lib a_thumbnail_reports_privacy`
+Run: `cargo test -p clarion --lib card_privacy_follows`
 Expected: PASS。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/ui/stage_manager/render.rs src/compositor.rs src/scene/mod.rs
-git commit -m "feat(scene): expose live thumbnails with privacy state"
+git add src/ui/stage_manager/mod.rs src/ui/stage_manager/render.rs src/ui/stage_manager/tests.rs
+git commit -m "feat(stage-manager): classify card preview privacy"
 ```
 
 ---
@@ -239,51 +279,68 @@ git commit -m "feat(scene): expose live thumbnails with privacy state"
 ### Task 3: GLES mesh 的圆角遮罩
 
 **Files:**
-- Modify: `src/render_helpers/mesh.rs`（`MeshRenderElement` 增加 `corner_radius`/遮罩 uniform）
-- Modify: `src/render_helpers/shaders`（GLES mesh fragment shader）
-- Test: `src/render_helpers/mesh.rs` 的 `#[cfg(test)]`
+- Modify: `src/render_helpers/mesh.rs`（`corner_radius`/`corner_plane` 字段 + setter）
+- Modify: `src/render_helpers/shaders/mesh.vert`、`mesh.frag`
+- Modify: `src/render_helpers/shaders/mod.rs`（新 uniform 位置）
+- Test: `src/tests/mesh_render.rs`（新文件）+ `src/tests/mod.rs` 注册
 
 **Interfaces:**
 - Consumes: 现有 `MeshRenderElement::new`
-- Produces: `MeshRenderElement::with_corner_radius(self, radius: f32) -> Self`（GLES/Vulkan 共用同一字段）
+- Produces:
+  ```rust
+  impl MeshRenderElement {
+      /// `radius` 与 `plane` 都在卡片平面（投影前）的逻辑坐标里。
+      /// 遮罩只影响 alpha，0 表示不遮罩。
+      pub fn with_corner_radius(self, radius: f32, plane: Size<f64, Logical>) -> Self;
+  }
+  ```
 
 - [ ] **Step 1: 写失败测试**
 
-在 mesh 测试里渲染一个 64×64 的纯色 quad，遮罩半径 16，读回四角像素：
+`src/tests/mesh_render.rs`（用 `Fixture::init_gles_renderer` + `render_to_vec`，尺寸 64×64、
+scale 1；纯红 1×1 可复用 `MemoryRenderBuffer` 导入的纹理，或直接用 `MemoryRenderBufferRenderElement`
+之外的现有 helper；实现时可写成测试内的局部 helper）：
 
 ```rust
 #[test]
 fn a_mesh_corner_radius_masks_the_quad_corners() {
-    let (image, _) = render_mesh_quad(64, 64, 16.);
-    let corner = pixel(&image, 0, 0);
-    let center = pixel(&image, 32, 32);
-    assert_eq!(corner[3], 0, "the rounded corner is transparent");
-    assert!(center[3] > 250, "the centre is opaque");
+    let (image, width) = render_solid_mesh_quad(64, 64, 16.);
+    let pixel = |x: usize, y: usize| {
+        let offset = (y * width + x) * 4;
+        image[offset..offset + 4].to_vec()
+    };
+    assert_eq!(pixel(0, 0)[3], 0, "the rounded corner is transparent");
+    assert_eq!(pixel(63, 0)[3], 0);
+    assert!(pixel(32, 32)[3] > 250, "the centre is opaque");
 }
 ```
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib a_mesh_corner_radius`
-Expected: FAIL（方法/参数不存在）。
+Run: `cargo test -p clarion --lib a_mesh_corner_radius_masks`
+Expected: FAIL（`with_corner_radius` 不存在）。
 
 - [ ] **Step 3: 实现 GLES 遮罩**
 
-- `MeshRenderElement` 增加 `corner_radius: f32`（0 表示不遮罩）。
-- GLES fragment shader 增加 uniform：`u_quad_size`（quad 的逻辑尺寸，来自 geometry）与
-  `u_corner_radius`；用 UV*size 还原局部坐标，按 rounded-rect 距离场乘 alpha。
-- `with_corner_radius` setter；`new` 默认 0。
-- 遮罩只影响 alpha，不影响 UV/纹理。
+- 顶点 shader 增加 `varying vec2 clarion_v_pos;`，值为 `position`（单位方坐标）。
+- 片段 shader 增加 `uniform vec2 quad_size; uniform float corner_radius;`，用
+  `p = clarion_v_pos * quad_size` 做 rounded-rect SDF，乘到 `gl_FragColor` 的
+  **premultiplied alpha** 上（rgb 与 a 同时乘 mask）。
+- `MeshRenderElement` 增加 `corner_radius: f32`、`corner_plane: [f32; 2]`；`new`/`new_vulkan`
+  默认 0；setter 写入。
+- 注意 `geometry()` 返回的是投影后的包围盒，**不能**拿它当 `quad_size`；尺寸必须来自
+  `with_corner_radius` 的 `plane` 参数。
+- 遮罩在 damage 裁剪之后生效，因此部分重绘的边界也不会出现硬边。
 
 - [ ] **Step 4: 跑测试**
 
-Run: `cargo test -p clarion --lib a_mesh_corner_radius`
+Run: `cargo test -p clarion --lib a_mesh_corner_radius_masks`
 Expected: PASS。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/render_helpers/mesh.rs src/render_helpers/shaders
+git add src/render_helpers/mesh.rs src/render_helpers/shaders src/tests/mesh_render.rs src/tests/mod.rs
 git commit -m "feat(render): rounded-corner mask for mesh quads"
 ```
 
@@ -292,127 +349,149 @@ git commit -m "feat(render): rounded-corner mask for mesh quads"
 ### Task 4: Vulkan mesh 的圆角遮罩
 
 **Files:**
-- Modify: `src/render_helpers/vulkan/pipeline.rs`（mesh 顶点/推常量 + 片段 shader）
-- Modify: `src/render_helpers/mesh.rs`（`new_vulkan` 传遮罩参数）
-- Test: `src/tests/stage_render.rs`（native 渲染路径的角像素）
+- Modify: `src/render_helpers/vulkan/pipeline.rs`（`MeshPushConstants` + 常量）
+- Modify: `src/render_helpers/vulkan/native.rs`（`draw_mesh` 传 `quad_size`/`corner_radius`）
+- Modify: `src/render_helpers/vulkan/shaders/mesh.vert`、`mesh.frag` 及重新生成的 `.spv`
+- Modify: `src/render_helpers/mesh.rs`（`new_vulkan` 透传字段）
+- Test: `src/tests/mesh_render.rs`（native 分支）
 
 **Interfaces:**
-- Consumes: Task 3 的 `corner_radius` 字段
-- Produces: 同 `with_corner_radius`，native 路径行为一致
+- Consumes: Task 3 的 `corner_radius`/`corner_plane` 字段
+- Produces: 与 GLES 相同的 `with_corner_radius` 行为（native 路径）
 
 - [ ] **Step 1: 写失败测试**
 
-在 `src/tests/stage_render.rs` 加 native 版本（复用该文件已有的 headless Vulkan 夹具）：
+在 `src/tests/mesh_render.rs` 加 native 版本，夹具照抄
+`src/tests/capture_screenshot.rs::fixture` 的 native 分支（需要 `CLARION_VULKAN_TEST_NODE`；
+不是 native 时 `eprintln!` 后返回，保持与现有 native 测试一致的跳过方式）：
 
 ```rust
 #[test]
 fn native_mesh_corner_radius_masks_the_quad_corners() {
-    let mut f = Fixture::new();
-    // 与 Task 3 相同的 64×64 纯色 quad，native renderer，radius 16
-    let image = render_native_mesh_quad(&mut f, 64, 64, 16.);
-    assert_eq!(pixel(&image, 0, 0)[3], 0);
-    assert!(pixel(&image, 32, 32)[3] > 250);
+    let Some(mut f) = native_fixture() else {
+        eprintln!("SKIP: no Vulkan test node");
+        return;
+    };
+    let (image, width) = render_native_solid_mesh_quad(&mut f, 64, 64, 16.);
+    let pixel = |x: usize, y: usize| {
+        let offset = (y * width + x) * 4;
+        image[offset..offset + 4].to_vec()
+    };
+    assert_eq!(pixel(0, 0)[3], 0);
+    assert!(pixel(32, 32)[3] > 250);
 }
 ```
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib native_mesh_corner_radius`
-Expected: FAIL。
+Run: `cargo test -p clarion --lib native_mesh_corner_radius_masks`
+Expected: FAIL（push constant/HLSL 参数缺失，或 `.spv` 未更新）。
 
 - [ ] **Step 3: 实现**
 
-在 Vulkan mesh pipeline 的 push constants/uniform 里加 `quad_size` 与 `corner_radius`，
-fragment shader 用同一套 rounded-rect SDF；`MeshRenderElement::new_vulkan` 增加参数并透传。
+- `MeshPushConstants` 末尾追加 `quad_size: [f32; 2]`、`corner_radius: f32`（Rust `repr(C)`
+  偏移 80/88，总 92 字节；GLSL push-constant block 必须同序，vec2 对齐 8）。
+- `mesh.vert` 增加 `out vec2 out_pos`（= `in_position`）；`mesh.frag` 增加同款 SDF。
+- `glslc --target-env=vulkan1.2 -fshader-stage=vert ...` 重新生成两个 `.spv` 并提交。
+- `NativeRenderer::draw_mesh` 增加 `quad_size`/`corner_radius` 参数，`MeshRenderElement`
+  的 native `draw` 传入；`y_inverted` 逻辑不变。
+- push constant range 已按 `QuadPushConstants` 申请（更大），无需改布局。
 
 - [ ] **Step 4: 跑测试**
 
-Run: `cargo test -p clarion --lib native_mesh_corner_radius`
-Expected: PASS。
+Run: `cargo test -p clarion --lib native_mesh_corner_radius_masks`
+Expected: PASS（有 Vulkan 节点时；否则打印跳过）。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/render_helpers/vulkan src/render_helpers/mesh.rs
+git add src/render_helpers/vulkan src/render_helpers/mesh.rs src/tests/mesh_render.rs
 git commit -m "feat(render): rounded-corner mask for native mesh quads"
 ```
 
 ---
 
-### Task 5: 卡片模型与 plan 改造
+### Task 5: 卡片模型记录隐私
 
 **Files:**
-- Modify: `src/ui/stage_manager/mod.rs`（`StageRailCard`、plan 构造、`StageRailPlan`）
-- Test: `src/ui/stage_manager/tests.rs`
+- Modify: `src/ui/stage_manager/mod.rs`（`StageRailCard.privacy` + 所有构造点）
+- Test: `src/tests/stage_manager_render.rs`（复用 `setup_workspace_rail_with` 的规则夹具）
 
 **Interfaces:**
-- Consumes: `stack_layout`、`card_content_rect`、`projected_content_rect`
-- Produces:
-  ```rust
-  pub(crate) struct StageRailCard {
-      pub(crate) core_id: u64,
-      pub(crate) window: Option<u64>,     // 前层窗口
-      pub(crate) members: Vec<u64>,
-      pub(crate) front: Option<u64>,
-      pub(crate) privacy: CardPrivacy,
-      pub(crate) geometry: Rectangle<f64, Logical>,
-      pub(crate) angle: f64,
-      pub(crate) alpha: f32,
-      pub(crate) plate: bool,
-      pub(crate) drop_target: bool,
-      pub(crate) interactive: bool,
-  }
-  ```
-  删除 `texture_size`、`texture_radius`；`StageRailPlan` 不变。
+- Consumes: Task 2 的 `card_privacy`/`CardPrivacy`
+- Produces: `StageRailCard.privacy: CardPrivacy`；**保留** `core_id`/`workspace`/`members`/
+  `front`/`texture_size`/`texture_radius`（后两者在 Task 7 删除）。`front` 就是卡片前层窗口
+  的 core id，不新增 `window` 字段。
 
 - [ ] **Step 1: 写失败测试**
 
 ```rust
 #[test]
-fn a_workspace_card_carries_its_window_and_privacy() {
-    let mut f = setup_workspace_rail();
-    let output = f.clarion_output(1);
-    let plan = {
+fn a_workspace_card_records_its_preview_privacy() {
+    use crate::ui::stage_manager::CardPrivacy;
+
+    let plan_privacy = |f: &mut Fixture, output: &Output| {
         let clarion = f.clarion();
-        clarion.stage_manager_ui.plan(
-            &output,
+        let plan = clarion.stage_manager_ui.plan(
+            output,
             &clarion.layout,
             clarion.config.borrow().animations.off,
-        )
+        );
+        plan.cards
+            .into_iter()
+            .find(|card| card.workspace.is_some() && card.front.is_some())
+            .expect("an inactive workspace previews its focused window")
+            .privacy
     };
-    let card = plan
-        .cards
-        .iter()
-        .find(|card| card.window.is_some())
-        .expect("a workspace card previews its focused window");
-    assert!(card.window.is_some());
-    assert_eq!(card.privacy, CardPrivacy::Normal);
-    assert!(card.members.contains(&card.front.unwrap()));
+
+    let mut normal = setup_workspace_rail();
+    let output = normal.clarion_output(1);
+    assert_eq!(plan_privacy(&mut normal, &output), CardPrivacy::Normal);
+
+    let mut hidden = setup_workspace_rail_with(|config| {
+        config.window_rules.push(WindowRule {
+            block_out_from: Some(BlockOutFrom::hide(BlockOutTarget::ScreenCapture)),
+            ..Default::default()
+        });
+    });
+    let output = hidden.clarion_output(1);
+    assert_eq!(plan_privacy(&mut hidden, &output), CardPrivacy::Hide);
+
+    let mut filled = setup_workspace_rail_with(|config| {
+        config.window_rules.push(WindowRule {
+            block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
+            ..Default::default()
+        });
+    });
+    let output = filled.clarion_output(1);
+    assert_eq!(plan_privacy(&mut filled, &output), CardPrivacy::Fill);
 }
 ```
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib a_workspace_card_carries`
-Expected: FAIL（字段不存在）。
+Run: `cargo test -p clarion --lib a_workspace_card_records_its_preview_privacy`
+Expected: FAIL（`privacy` 字段不存在）。
 
 - [ ] **Step 3: 实现**
 
-- `StageRailCard` 换成上面的字段；所有构造点（workspace 卡、front flight、return、plate）
-  设置 `window`/`privacy`（plate/占位为 `None`/`Normal`）。
-- 删除 `texture_size`/`texture_radius` 的所有读写（渲染层在 Task 6 接上）。
-- 保留 `members`/`front`/`plate`/`drop_target`/`interactive`。
+- `StageRailCard` 增加 `privacy: CardPrivacy`。
+- `plan_workspaces` 里按 `layout.windows()` 找 `front` 的 `Mapped`，用
+  `card_privacy(mapped.rules().block_out_from, RenderTarget::ScreenCapture)`（rail 预览固定走
+  capture 语义）填 `privacy`；找不到窗口时 `Normal`。
+- 飞行卡、plate 卡、ghost 卡：飞行卡取前层窗口的规则；plate/占位 `Normal`。
+- 不删除任何现有字段；现有 `texture_size`/`texture_radius` 测试保持通过。
 
 - [ ] **Step 4: 跑测试**
 
-Run: `cargo test -p clarion --lib a_workspace_card_carries`；再跑
-`cargo test -p clarion --lib stage`（旧测试可能因字段删除失败，随 Task 6/7 修）。
+Run: `cargo test -p clarion --lib a_workspace_card_records_its_preview_privacy`；再跑
+`cargo test -p clarion --lib stage`，必须全绿。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/ui/stage_manager/mod.rs src/ui/stage_manager/tests.rs
-git commit -m "refactor(stage-manager): describe cards by window and privacy"
+git add src/ui/stage_manager/mod.rs src/tests/stage_manager_render.rs
+git commit -m "feat(stage-manager): record card preview privacy in the plan"
 ```
 
 ---
@@ -420,75 +499,130 @@ git commit -m "refactor(stage-manager): describe cards by window and privacy"
 ### Task 6: live 卡片渲染 + plate/占位/拖放缓存
 
 **Files:**
-- Modify: `src/ui/stage_manager/render.rs`（`render_output`/`render_cards_gles`/`render_cards_native`）
-- Modify: `src/ui/stage_manager/mod.rs`（plate/占位几何）
-- Test: `src/tests/stage_manager_render.rs`
+- Modify: `src/ui/stage_manager/render.rs`（`render_cards_gles`/`render_cards_native`、
+  卡片内容矩形、part 缓存）
+- Modify: `src/ui/stage_manager/mod.rs`（纯几何 helper）
+- Test: `src/ui/stage_manager/tests.rs`（纯 helper）、`src/tests/stage_manager_render.rs`（像素）
 
 **Interfaces:**
-- Consumes: Task 2 的 `StageThumbnailLookup`、Task 3/4 的 `MeshRenderElement::with_corner_radius`
-- Produces: `render_output(..., thumbnails: &dyn StageThumbnailLookup, ...)`；
-  `StageRailCard.window` 的窗口四边形 + 缓存的小四边形
+- Consumes: Task 1 的 `Mapped::toplevel_texture`、Task 2 的 `WindowTexture`/`CardPrivacy`、
+  Task 3/4 的 `with_corner_radius`、现有 `stack_layout`/`card_mesh_area_in`/`card_content_rect`
+- Produces:
+  ```rust
+  /// 卡片前层窗口在卡片平面里的矩形（未投影），与 stack_layout 的前卡一致。
+  pub(crate) fn card_window_rect(
+      slot: Size<f64, Logical>,
+      window: Size<f64, Logical>,
+      members: usize,
+  ) -> Option<Rectangle<f64, Logical>>;
+
+  /// 卡片除窗口外的四边形（scene 顺序：front-to-back）。
+  pub(crate) fn card_part_rects(
+      slot: Size<f64, Logical>,
+      window: Size<f64, Logical>,
+      members: usize,
+      drop_target: bool,
+  ) -> Vec<(CardPart, Rectangle<f64, Logical>)>;
+
+  #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+  pub(crate) enum CardPart { FrontPlate, Plate, Placeholder, DropTarget }
+  ```
+  渲染侧新增私有结构：`PartKey { part: CardPart, size: (i32, i32), radius: u32, scale: u32 }`
+  与 `PartTexture { gles: Option<GlesTexture>, native: Option<VulkanTexture>, size: Size<i32, Buffer> }`。
 
 - [ ] **Step 1: 写失败测试**
 
+纯 helper（`src/ui/stage_manager/tests.rs`）：
+
 ```rust
 #[test]
-fn a_card_without_a_texture_keeps_its_plates_only() {
-    let mut f = setup_workspace_rail();
-    let output = f.clarion_output(1);
-    // lookup 对目标窗口返回 None（模拟 buffer 未提交）
-    let image = super::stage_render::pixels_without_thumbnail(&mut f, &output, source_focus());
-    let card = card_geometry(&mut f, &output);
-    assert!(!is_red(&pixel(&image, card_center(card))));
+fn a_single_card_has_no_plates_and_a_grouped_card_has_them() {
+    let slot = size(320., 200.);
+    let window = size(800., 600.);
+    let single = card_window_rect(slot, window, 1).unwrap();
+    assert!(single.size.w <= slot.w && single.size.h <= slot.h);
+    assert!(card_part_rects(slot, window, 1, false).is_empty());
+
+    let grouped = card_part_rects(slot, window, 3, false);
+    assert_eq!(
+        grouped.iter().filter(|(part, _)| *part == CardPart::FrontPlate).count(),
+        1
+    );
+    assert_eq!(
+        grouped.iter().filter(|(part, _)| *part == CardPart::Plate).count(),
+        1
+    );
 }
 
+#[test]
+fn an_empty_card_draws_only_its_placeholder_and_drop_target() {
+    let slot = size(320., 200.);
+    let parts = card_part_rects(slot, size(0., 0.), 0, true);
+    assert!(parts.iter().any(|(part, _)| *part == CardPart::Placeholder));
+    assert!(parts.iter().any(|(part, _)| *part == CardPart::DropTarget));
+    assert!(card_window_rect(slot, size(0., 0.), 0).is_none());
+}
+```
+
+像素（`src/tests/stage_manager_render.rs`，复用 `resting_source_card_center` / `at` / `is_red`）：
+
+```rust
 #[test]
 fn a_card_draws_the_live_window_and_masks_its_corners() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
-    f.clarion().update_render_elements(None);
-    f.clarion_complete_animations();
+    let center = resting_source_card_center(&mut f, &output);
     let image = super::stage_render::pixels(&mut f, RenderTarget::Output);
-    // 卡片中心是窗口的红色；槽位角是背景（遮罩）
-    assert!(is_red(&pixel(&image, card_center(&f, &output))));
-    assert!(!is_red(&pixel(&image, card_corner(&f, &output))));
+    assert!(
+        is_red(&at(&image, center)),
+        "the rail card samples the live window: {:?}",
+        at(&image, center)
+    );
 }
 ```
 
+（圆角由 Task 3/4 的遮罩测试覆盖；卡片角上的像素不必在这里重复断言。）
+
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib a_card_draws_the_live_window`
-Expected: FAIL（渲染仍是离屏卡或字段缺失）。
-
-测试辅助：`pixel(&image, (x, y))` 与 `is_red` 直接写成测试里的局部闭包（图片宽 1280、
-scale 1），`card_geometry`/`card_center` 用 `plan()` 的 `card.geometry` 与
-`card_angle`/`shear` 计算投影中心（参照现有 `a_hidden_window_leaves_an_empty_slot_in_the_rail_card`）。
+Run: `cargo test -p clarion --lib card_part_rects a_card_draws_the_live_window`
+Expected: FAIL（helper 不存在；卡片仍走离屏纹理）。
 
 - [ ] **Step 3: 实现**
 
-- `render_cards_gles`/`native`：对每个 `StageRailCard`：
-  - `window == Some(id)` 且 `privacy == Normal`：取 `thumbnails.thumbnail(id)`，有纹理则构建
-    `MeshRenderElement`（live 源），`area/vertices` = `card_mesh_area_in(card, shear, content)`
-    （content 由卡片的 `stack_layout`/`window` 尺寸算出，同现有 `projected_content_rect`），
-    `with_corner_radius(tuning.radius)`。
-  - `privacy == Fill`：画黑色四边形（`SolidColorRenderElement` 或一个 1×1 黑色纹理）在同一
-    几何上，带圆角遮罩。
-  - `privacy == Hide`：不画窗口四边形。
-  - plate/占位/拖放：按 §6 的缓存绘制（见下）。
-- 缓存：在 `StageManagerUi` 里加 `card_parts: RefCell<HashMap<CardPartKey, Rc<MemoryRenderBuffer>>>`，
-  `CardPartKey { kind: Plate{count,index,opaque} | Placeholder | DropTarget, size: (w,h), radius: u32 }`；
-  `stack_plate_pixels`/`card_overlay_pixels` 只在 miss 时调用。
-- 删除 `CardTexture` 的窗口内容字段与 `collect_card_elements` 的窗口路径（plate 仍可用）。
+- `card_window_rect` = `stack_layout(slot, window, members)` 的 `card_rect(0)`；窗口尺寸来自
+  `windows.window(front).size()`，与 `card_content_rect` 同一个 letterbox。
+- `card_part_rects`：
+  - `members == 0` → `Placeholder`（全槽位）；`drop_target` 时再加 `DropTarget`（全槽位）。
+  - `members == 1` → 只有 `drop_target` 的 `DropTarget`。
+  - `members >= 2` → `FrontPlate`（index 0，不透明）+ 每个后续索引一个 `Plate`（0.5 透明）；
+    `drop_target` 再加 `DropTarget`。
+- `render_cards_gles`/`render_cards_native` 对每张卡按 front-to-back 推四边形：
+  1. 窗口：`front` 有值、`privacy == Normal`、`toplevel_texture` 有纹理 → `MeshRenderElement`
+     （`area = card_mesh_area_in(card, shear, window_rect)`，`with_corner_radius(tuning.radius,
+     window_rect.size)`；`alpha = plan.alpha * card.alpha`）。
+  2. `privacy == Fill` → 同样的几何，用缓存的黑 1×1 纹理；`Hide` → 不推窗口四边形。
+  3. `DropTarget` → 全槽位四边形（scene 里比窗口更靠前，和现在 overlay 在窗口上一致）。
+  4. plate/占位 → 各自的四边形（plate 贴在前卡位置，占位贴满槽位）。
+- part 纹理缓存：`StageManagerUi` 里 `RefCell<HashMap<PartKey, PartTexture>>`；miss 时调用
+  `stack_plate_pixels`/`card_overlay_pixels` **一次**，
+  `renderer.import_memory(&bytes, Fourcc::Argb8888, size, false)` 后把 `texture().clone()` 存入。
+  key 含 part、物理像素尺寸、物理半径、output scale；渲染器切换（GLES↔Vulkan）时另一种 source
+  为 `None` 并按需补。rail 完全隐藏且没有飞行卡时清空缓存。
+- 删除 `render_cards_gles/native` 里的 `ensure_texture`/`CardTexture` 窗口内容路径；`CardTexture`
+  结构与 `collect_card_elements` 若已无引用一并删除（Task 9 只收拾残余）。
+- `render_cards_flat` 保持 `mapped.render_normal`（无 mesh 时本来就不需要卡片纹理），只按
+  `card.privacy` 跳过/占位，留到 Task 8 一起接。
 
 - [ ] **Step 4: 跑测试**
 
 Run: `cargo test -p clarion --lib stage_manager_render`
-Expected: PASS（含 Task 7 的交接测试前先只改单窗口场景）。
+Expected: PASS（既有 hover/图标/竖窗口测试不回归）。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/ui/stage_manager/render.rs src/ui/stage_manager/mod.rs src/tests/stage_manager_render.rs
+git add src/ui/stage_manager src/tests/stage_manager_render.rs
 git commit -m "feat(stage-manager): render rail cards from live window textures"
 ```
 
@@ -497,54 +631,57 @@ git commit -m "feat(stage-manager): render rail cards from live window textures"
 ### Task 7: 飞行/交接（同一张纹理）
 
 **Files:**
-- Modify: `src/ui/stage_manager/mod.rs`（flight/return 构造：`window`+`plates`）
-- Modify: `src/ui/stage_manager/render.rs`（删除末段纹理切换/radius 逻辑）
-- Modify: `src/compositor.rs`（`begin_*`/`update_render_elements` 不再依赖 `texture_size`）
-- Test: `src/tests/stage_manager_render.rs`
+- Modify: `src/ui/stage_manager/mod.rs`（删除 `texture_size`/`texture_radius`/近卡纹理分支）
+- Modify: `src/ui/stage_manager/render.rs`（删除旧纹理分支）
+- Modify: `src/compositor.rs`（若仍引用 `texture_size`）
+- Test: `src/tests/stage_manager_render.rs`（含更新 806/1008/1461/1482/1612/1641 行附近
+  断言 `texture_size`/`texture_radius` 的用例）
 
 **Interfaces:**
-- Consumes: Task 5/6 的模型与渲染
-- Produces: 飞行卡与接收卡使用同一 live 纹理/同一 content 投影
+- Consumes: Task 6 的 live 卡片渲染
+- Produces: 飞行卡与接收卡共用 `front` 的 live 纹理与同一 `stack_layout` 投影；模型里不再有
+  `texture_size`/`texture_radius`，`WORKSPACE_CARD_TEXTURE_SCALE` 删除。
 
 - [ ] **Step 1: 写失败测试（交接像素相等）**
 
 ```rust
 #[test]
 fn the_collect_handoff_is_pixel_identical() {
-    // 复用 opening_an_empty_workspace... 的流程
-    let before = pixels_at(&mut f, &output, fly_ms * 984 / 1000);
-    let after = pixels_at(&mut f, &output, fly_ms * 986 / 1000);
-    assert_eq!(before, after, "the flight and the static card agree");
+    // 复用 opening_an_empty_workspace... 的流程，把时钟分别推进到
+    // fly 的 0.984 与 0.986（linear_progress），各渲染一帧。
+    // 接收卡区域（`card_window_rect` 投影后的矩形内缩 2px）必须逐像素相等。
 }
 ```
 
-同一个测试文件再补两个用例（复用现有 `a_portrait_window_keeps_its_aspect_inside_its_card`
-和 `opening_an_empty_workspace...` 的夹具）：
+同一个文件再补：
 
 ```rust
 #[test]
 fn the_handoff_keeps_a_portrait_windows_aspect() {
-    // 竖窗口：交接前后卡片的红色内容宽度一致（±1px）
+    // 竖窗口：交接前后卡片里红色内容的宽高与接收卡一致（±1px）。
 }
 
 #[test]
 fn the_handoff_plate_quads_coincide() {
-    // 多窗口：飞行残影 plate 的几何 == 静态卡 plate 的几何
+    // 多窗口 workspace：飞行残影 plate 的屏幕矩形与静态卡的 Plate 矩形相差 < 0.5px。
 }
 ```
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib the_collect_handoff_is_pixel_identical the_handoff_keeps_a_portrait`
-Expected: FAIL（当前至少圆角/采样/几何有差异，或字段缺失）。
+Run: `cargo test -p clarion --lib the_collect_handoff_is_pixel_identical`
+Expected: FAIL（飞行卡仍在用 texel 不同/圆角不同的离屏纹理）。
 
 - [ ] **Step 3: 实现**
 
-- 飞行卡：`window = Some(focused)`；plate 残影用同一 `stack_layout` 几何；
-  删除 `WORKSPACE_CARD_TEXTURE_SCALE`、`texture_radius`、`rendered_content`、
-  `StageRailCard.texture_size` 相关的 plan/渲染分支。
-- 交接：`flight_landed` 时隐藏飞行卡、显示接收卡；两者窗口四边形同源同投影。
-- 反向/恢复：`return_pose`/`flight_pose` 的几何不变，窗口用 live 纹理。
+- 飞行卡原本就 `front = Some(flight.core_id)`，不新增字段；渲染自然用 live 纹理。
+- 删除 `plan_workspaces` 里 `WORKSPACE_CARD_TEXTURE_SCALE` 的近卡逻辑（1624–1670 行）、
+  `texture_size`/`texture_radius` 字段与所有赋值；plate 残影用同一 `stack_layout`
+  （`card_geometry.size` + `flight.from.size`）计算几何，落点仍是 `projected_content_rect`。
+- 交接：`flight_landed` 时飞行卡消失、接收卡 alpha 1；两者窗口四边形由同一
+  `card_mesh_area_in` 产生，不插入淡入/缩放。
+- 更新所有 `texture_size`/`texture_radius` 断言：改成几何/内容矩形断言（例如
+  “返程起点姿态”直接比 `geometry`），不要为了编译删掉断言。
 
 - [ ] **Step 4: 跑测试**
 
@@ -560,53 +697,69 @@ git commit -m "feat(stage-manager): fly the live window quad into its card"
 
 ---
 
-### Task 8: 隐私、占位与刷新节奏
+### Task 8: 隐私填充、占位与刷新节奏
 
 **Files:**
-- Modify: `src/ui/stage_manager/render.rs`（Fill/Hide、占位绘制）
-- Modify: `src/compositor.rs`（rail 周期重绘；`texture_interval_ms` 语义）
-- Test: `src/tests/stage_render.rs`（隐藏窗口的 rail/截图）
+- Modify: `src/ui/stage_manager/render.rs`（`Fill`/`Hide`、占位、flat 路径）
+- Modify: `src/ui/stage_manager/mod.rs`（`tick()` 的刷新脉冲）
+- Test: `src/tests/stage_manager_render.rs`
 
 **Interfaces:**
-- Consumes: `CardPrivacy`、`StageThumbnailLookup`
-- Produces: hide/fill 行为与现有 `block-out-from` 测试一致；rail 内容周期刷新
+- Consumes: Task 5 的 `card.privacy`、Task 6 的 part 缓存
+- Produces: `fill` 画黑块保留圆角、`hide` 只剩占位；rail 打开且静止时按
+  `texture_interval_ms` 请求重绘（不重建纹理）。
 
 - [ ] **Step 1: 写失败测试**
 
 ```rust
 #[test]
-fn a_rail_card_updates_after_a_window_commit() {
-    // 打开 rail，提交新的窗口缓冲区，推进一个 texture_interval_ms，
-    // 断言卡片区域像素变成新颜色
+fn a_filled_window_draws_an_opaque_black_card_in_the_rail() {
+    let mut f = setup_workspace_rail_with(|config| {
+        config.window_rules.push(WindowRule {
+            block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
+            ..Default::default()
+        });
+    });
+    let output = f.clarion_output(1);
+    let center = resting_source_card_center(&mut f, &output);
+    let image = super::stage_render::pixels(&mut f, RenderTarget::Output);
+    let px = at(&image, center);
+    assert!(!is_red(&px), "the window content is blocked out: {px:?}");
+    assert!(px[3] == 255 && px[0] < 40 && px[1] < 40 && px[2] < 40, "black fill: {px:?}");
 }
 
 #[test]
-fn a_hidden_window_is_not_drawn_in_the_rail() {
-    // 与现有 a_hidden_window_leaves_an_empty_slot_in_the_rail_card 相同场景
-    // 断言卡片区域没有窗口颜色，只有占位/背景
+fn a_rail_card_updates_after_a_window_commit() {
+    // 打开 rail，把窗口 buffer 换成绿色，roundtrip 后推进一个 texture_interval_ms，
+    // 卡片中心必须从红变绿（不依赖窗口在舞台上可见）。
 }
 ```
 
+（`hide` 由既有的 `a_hidden_window_leaves_an_empty_slot_in_the_rail_card` 覆盖，不重复写。）
+
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib a_hidden_window_is_not_drawn`
-Expected: FAIL（live 采样绕过了隐私）。
+Run: `cargo test -p clarion --lib a_filled_window_draws`
+Expected: FAIL（Fill 仍按旧的离屏路径，或 live 采样未按隐私处理）。
 
 - [ ] **Step 3: 实现**
 
-- plan/渲染按 `CardPrivacy` 画 Fill 黑四边形 / 跳过 Hide。
-- rail 打开时按 `texture_interval_ms` 安排一次 rail 区域重绘（窗口在 rail 里 stage-hidden，
-  不能依赖窗口 damage）；`refresh_textures` 语义改为“本帧允许一次 rail 内容刷新”。
+- `render_cards_*` 与 `render_cards_flat` 都按 `card.privacy`：`Fill` → 黑块/黑卡；`Hide` →
+  只有 `Placeholder` + plate（不做透明空卡）。
+- `StageManagerUi::tick()`：rail 可见且 `reveal_anim`/`scroll_anim`/`workspace_swap`/hover 动画
+  都结束时，距上次刷新超过 `texture_interval_ms` 就返回 `true` 请求一帧；重绘本身不重建纹理。
+- `StageRailPlan::refresh_textures` 只保留“rail 静止”的含义（供渲染层决定是否必须重绘），
+  删除 per-card refresh budget 相关的旧代码。
 
 - [ ] **Step 4: 跑测试**
 
-Run: `cargo test -p clarion --lib stage_render`
+Run: `cargo test -p clarion --lib stage_manager_render`
 Expected: PASS。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/ui/stage_manager/render.rs src/compositor.rs src/tests/stage_render.rs
+git add src/ui/stage_manager src/tests/stage_manager_render.rs
 git commit -m "feat(stage-manager): keep live rail thumbnails private and fresh"
 ```
 
@@ -615,34 +768,42 @@ git commit -m "feat(stage-manager): keep live rail thumbnails private and fresh"
 ### Task 9: 清理旧路径、文档与全量门禁
 
 **Files:**
-- Modify: `src/ui/stage_manager/render.rs`（删除 `CardTexture`/`ensure_texture`/`collect_card_elements` 的窗口部分）
-- Modify: `AGENTS.md`（台前调度 live 纹理段落）
-- Modify: `docs/superpowers/specs/2026-12-19-stage-live-thumbnail-design.md`（落地后的偏差记录）
+- Modify: `src/ui/stage_manager/render.rs`（残余的 `CardTexture`/`ensure_texture`/
+  `collect_card_elements`/`StageCardElement` 窗口分支）
+- Modify: `AGENTS.md`（台前调度段落）
+- Modify: `docs/superpowers/specs/2026-12-19-stage-live-thumbnail-design.md`（实现偏差）
 - Test: 全量
 
 **Interfaces:**
 - Consumes: 前 8 个 Task
-- Produces: 无窗口内容离屏卡片；交接测试通过
+- Produces: 无窗口尺寸离屏卡片；交接测试通过；plate/占位只光栅化一次
 
-- [ ] **Step 1: 写失败测试（旧路径不再被使用）**
+- [ ] **Step 1: 写失败测试（缓存命中）**
+
+在 `src/ui/stage_manager/tests.rs` 或 `stage_manager_render.rs`：给
+`stack_plate_pixels`/`card_overlay_pixels` 加 `#[cfg(test)]` 的 `AtomicUsize` 计数，渲染三帧
+（中间推进 `texture_interval_ms`），断言计数在首帧之后不再增长。
 
 ```rust
 #[test]
-fn the_rail_no_longer_renders_offscreen_card_windows() {
-    // 打开 rail，记录 CardTexture 数量/渲染次数（加一个 #[cfg(test)] 计数），断言为 0
+fn cached_card_parts_are_not_rasterized_every_frame() {
+    // 渲染第一帧，记下计数；推进 texture_interval_ms 再渲染两帧；
+    // 计数不变。
 }
 ```
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib the_rail_no_longer_renders`
-Expected: FAIL（旧路径仍在）。
+Run: `cargo test -p clarion --lib cached_card_parts_are_not_rasterized_every_frame`
+Expected: FAIL（旧路径每个刷新周期重建 plate 纹理）。
 
-- [ ] **Step 3: 删除旧路径并为测试加计数**
+- [ ] **Step 3: 删除旧路径并更新文档**
 
-删除 `CardTexture`、`ensure_texture`、`collect_card_elements` 的窗口/plate 合成、末段纹理
-切换与 `WORKSPACE_CARD_TEXTURE_SCALE`；AGENTS 更新：
-“卡片窗口内容来自 live 纹理；plate/占位缓存；圆角在 mesh 遮罩；交接无需纹理切换”。
+删除 `CardTexture`、`ensure_texture`、`collect_card_elements`、`StageCardElement` 只剩
+无引用时的部分；`AGENTS.md` 台前调度段落改成：“卡片窗口内容来自 live toplevel 纹理；plate/
+占位/拖放缓存；圆角在 mesh 遮罩；交接无需纹理切换；隐私走 ScreenCapture 语义”。
+在 spec 末尾“实现偏差”记录：没有 `StageThumbnailLookup` trait（用现有 `WindowLookup` +
+`Mapped::toplevel_texture`）、`WindowTexture<T>` 是泛型、part 纹理走 `import_memory` 缓存。
 
 - [ ] **Step 4: 全量门禁**
 
@@ -668,7 +829,23 @@ git commit -m "refactor(stage-manager): drop the offscreen card window path"
 - Spec §4 模型 → Task 5；§5 API → Task 1/2；§5.2 遮罩 → Task 3/4；§6 合成/缓存 → Task 6；
   §7 飞行/交接 → Task 7；§8 隐私 + §7.3 刷新 → Task 8；§10 Phase 2/清理 → Task 9；
   §9 性能 → Task 6/9 的缓存与计数；§11 测试 → 各 Task 的测试 + Task 7/8/9 的像素/隐私/
-  旧路径测试。
+  缓存测试。
 - 未覆盖：Phase 3（subsurface/mipmap）按 spec 明确留作后续，不在本计划内。
-- 类型一致性：`WindowTexture`/`CardPrivacy`/`StageThumbnailLookup`/`with_corner_radius`
-  在 Task 2/3/4/6 使用同一命名；`StageRailCard.window/privacy` 在 Task 5/6/7 一致。
+- 类型一致性：`CardPrivacy`/`WindowTexture<T>`/`with_corner_radius`/`CardPart` 在
+  Task 2/3/4/6/8 使用同一命名；`StageRailCard.privacy` 在 Task 5/6/8 一致；`front` 是唯一
+  的 live 窗口 id。
+
+## Pre-flight rulings（2026-12-19）
+
+1. 纹理查询不走新 trait/`OutputScene`：`render_output` 已有 `WindowLookup<Mapped>`，纹理在
+   `render_cards_*` 内按需构造（`from_surface` 需要 `&mut Renderer`，对象安全 trait 做不到）。
+2. `ToplevelTexture` 需要 `commit`/`transform`（mesh damage 与 UV），`SolidColor` 纹理返回
+   `None`。
+3. 圆角遮罩用卡片平面尺寸 + 半径，不从 `geometry()` 的投影包围盒推导。
+4. 卡片模型不新增 `window` 字段；`front` 就是 live 窗口 id，保留 `workspace`。字段删除统一
+   放到 Task 7，和测试迁移同一提交，保证每个 Task 全绿。
+5. plate/占位/Fill 走 `import_memory` 的缓存纹理 + mesh 四边形，不使用 `MemoryRenderBuffer`
+   （它的纹理句柄拿不到）。
+6. 平铺回退（无 mesh）保留 `mapped.render_normal`，不参与 live 纹理改造。
+7. Vulkan `.spv` 用 `glslc` 重新生成并提交；native 测试按 `capture_screenshot.rs` 的方式跳过。
+8. `texture_interval_ms` 只做“重绘脉冲”，不再重建每张卡的内容。
