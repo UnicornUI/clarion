@@ -558,6 +558,23 @@ fn the_stack_layout_trails_the_plates_inside_the_card() {
 }
 
 #[test]
+fn a_flight_ends_on_the_cards_projected_content() {
+    let slot = Rectangle::new(Point::from((100., 200.)), size(300., 200.));
+    let content = Rectangle::new(Point::from((130., 215.)), size(240., 160.));
+    let angle = -0.62;
+    let shear = 0.2;
+    let projected = projected_content_rect(slot, content, angle, shear);
+    assert!((projected.loc.x - (100. + 30. * angle.cos())).abs() < 1e-9);
+    assert!((projected.loc.y - (200. + 15. + 30. * angle.sin() * shear)).abs() < 1e-9);
+    assert_eq!(projected.size, content.size);
+
+    // Without an angle or shear the content sits where it was laid out.
+    let flat = projected_content_rect(slot, content, 0., 0.);
+    assert!((flat.loc.x - content.loc.x).abs() < 1e-9);
+    assert!((flat.loc.y - content.loc.y).abs() < 1e-9);
+}
+
+#[test]
 fn a_return_flight_grows_back_without_the_collect_overshoot() {
     let flight = WorkspaceFlight {
         core_id: 1,

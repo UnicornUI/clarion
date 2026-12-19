@@ -5766,7 +5766,14 @@ impl Clarion {
                 // Flights target the window-content rect inside the card, not
                 // the card outline, so the window becomes the card content.
                 let incoming_card = target_focus.map_or(incoming_card, |(_, rect)| {
-                    crate::ui::stage_manager::card_content_rect(incoming_card, rect.size)
+                    let content =
+                        crate::ui::stage_manager::card_content_rect(incoming_card, rect.size);
+                    crate::ui::stage_manager::projected_content_rect(
+                        incoming_card,
+                        content,
+                        incoming_angle,
+                        self.stage_manager_ui.tuning().shear,
+                    )
                 });
                 // Only one side animates: a non-empty target flies its focused
                 // window out of the rail, an empty target flies the outgoing
@@ -6137,7 +6144,13 @@ impl Clarion {
             .map(|card| (card.geometry, card.angle))
             .unwrap_or((incoming_card, incoming_angle));
         let outgoing_card = outgoing_focus.as_ref().map_or(outgoing_card, |(_, rect)| {
-            crate::ui::stage_manager::card_content_rect(outgoing_card, rect.size)
+            let content = crate::ui::stage_manager::card_content_rect(outgoing_card, rect.size);
+            crate::ui::stage_manager::projected_content_rect(
+                outgoing_card,
+                content,
+                outgoing_angle,
+                self.stage_manager_ui.tuning().shear,
+            )
         });
         let mut hidden: Vec<u64> = outgoing_all.iter().map(|(id, _)| *id).collect();
         hidden.extend(incoming_all.iter().map(|(id, _)| *id));

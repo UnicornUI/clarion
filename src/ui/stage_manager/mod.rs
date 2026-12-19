@@ -107,6 +107,27 @@ pub(crate) fn card_content_rect(
     )
 }
 
+/// Screen rect where a card draws its content. The card mesh hinges on the
+/// slot's left edge, so a content rect at the raw slot offset lands shifted by
+/// `m * (1 - cos(angle))` (and the shear). Flights end at this projected rect,
+/// which makes the flying window (and its plates) coincide with the static card
+/// instead of leaving a visible seam at the handoff.
+pub(crate) fn projected_content_rect(
+    slot: Rectangle<f64, Logical>,
+    content: Rectangle<f64, Logical>,
+    angle: f64,
+    shear: f64,
+) -> Rectangle<f64, Logical> {
+    let margin = content.loc - slot.loc;
+    Rectangle::new(
+        Point::from((
+            slot.loc.x + margin.x * angle.cos(),
+            slot.loc.y + margin.y + margin.x * angle.sin() * shear,
+        )),
+        content.size,
+    )
+}
+
 fn workspace_card_key(id: u64) -> u64 {
     WORKSPACE_CARD_KEY | id
 }

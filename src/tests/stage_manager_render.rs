@@ -811,6 +811,10 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     // Before the handoff the receiving card stays invisible: the flying
     // window is the only copy of the content on screen.
     let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
+    f.clarion().clock.set_unadjusted(
+        now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms / 5),
+    );
+
     // Mid-flight the window texture is drawn at the flight pose, not at the
     // window texture size: the area outside the shrinking pose stays empty.
     f.clarion()

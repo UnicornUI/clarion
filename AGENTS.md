@@ -489,6 +489,9 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   或姿态距目标 ≤1px 时，同一帧隐藏飞行卡、接收卡置 alpha 1，不做淡入、不做横向滑入——飞行的
   窗口就是卡片内容，卡片不会先于窗口出现。图标行**挂在飞行窗口上**：收纳时图标行用
   `outgoing_pose` 跟随窗口移动，并在飞行前 30%（`WORKSPACE_ICON_APPEAR_SHARE`）内淡入，
+  飞行终点是卡片**投影后**的内容矩形（`projected_content_rect`：卡片 mesh 以槽位左缘为铰链，
+  内容要按 `m * cos(angle)` / `m.x * sin(angle) * shear` 平移），不是原始 content 偏移；
+  这样飞行窗口和它的 plate 在交接帧与静态卡片完全重合，不会在边缘留下分界线。
   交接时已经完整，交接后固定在卡片槽位；它整体内缩（`pad = clamp(卡片宽 * 6%, 4..10)`，
   超宽时压缩 step），不会再贴屏幕左缘。
   多窗口 workspace 收纳时，focused 身后的 plate 作为**运动残影**跟着飞
