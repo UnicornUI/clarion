@@ -393,6 +393,7 @@ mod tests {
             false,
             false,
             RendererBackendType::Gles,
+            crate::utils::spawning::Spawner::new(),
         )
         .unwrap();
         let mut config = Config::default();
@@ -444,6 +445,7 @@ mod tests {
             false,
             false,
             RendererBackendType::Vulkan,
+            crate::utils::spawning::Spawner::new(),
         )
         .unwrap();
 
@@ -587,6 +589,7 @@ mod tests {
             false,
             false,
             RendererBackendType::Gles,
+            crate::utils::spawning::Spawner::new(),
         )
         .unwrap();
 

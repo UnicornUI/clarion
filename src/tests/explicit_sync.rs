@@ -292,6 +292,7 @@ impl HardwareFixture {
             false,
             false,
             RendererBackendType::Vulkan,
+            crate::utils::spawning::Spawner::new(),
         )
         .expect("initialize real headless Vulkan compositor");
         let mut server = Server { event_loop, state };

@@ -29,6 +29,7 @@ impl Server {
             false,
             false,
             renderer,
+            crate::utils::spawning::Spawner::new(),
         )
         .unwrap();
 

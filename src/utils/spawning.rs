@@ -30,16 +30,27 @@ type Message = (Vec<String>, Option<XdgActivationToken>);
 pub struct Spawner(async_channel::Sender<Message>);
 
 impl Spawner {
+    /// A spawner that starts its spawn server on the first command. Tests and
+    /// short-lived compositors use this so constructing one never starts a
+    /// child process.
     pub fn new() -> Spawner {
+        Self::start(false)
+    }
+
+    /// A spawner that starts the spawn server immediately, so the first
+    /// `spawn` does not pay for the child process. Production uses this.
+    pub fn eager() -> Spawner {
+        Self::start(true)
+    }
+
+    fn start(eager: bool) -> Spawner {
         let (sender, receiver) = async_channel::unbounded::<Message>();
 
         thread::Builder::new()
             .name("Command Spawner".to_owned())
             .spawn(move || {
                 async_io::block_on(async {
-                    // Lazy: constructing a compositor (including in tests) must not start a child
-                    // process until something is actually spawned.
-                    let mut spawnserver = None;
+                    let mut spawnserver = initial_spawnserver(eager, prepare_spawnserver);
                     while let Ok((command, token)) = receiver.recv().await {
                         let Some((command, args)) = command.split_first() else {
                             continue;
@@ -82,6 +93,15 @@ impl Spawner {
     pub fn spawn_sh(&self, command: String, token: Option<XdgActivationToken>) {
         self.spawn(vec![String::from("sh"), String::from("-c"), command], token);
     }
+}
+
+/// The spawn server a fresh spawner thread starts with. Eager production
+/// spawners prepare it up front; lazy spawners wait for the first command.
+fn initial_spawnserver(
+    eager: bool,
+    prepare: impl FnOnce() -> Option<async_process::Child>,
+) -> Option<async_process::Child> {
+    eager.then(prepare).flatten()
 }
 
 /// Increases the nofile rlimit to the maximum and stores the original value.
@@ -547,5 +567,23 @@ mod tests {
         let spawner = super::Spawner::new();
         // Must not panic and must not queue anything.
         spawner.spawn(Vec::new(), None);
+    }
+
+    #[test]
+    fn only_eager_spawners_prepare_the_server_up_front() {
+        let mut prepared = 0;
+        assert!(super::initial_spawnserver(false, || {
+            prepared += 1;
+            None
+        })
+        .is_none());
+        assert_eq!(prepared, 0, "lazy spawners must not start a child");
+
+        assert!(super::initial_spawnserver(true, || {
+            prepared += 1;
+            None
+        })
+        .is_none());
+        assert_eq!(prepared, 1, "eager spawners prepare the server");
     }
 }

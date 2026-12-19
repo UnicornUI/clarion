@@ -234,6 +234,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         true,
         cli.session,
         renderer_backend,
+        clarion::utils::spawning::Spawner::eager(),
     )
     .unwrap();
 

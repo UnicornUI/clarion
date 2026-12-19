@@ -1446,6 +1446,7 @@ mod lifecycle_tests {
             false,
             false,
             crate::backend::RendererBackendType::Gles,
+            crate::utils::spawning::Spawner::new(),
         )
         .unwrap();
         let weak_loop = event_loop.handle().downgrade();

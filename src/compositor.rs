@@ -864,6 +864,7 @@ impl State {
         create_wayland_socket: bool,
         is_session_instance: bool,
         requested_renderer: RendererBackendType,
+        spawner: crate::utils::spawning::Spawner,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let _span = clarion_tracy_span!("State::new");
 
@@ -904,6 +905,7 @@ impl State {
             &backend,
             create_wayland_socket,
             is_session_instance,
+            spawner,
         );
         backend.init(&mut crate::platform::device_bridge::DeviceCoordinator::new(
             &mut clarion,
@@ -3094,6 +3096,7 @@ impl Clarion {
         backend: &Backend,
         create_wayland_socket: bool,
         is_session_instance: bool,
+        spawner: crate::utils::spawning::Spawner,
     ) -> Self {
         let _span = clarion_tracy_span!("Clarion::new");
 
@@ -3437,7 +3440,7 @@ impl Clarion {
             session_restore_request: 0,
             stop_signal,
             socket_name,
-            spawning: crate::utils::spawning::Spawner::new(),
+            spawning: spawner,
             display_handle,
             is_session_instance,
             start_time: Instant::now(),
