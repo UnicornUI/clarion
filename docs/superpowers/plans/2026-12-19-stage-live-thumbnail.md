@@ -382,9 +382,9 @@ git commit -m "feat(stage-manager): classify card preview privacy"
 ### Task 3: GLES mesh 的圆角遮罩
 
 **Files:**
-- Modify: `src/render_helpers/mesh.rs`（`corner_radius`/`corner_plane` 字段 + setter）
+- Modify: `src/render_helpers/mesh.rs`（`corner_radius`/`corner_plane` 字段 + setter；
+  `MeshProgram::compile` 里查新 uniform）
 - Modify: `src/render_helpers/shaders/mesh.vert`、`mesh.frag`
-- Modify: `src/render_helpers/shaders/mod.rs`（新 uniform 位置）
 - Test: `src/tests/mesh_render.rs`（新文件）+ `src/tests/mod.rs` 注册
 
 **Interfaces:**
@@ -434,6 +434,10 @@ Expected: FAIL（`with_corner_radius` 不存在）。
 - 注意 `geometry()` 返回的是投影后的包围盒，**不能**拿它当 `quad_size`；尺寸必须来自
   `with_corner_radius` 的 `plane` 参数。
 - 遮罩在 damage 裁剪之后生效，因此部分重绘的边界也不会出现硬边。
+- 现有 elastic-window / workspace-cube 的 mesh 元素 radius 恒为 0，必须走“不遮罩”分支，
+  不能改变它们的采样/alpha（可用现成的 cube/mesh 测试确认）。
+- 测试里构造纹理最直接的方式：`GlesRenderer::import_memory(&bytes, Fourcc::Argb8888,
+  (w, h), false)`（`ImportMem`，`ClarionRenderer` 已包含），取 `texture().clone()`。
 
 - [ ] **Step 4: 跑测试**
 
