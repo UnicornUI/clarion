@@ -1672,6 +1672,46 @@ fn an_open_resting_rail_requests_periodic_refresh_pulses() {
     assert!(!f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
 }
 
+#[test]
+fn disabling_stage_manager_disarms_the_refresh_pulse() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion_complete_animations();
+
+    let animations_off = f.clarion().config.borrow().animations.off;
+    {
+        let c = f.clarion();
+        let _ = c.stage_manager_ui.plan(&output, &c.layout, animations_off);
+    }
+    let interval = f.clarion().stage_manager_ui.tuning().texture_interval_ms;
+    let armed_at = f.clarion().clock.now_unadjusted();
+    f.clarion().clock.set_unadjusted(
+        armed_at + std::time::Duration::from_millis(interval + 1),
+    );
+    assert!(
+        f.clarion().stage_manager_ui.are_animations_ongoing_on(&output),
+        "an open rail should arm its live texture refresh pulse"
+    );
+
+    f.clarion().config.borrow_mut().overview.stage_manager.on = false;
+    {
+        let c = f.clarion();
+        let config = c.config.borrow();
+        c.layout.update_config(&config);
+    }
+    {
+        let c = f.clarion();
+        let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off);
+    }
+
+    let disabled_at = f.clarion().clock.now_unadjusted();
+    f.clarion().clock.set_unadjusted(
+        disabled_at + std::time::Duration::from_millis(interval * 4 + 1),
+    );
+    assert!(!f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
+}
+
 /// The projected centre of a rail card, where a click hits it.
 fn card_click_point(card: &crate::ui::stage_manager::StageRailCard, shear: f64) -> Point<f64, Logical> {
     let cos = card.angle.cos();
