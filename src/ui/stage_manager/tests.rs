@@ -26,6 +26,7 @@ fn an_outgoing_flight_slows_then_accelerates_into_the_rail() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
+        companion: None,
     };
     let (start, _) = flight_pose(&flight, 0.);
     assert_eq!(start, flight.from);
@@ -84,6 +85,7 @@ fn an_outgoing_flight_shrinks_around_the_middle_left_pivot() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
+        companion: None,
     };
     let (pose, _) = flight_pose(&flight, 0.35);
     assert!(pose.size.w < flight.from.size.w);
@@ -117,6 +119,7 @@ fn an_incoming_flight_moves_fast_before_growing_on_arrival() {
         to_angle: 0.,
         incoming: true,
         workspace: None,
+        companion: None,
     };
     let (start, start_angle) = flight_pose(&flight, 0.);
     assert_eq!(start, flight.from);
@@ -424,6 +427,45 @@ fn card_content_rect_letterboxes_the_window_inside_the_card() {
 }
 
 #[test]
+fn the_stack_layout_trails_the_plates_inside_the_card() {
+    let slot = size(160., 100.);
+    // A 16:9 front window fills the slot's width; the plates trail below.
+    let layout = stack_layout(slot, size(1920., 1080.), 3).expect("the slot is valid");
+    assert_eq!(layout.count, 3);
+    assert!((layout.card.w - 160.).abs() < 0.01, "{layout:?}");
+    assert!((layout.card.h - 90.).abs() < 0.01, "{layout:?}");
+    let front = layout.card_rect(0);
+    assert!((front.loc.x - 0.).abs() < 0.01, "{front:?}");
+    assert!((front.loc.y - 0.).abs() < 0.01, "{front:?}");
+    let second = layout.card_rect(1);
+    assert!((second.loc.y - front.loc.y - layout.step.y).abs() < 0.01);
+    // Every plate stays inside the slot, so the flight can land on it.
+    for index in 0..layout.count {
+        let rect = layout.card_rect(index);
+        assert!(rect.loc.x >= -0.01, "{rect:?}");
+        assert!(rect.loc.y >= -0.01, "{rect:?}");
+        assert!(rect.loc.x + rect.size.w <= slot.w + 0.01, "{rect:?}");
+        assert!(rect.loc.y + rect.size.h <= slot.h + 0.01, "{rect:?}");
+    }
+
+    // A single window has no stack to trail.
+    let single = stack_layout(slot, size(1920., 1080.), 1).expect("the slot is valid");
+    assert_eq!(single.count, 1);
+    assert!(single.step.x.abs() < 0.01 && single.step.y.abs() < 0.01);
+
+    // More windows than cards still cap at the stack depth.
+    assert_eq!(
+        stack_layout(slot, size(1920., 1080.), 9)
+            .expect("the slot is valid")
+            .count,
+        STACK_CARDS
+    );
+
+    // A degenerate slot is rejected instead of producing a zero card.
+    assert!(stack_layout(size(0., 0.), size(1920., 1080.), 2).is_none());
+}
+
+#[test]
 fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
     let flight = WorkspaceFlight {
         core_id: 1,
@@ -433,6 +475,7 @@ fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
+        companion: None,
     };
 
     // Early in the flight the pose is still far from the card.

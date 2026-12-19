@@ -1,5 +1,5 @@
 use clarion_config::{Config, Workspace, WorkspaceName};
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Rectangle};
 
 use super::client::ClientId;
 use super::Fixture;
@@ -691,12 +691,20 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             .is_empty(),
         "the target workspace is empty"
     );
-    let source_focus = f
+    let source_windows = f
+        .clarion()
+        .layout
+        .stage_manager_workspace_rects(&output, source);
+    let (source_focus, source_focus_rect) = f
         .clarion()
         .layout
         .stage_manager_focused_window_rect(&output, source)
-        .expect("the source keeps a focused window")
-        .0;
+        .expect("the source keeps a focused window");
+    let companion_id = source_windows
+        .iter()
+        .map(|(id, _)| *id)
+        .find(|id| *id != source_focus)
+        .expect("the source workspace has a companion window");
     assert_eq!(
         f.clarion()
             .layout
@@ -808,6 +816,94 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         riding_icon_height > slot_height + 20.,
         "the icon row rides the flying window instead of waiting in its slot"
     );
+    let early_companions = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        plan.cards.iter().filter(|card| card.companion).count()
+    };
+    assert_eq!(
+        early_companions, 0,
+        "companion windows stay out of the plan while the group is far from the rail"
+    );
+
+    // Close to the landing the other windows arrive as their own cards: each
+    // carries its window, rides behind the focused flight and has already
+    // settled into the stack the receiving card will draw.
+    f.clarion().clock.set_unadjusted(
+        now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms * 95 / 100),
+    );
+    let (companion, companion_alpha, companion_behind_front) = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is in the rail");
+        let companion = plan
+            .cards
+            .iter()
+            .find(|candidate| candidate.companion)
+            .expect("the companion window flies as its own card")
+            .clone();
+        let front = plan
+            .cards
+            .iter()
+            .position(|candidate| candidate.workspace.is_none() && !candidate.companion)
+            .expect("the focused window still flies");
+        let companion_index = plan
+            .cards
+            .iter()
+            .position(|candidate| candidate.companion)
+            .unwrap();
+        let rail = plan
+            .cards
+            .iter()
+            .position(|candidate| candidate.workspace.is_some())
+            .unwrap();
+        let content = crate::ui::stage_manager::card_content_rect(
+            Rectangle::from_size(card.geometry.size),
+            source_focus_rect.size,
+        );
+        assert!(
+            (companion.geometry.size.w - content.size.w).abs() <= content.size.w * 0.1,
+            "the companion has settled onto the card content: {} vs {}",
+            companion.geometry.size.w,
+            content.size.w
+        );
+        assert!(
+            companion.texture_size.w <= card.geometry.size.w * 1.8,
+            "companion textures stay card-sized: {} vs {}",
+            companion.texture_size.w,
+            card.geometry.size.w
+        );
+        (
+            companion.clone(),
+            (companion.alpha * plan.alpha),
+            front < companion_index && companion_index < rail,
+        )
+    };
+    assert_eq!(
+        companion.members,
+        vec![companion_id],
+        "each companion card carries its own window"
+    );
+    assert!(
+        companion_alpha > 0.9,
+        "the companion is visible once the group is near the rail"
+    );
+    assert!(
+        companion_behind_front,
+        "companions sort behind the focused flight and in front of the rail"
+    );
 
     // The outgoing window has just flown into this slot; the receiving card
     // and its icon row are already complete at the handoff.
@@ -832,6 +928,10 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             .iter()
             .find(|icons| icons.members == card.members)
             .expect("the receiving card keeps its icon row");
+        assert!(
+            !plan.cards.iter().any(|card| card.companion),
+            "companion cards hand off to the card's own plates"
+        );
         (card.alpha, icons.alpha)
     };
     assert!(

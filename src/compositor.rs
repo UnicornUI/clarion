@@ -5919,6 +5919,7 @@ impl Clarion {
         if !self.stage_manager_ui.begin_workspace_swap(
             output,
             &[],
+            &[],
             &[(focused, focused_rect)],
             incoming_card,
             incoming_angle,
@@ -6036,9 +6037,27 @@ impl Clarion {
         hidden.dedup();
         self.layout.set_stage_hidden(output, &hidden);
         self.layout.update_render_elements(None);
+        // Collecting a grouped workspace carries its other windows behind the
+        // focused one; they are capped to the stack the card draws.
+        let companions: Vec<(u64, Rectangle<f64, Logical>)> =
+            if mode == StageSwapMode::Outgoing {
+                outgoing_all
+                    .iter()
+                    .filter(|(id, _)| {
+                        !outgoing_flight
+                            .iter()
+                            .any(|(focused, _)| focused == id)
+                    })
+                    .take(crate::ui::stage_manager::STACK_CARDS - 1)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
         if !self.stage_manager_ui.begin_workspace_swap(
             output,
             &outgoing_flight,
+            &companions,
             &incoming_flight,
             outgoing_card,
             outgoing_angle,

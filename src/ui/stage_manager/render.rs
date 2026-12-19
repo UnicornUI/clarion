@@ -32,7 +32,7 @@ use crate::render_helpers::RenderCtx;
 use crate::window::Mapped;
 
 use super::mesh::card_mesh_area;
-use super::{StageManagerUi, StageRailPlan};
+use super::{stack_layout, StageManagerUi, StageRailPlan};
 
 clarion_render_elements! {
     StageRailRenderElement<R> => {
@@ -752,35 +752,27 @@ fn collect_card_elements<R: ClarionRenderer>(
         .filter(|id| members.contains(id))
         .or_else(|| members.first().copied());
     let front_mapped = front.and_then(|id| windows.window(id));
-    let count = members.len().min(3) as f64;
     // The stack cards take the front window's aspect instead of the workspace
     // slot aspect. The focused card then reads as a window thumbnail (the
     // window fills it exactly) and the plates behind share the same shape,
-    // rather than looking like a texture pasted inside a larger card.
-    let card = front_mapped
-        .map(|mapped| {
-            let size = mapped.size().to_f64();
-            let fit = (slot.w / size.w.max(1.))
-                .min(slot.h / size.h.max(1.))
-                .max(0.01);
-            Size::from((size.w * fit, size.h * fit))
-        })
-        .unwrap_or_else(|| Size::from((slot.w * 0.92, slot.h * 0.92)));
-    if card.w < 1. || card.h < 1. {
+    // rather than looking like a texture pasted inside a larger card. The
+    // collect flight derives its companion targets from the same layout.
+    let front_size = front_mapped
+        .map(|mapped| mapped.size().to_f64())
+        .unwrap_or_else(|| Size::from((0., 0.)));
+    let Some(layout) = stack_layout(slot, front_size, members.len()) else {
         return Vec::new();
-    }
-    let step_x = ((slot.w - card.w) / (count - 1.).max(1.)).min(card.w * 0.12);
-    let step_y = ((slot.h - card.h) / (count - 1.).max(1.)).min(card.h * 0.18);
-    let start_x = (slot.w - card.w - step_x * (count - 1.)) / 2.;
-    let start_y = (slot.h - card.h - step_y * (count - 1.)) / 2.;
+    };
+    let card = layout.card;
     let base_for = |index: usize| {
+        let rect = layout.card_rect(index);
         Point::<i32, smithay::utils::Physical>::from((
-            ((start_x + index as f64 * step_x) * output_scale).round() as i32,
-            ((start_y + index as f64 * step_y) * output_scale).round() as i32,
+            (rect.loc.x * output_scale).round() as i32,
+            (rect.loc.y * output_scale).round() as i32,
         ))
     };
     let mut elements = Vec::new();
-    let plates = (count as usize).saturating_sub(1);
+    let plates = layout.count.saturating_sub(1);
     // The offscreen scene list is front-to-back. The focused window is the
     // visible surface, so it goes first; its opaque plate sits behind it and
     // covers the stack plates, which trail further down and right.
