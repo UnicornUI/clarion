@@ -2,7 +2,7 @@ use clarion_config::{
     BlockOutFrom, BlockOutTarget, Config, WindowRule, Workspace, WorkspaceName,
 };
 use smithay::output::Output;
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Size};
 use wayland_client::Proxy as _;
 use wayland_server::Resource as _;
 
@@ -862,6 +862,35 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         f.clarion().workspace_swap_incoming_others.is_empty(),
         "an empty target has no incoming windows to fade in"
     );
+
+    // Regression: the flight card carries only the flying window. When it
+    // reported the workspace's member count, `card_parts` built a stack in the
+    // window-sized pose and rasterized window-sized front/rear plates on the
+    // first collect frame (a multi-hundred-ms hitch in debug, tens of ms in
+    // release, and again whenever the pose size changed).
+    let rail_slot = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        plan.cards
+            .iter()
+            .filter(|card| card.workspace.is_some())
+            .map(|card| card.slot_size)
+            .fold(Size::<f64, Logical>::from((0., 0.)), |a, b| {
+                Size::from((a.w.max(b.w), a.h.max(b.h)))
+            })
+    };
+    crate::ui::stage_manager::reset_part_raster_max();
+    let _ = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let (max_w, max_h) = crate::ui::stage_manager::part_raster_max();
+    assert!(
+        max_w as f64 <= rail_slot.w.ceil() + 1. && max_h as f64 <= rail_slot.h.ceil() + 1.,
+        "a flight frame rasterized a part larger than a rail card: {max_w}x{max_h} vs slot {rail_slot:?}"
+    );
+
     let flights = {
         let clarion = f.clarion();
         clarion

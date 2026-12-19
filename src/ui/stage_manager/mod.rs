@@ -44,6 +44,16 @@ pub(crate) fn part_raster_counts() -> (usize, usize) {
     render::part_raster_counts()
 }
 
+#[cfg(test)]
+pub(crate) fn reset_part_raster_max() {
+    render::reset_part_raster_max()
+}
+
+#[cfg(test)]
+pub(crate) fn part_raster_max() -> (usize, usize) {
+    render::part_raster_max()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum CardPrivacy {
     Normal,
@@ -1759,15 +1769,10 @@ impl StageManagerUi {
                         t,
                     )
                 };
-                let flight_members = cards
-                    .iter()
-                    .find(|card| card.workspace == flight.workspace)
-                    .map(|card| card.members.clone())
-                    .unwrap_or_else(|| vec![flight.core_id]);
                 cards.push(StageRailCard {
                     core_id: flight.core_id,
                     workspace: None,
-                    members: flight_members,
+                    members: vec![flight.core_id],
                     front: Some(flight.core_id),
                     privacy: preview_privacy(Some(flight.core_id)),
                     slot_size: geometry.size,

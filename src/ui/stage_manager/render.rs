@@ -125,10 +125,29 @@ static STACK_PLATE_RASTERS: AtomicUsize = AtomicUsize::new(0);
 static CARD_OVERLAY_RASTERS: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
+static PART_RASTER_MAX_W: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static PART_RASTER_MAX_H: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
 pub(crate) fn part_raster_counts() -> (usize, usize) {
     (
         STACK_PLATE_RASTERS.load(Ordering::Relaxed),
         CARD_OVERLAY_RASTERS.load(Ordering::Relaxed),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn reset_part_raster_max() {
+    PART_RASTER_MAX_W.store(0, Ordering::Relaxed);
+    PART_RASTER_MAX_H.store(0, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+pub(crate) fn part_raster_max() -> (usize, usize) {
+    (
+        PART_RASTER_MAX_W.load(Ordering::Relaxed),
+        PART_RASTER_MAX_H.load(Ordering::Relaxed),
     )
 }
 
@@ -728,7 +747,11 @@ pub(super) fn stack_plate_pixels(
     opaque: bool,
 ) -> Vec<u8> {
     #[cfg(test)]
-    STACK_PLATE_RASTERS.fetch_add(1, Ordering::Relaxed);
+    {
+        STACK_PLATE_RASTERS.fetch_add(1, Ordering::Relaxed);
+        PART_RASTER_MAX_W.fetch_max(width, Ordering::Relaxed);
+        PART_RASTER_MAX_H.fetch_max(height, Ordering::Relaxed);
+    }
     let width_f = width as f64;
     let height_f = height as f64;
     let border = (1.5 * scale).max(1.);
@@ -770,7 +793,11 @@ pub(super) fn card_overlay_pixels(
     drop_target: bool,
 ) -> Vec<u8> {
     #[cfg(test)]
-    CARD_OVERLAY_RASTERS.fetch_add(1, Ordering::Relaxed);
+    {
+        CARD_OVERLAY_RASTERS.fetch_add(1, Ordering::Relaxed);
+        PART_RASTER_MAX_W.fetch_max(width, Ordering::Relaxed);
+        PART_RASTER_MAX_H.fetch_max(height, Ordering::Relaxed);
+    }
     let width_f = width as f64;
     let height_f = height as f64;
     let border = (1.5 * scale).max(1.);
