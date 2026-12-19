@@ -62,3 +62,12 @@ fn a_mesh_corner_radius_masks_the_quad_corners() {
     assert_eq!(pixel(0, 0)[0], 0, "premultiplied red must also be masked");
     assert!(pixel(32, 32)[3] > 250, "the centre is opaque");
 }
+
+#[test]
+fn a_rectangular_mesh_corner_radius_masks_the_quad_corners() {
+    let (image, width) = render_solid_mesh_quad(96, 48, 12.);
+    let alpha = |x: usize, y: usize| image[(y * width + x) * 4 + 3];
+    assert_eq!(alpha(0, 0), 0, "the top-left corner is transparent");
+    assert_eq!(alpha(95, 0), 0, "the top-right corner is transparent");
+    assert!(alpha(48, 24) > 250, "the centre is opaque");
+}
