@@ -761,18 +761,18 @@ git commit -m "feat(stage-manager): render rail cards from live window textures"
 
 - [ ] **Step 1: 写失败测试**
 
-1）结构级（首选，确定性）——`the_collect_handoff_reuses_the_same_window_quad`：在
-`flight_landed` 翻转的那一帧，用上一帧的 flight 卡（`card_mesh_area_in` 于其目标/整姿态）与
-当前帧的接收卡比较：`front` 相同、两块 `area` 的 loc/size 差 < 0.01px。复用
+1）结构级（首选，确定性）——`the_collect_handoff_reuses_the_same_window_quad`：按 ~16ms
+步进时钟，直到 flight 卡消失；用**最后一个真正画出 flight 卡的帧**与第一个落地帧比较：
+`front` 相同、两块 `area` 的 loc/size 相等（吸附后应为 0 差）。复用
 `clicking_the_collecting_card_turns_the_flight_around` 的时钟推进方式。
 
-2）像素级——`the_collect_handoff_is_pixel_identical`：渲染切换前一帧与后一帧，在接收卡的
-内容矩形内断言每个通道差 ≤ 8、内容矩形外完全相同。注释写明：最后一帧的 flight 姿态与静态
-content 在设计上允许 <1px 的差异（`WORKSPACE_LANDING_HANDOFF` 是姿态阈值），所以“像素完全
-相等”的结构保证由（1）承担，像素测试只防肉眼可见的材质/圆角跳变。
+2）像素级——`the_collect_handoff_is_pixel_identical`：用（1）的“最后一个可见 flight 帧”与
+落地帧比较；吸附后两者应**逐像素相等**（内容矩形内外都相等）。若仍有差异，报告剩余差值与
+来源，不要放宽断言。
 
-3）`the_handoff_keeps_a_portrait_windows_aspect`：竖窗口交接前后卡片里红色内容的宽高与接收卡
-一致（±1px）。
+3）`the_handoff_keeps_a_portrait_windows_aspect`：夹具必须放一个**真正竖的**窗口（例如
+520×800，用现有 spbm/shm helper），不要拿 1100×700 的横窗口冒充；断言交接前后卡片里内容的
+宽高与接收卡一致（±1px）。
 
 4）`the_handoff_plate_quads_coincide`：多窗口 workspace 的飞行残影 plate 屏幕矩形与静态卡
 `Plate` 矩形相差 < 0.5px。
@@ -791,6 +791,11 @@ Expected: FAIL（字段仍在/像素有跳变）。
 - 更新测试里的 `texture_size`/`texture_radius` 断言：改成几何/内容矩形断言（例如返程起点
   姿态直接比 `geometry`），不要为编译删断言。
 - 交接：`flight_landed` 时飞行卡消失、接收卡 alpha 1，两者窗口四边形同源同投影。
+- **终端吸附（2026-12-19 追加）**：`WORKSPACE_LANDING_HANDOFF` 的注释一直声称“pose is snapped
+  to the target”，但代码没有 snap；实测切换前一帧与接收卡的投影矩形仍差约 2px。新增
+  `WORKSPACE_LANDING_SNAP = 2.5`（逻辑 px）：`outgoing_pose` 在 loc/size 四个分量都进入阈值时
+  直接返回 `(to, to_angle)`，`return_pose` 同理吸附到 `flight.to`。这不改时长/曲线，只消除最后
+  ≤2.5px 的残差；吸附后现有 `flight_landed` 的“姿态 ≤1px”分支会自然触发，交接帧像素一致。
 
 - [ ] **Step 4: 跑测试**
 
@@ -806,17 +811,20 @@ git commit -m "feat(stage-manager): fly the live window quad into its card"
 
 ---
 
-### Task 8: 隐私填充、占位与刷新节奏
+### Task 8: 隐私填充与 rail 刷新脉冲
 
 **Files:**
-- Modify: `src/ui/stage_manager/render.rs`（`Fill`/`Hide`、占位、flat 路径）
-- Modify: `src/ui/stage_manager/mod.rs`（`tick()` 的刷新脉冲）
+- Modify: `src/ui/stage_manager/mod.rs`（`are_animations_ongoing_on`/`advance_animations` 的
+  刷新脉冲；删除 `StageRailPlan.refresh_textures`）
+- Modify: `src/ui/stage_manager/render.rs`（若构造 `StageRailPlan` 仍设置该字段）
 - Test: `src/tests/stage_manager_render.rs`
 
 **Interfaces:**
-- Consumes: Task 5 的 `card.privacy`、Task 6 的 part 缓存
-- Produces: `fill` 画黑块保留圆角、`hide` 只剩占位；rail 打开且静止时按
-  `texture_interval_ms` 请求重绘（不重建纹理）。
+- Consumes: Task 5 的 `card.privacy`、Task 6 的 Fill/Hide 渲染与 live-commit 测试
+- Produces: `fill` 的黑卡像素测试；rail 打开期间按 `texture_interval_ms` 请求重绘的脉冲
+
+说明：Task 6 已经实现了 `Fill`/`Hide` 的绘制与 hide 占位测试，也加了“提交后一个周期内更新”的
+测试；本 Task 只补 `fill` 的像素断言和真正让合成器周期性重绘的脉冲。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -836,34 +844,29 @@ fn a_filled_window_draws_an_opaque_black_card_in_the_rail() {
     assert!(!is_red(&px), "the window content is blocked out: {px:?}");
     assert!(px[3] == 255 && px[0] < 40 && px[1] < 40 && px[2] < 40, "black fill: {px:?}");
 }
-
-#[test]
-fn a_rail_card_updates_after_a_window_commit() {
-    // 打开 rail，把窗口 buffer 换成绿色，roundtrip 后推进一个 texture_interval_ms，
-    // 卡片中心必须从红变绿（不依赖窗口在舞台上可见）。
-}
 ```
 
-（`hide` 由既有的 `a_hidden_window_leaves_an_empty_slot_in_the_rail_card` 覆盖，不重复写。）
+再加一个脉冲的纯测试：rail 打开且静止时，`are_animations_ongoing_on` 在一段时间后返回 true
+（脉冲），而 `advance_animations` 之后再次返回 false，直到下一个周期。
 
 - [ ] **Step 2: 运行确认失败**
 
 Run: `cargo test -p clarion --lib a_filled_window_draws`
-Expected: FAIL（Fill 仍按旧的离屏路径，或 live 采样未按隐私处理）。
+Expected: FAIL（没有 fill 的像素覆盖；脉冲不存在）。
 
 - [ ] **Step 3: 实现**
 
-- `render_cards_*` 与 `render_cards_flat` 都按 `card.privacy`：`Fill` → 黑块/黑卡；`Hide` →
-  只有 `Placeholder` + plate（不做透明空卡）。
-- `StageManagerUi::tick()`：rail 可见且 `reveal_anim`/`scroll_anim`/`workspace_swap`/hover 动画
-  都结束时，距上次刷新超过 `texture_interval_ms` 就返回 `true` 请求一帧；重绘本身不重建纹理。
-- `StageRailPlan::refresh_textures` 只保留“rail 静止”的含义（供渲染层决定是否必须重绘），
-  删除 per-card refresh budget 相关的旧代码。
+- 补 `fill` 像素测试所需的最小改动（Task 6 已画黑卡；若像素不符则修 Fill 路径）。
+- 在 `OutputState` 里加 `refresh_at: Option<Duration>`：`plan_workspaces` 看到 rail 打开时设置；
+  `are_animations_ongoing_on(output)` 在 `now >= refresh_at` 时返回 true（请求一帧）；
+  `advance_animations` 把到期的 `refresh_at` 推后 `texture_interval_ms`。效果是 rail 打开期间
+  每 `texture_interval_ms` 一帧，而不是每帧。
+- 删除 `StageRailPlan.refresh_textures` 及其构造（live 采样不需要 per-card budget）。
 
 - [ ] **Step 4: 跑测试**
 
 Run: `cargo test -p clarion --lib stage_manager_render`
-Expected: PASS。
+Expected: PASS（含 Task 6 的 live-commit 测试）。
 
 - [ ] **Step 5: 提交**
 
@@ -874,45 +877,39 @@ git commit -m "feat(stage-manager): keep live rail thumbnails private and fresh"
 
 ---
 
-### Task 9: 清理旧路径、文档与全量门禁
+### Task 9: 缓存命中测试、文档与全量门禁
 
 **Files:**
-- Modify: `src/ui/stage_manager/render.rs`（残余的 `CardTexture`/`ensure_texture`/
-  `collect_card_elements`/`StageCardElement` 窗口分支）
+- Modify: `src/ui/stage_manager/render.rs`（`#[cfg(test)]` 光栅计数）
 - Modify: `AGENTS.md`（台前调度段落）
 - Modify: `docs/superpowers/specs/2026-12-19-stage-live-thumbnail-design.md`（实现偏差）
 - Test: 全量
 
 **Interfaces:**
-- Consumes: 前 8 个 Task
-- Produces: 无窗口尺寸离屏卡片；交接测试通过；plate/占位只光栅化一次
+- Consumes: 前 8 个 Task（Task 6 已删除离屏卡片内容路径）
+- Produces: 静止 rail 不再每帧 CPU 光栅化 part；文档与实现一致；全量门禁通过
 
 - [ ] **Step 1: 写失败测试（缓存命中）**
 
-在 `src/ui/stage_manager/tests.rs` 或 `stage_manager_render.rs`：给
-`stack_plate_pixels`/`card_overlay_pixels` 加 `#[cfg(test)]` 的 `AtomicUsize` 计数，渲染三帧
-（中间推进 `texture_interval_ms`），断言计数在首帧之后不再增长。
+给 `stack_plate_pixels`/`card_overlay_pixels` 加 `#[cfg(test)]` 的 `AtomicUsize` 计数，rail
+静止时渲染三帧（中间不推进动画），断言首帧之后计数不再增长。若 Task 6 已提供等价的
+generation/retention 纯测试，仍保留这个像素级断言（它验证的是“没有调用”，不是缓存表结构）。
 
-```rust
-#[test]
-fn cached_card_parts_are_not_rasterized_every_frame() {
-    // 渲染第一帧，记下计数；推进 texture_interval_ms 再渲染两帧；
-    // 计数不变。
-}
-```
+- [ ] **Step 2: 运行确认失败/通过**
 
-- [ ] **Step 2: 运行确认失败**
+Run: `cargo test -p clarion --lib cached_card_parts`
+Expected: PASS（若已由 Task 6 保证则记录为回归测试；若失败按 Step 3 修）。
 
-Run: `cargo test -p clarion --lib cached_card_parts_are_not_rasterized_every_frame`
-Expected: FAIL（旧路径每个刷新周期重建 plate 纹理）。
+- [ ] **Step 3: 文档**
 
-- [ ] **Step 3: 删除旧路径并更新文档**
-
-删除 `CardTexture`、`ensure_texture`、`collect_card_elements`、`StageCardElement` 只剩
-无引用时的部分；`AGENTS.md` 台前调度段落改成：“卡片窗口内容来自 live toplevel 纹理；plate/
-占位/拖放缓存；圆角在 mesh 遮罩；交接无需纹理切换；隐私走 ScreenCapture 语义”。
-在 spec 末尾“实现偏差”记录：没有 `StageThumbnailLookup` trait（用现有 `WindowLookup` +
-`Mapped::toplevel_texture`）、`WindowTexture<T>` 是泛型、part 纹理走 `import_memory` 缓存。
+- `AGENTS.md` 台前调度段落改成：卡片窗口内容来自 live toplevel 纹理；plate/占位/拖放按静止
+  尺寸缓存、hover/flight 只缩放四边形；圆角在 mesh 遮罩；交接靠终端吸附 + 同一纹理，无需纹理
+  切换；隐私走 ScreenCapture 语义；rail 打开时每 `texture_interval_ms` 一帧。
+- spec 末尾“实现偏差”记录：没有 `StageThumbnailLookup` trait（用 `Mapped::toplevel_texture`）；
+  `ToplevelTexture` 字段是 `source/view/buffer_size/transform/commit`；UV 由 `view.src` +
+  `to_buffer` 生成、GLES 单独翻 V；part 纹理走 `import_memory` 缓存 + per-frame generation；
+  终端 `WORKSPACE_LANDING_SNAP = 2.5px`；已知限制：GLES external 纹理按 2D 采样、subsurface 未
+  覆盖（Phase 3）。
 
 - [ ] **Step 4: 全量门禁**
 
@@ -928,7 +925,7 @@ Expected: clarion lib 全绿（记录新的 passed/ignored 基线）、shell 507
 
 ```bash
 git add -A
-git commit -m "refactor(stage-manager): drop the offscreen card window path"
+git commit -m "docs: record the live rail thumbnail implementation"
 ```
 
 ---
