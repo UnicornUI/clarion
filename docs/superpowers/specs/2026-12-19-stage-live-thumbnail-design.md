@@ -74,7 +74,9 @@
 
 ### 5.1 窗口纹理查询
 
-在 `WindowLookup`（`src/ui/stage_manager/render.rs`）扩展：
+纹理查询放在台前调度的预览路径（`src/ui/stage_manager/render.rs` 新建
+`StageThumbnailLookup`），**不**扩展 `layout/scene_source.rs` 的 `WindowLookup`——后者是
+布局用的、没有渲染器访问。
 
 ```rust
 pub(crate) enum WindowTextureSource {
@@ -92,8 +94,7 @@ pub(crate) struct WindowTexture {
     pub(crate) privacy: CardPrivacy,
 }
 
-pub(crate) trait WindowLookup {
-    fn window(&self, id: u64) -> Option<&Mapped>;
+pub(crate) trait StageThumbnailLookup {
     fn texture(&self, id: u64) -> Option<WindowTexture>;
 }
 ```
