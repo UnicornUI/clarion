@@ -319,11 +319,6 @@ pub(crate) struct StageRailPlan {
     /// Screen-space icon rows. They are never attached to a flying card: a
     /// workspace swap only fades them at their rail slots.
     pub(crate) icon_cards: Vec<StageRailIconCard>,
-    /// Whether the periodic offscreen refresh may run this frame. Scrolling
-    /// and reveal animations reuse the cached card textures; forcing a
-    /// 100ms redraw of every visible window is what makes a long strip hitch.
-    #[allow(dead_code)] // Retained for periodic refresh users of the rail plan.
-    pub(crate) refresh_textures: bool,
 }
 
 impl StageRailPlan {
@@ -569,6 +564,8 @@ struct OutputState {
     /// stays open until this fires, so crossing an output boundary while the
     /// strip is out does not make it disappear immediately.
     hide_at: Option<Duration>,
+    /// Wall-clock deadline for the next live rail texture refresh.
+    refresh_at: Option<Duration>,
     /// Per-card hover flip (0 = turned into the screen, 1 = facing you).
     hover_flips: HashMap<u64, Animation>,
     /// Per-card hover lift, 0 = resting in its slot, 1 = fully lifted.
@@ -611,6 +608,7 @@ impl OutputState {
             target: 0.,
             reveal_anim: None,
             hide_at: None,
+            refresh_at: None,
             hover_flips: HashMap::new(),
             hover_lifts: HashMap::new(),
             cards: Vec::new(),
@@ -746,6 +744,16 @@ impl StageManagerUi {
         let state = outputs
             .entry(output.clone())
             .or_insert_with(OutputState::new);
+
+        let rail_open = state.reveal > 0.01 || state.workspace_swap.is_some();
+        if rail_open {
+            state.refresh_at.get_or_insert_with(|| {
+                self.clock.now_unadjusted()
+                    + Duration::from_millis(self.tuning.texture_interval_ms)
+            });
+        } else {
+            state.refresh_at = None;
+        }
         let was_open = state.target > 0.5;
         let should_open = if pos.x <= self.tuning.reveal_px {
             true
@@ -1865,8 +1873,6 @@ impl StageManagerUi {
             state.hover = None;
         }
 
-        // Textures are refreshed at a low cadence while the rail rests; all
-        // animations reuse the existing textures.
         StageRailPlan {
             alpha: if state.workspace_swap.is_some() {
                 1.
@@ -1875,12 +1881,6 @@ impl StageManagerUi {
             },
             cards,
             icon_cards,
-            refresh_textures: state.scroll_anim.is_none()
-                && state.reveal_anim.is_none()
-                && state.workspace_swap.is_none()
-                && state.hover_flips.is_empty()
-                && state.hover_lifts.is_empty()
-                && state.card_entries.is_empty(),
         }
     }
 
@@ -1889,6 +1889,7 @@ impl StageManagerUi {
         let Some(state) = outputs.get(output) else {
             return false;
         };
+        let now = self.clock.now_unadjusted();
         state
             .reveal_anim
             .as_ref()
@@ -1904,11 +1905,17 @@ impl StageManagerUi {
                 .scroll_anim
                 .as_ref()
                 .is_some_and(|anim| !anim.is_done())
+            || state.refresh_at.is_some_and(|refresh_at| now >= refresh_at)
     }
 
     pub fn advance_animations(&mut self) {
         let mut outputs = self.outputs.borrow_mut();
+        let now = self.clock.now_unadjusted();
+        let refresh_interval = Duration::from_millis(self.tuning.texture_interval_ms);
         for state in outputs.values_mut() {
+            if state.refresh_at.is_some_and(|refresh_at| now >= refresh_at) {
+                state.refresh_at = state.refresh_at.map(|refresh_at| refresh_at + refresh_interval);
+            }
             state.reveal_anim.take_if(|anim| anim.is_done());
             state.hover_flips.retain(|_, anim| !anim.is_done());
             state.hover_lifts.retain(|_, anim| !anim.is_done());

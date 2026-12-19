@@ -1586,6 +1586,53 @@ fn a_hidden_window_leaves_an_empty_slot_in_the_rail_card() {
         "the hidden card has a visible dark placeholder: {pixel:?}");
 }
 
+#[test]
+fn a_filled_window_draws_an_opaque_black_card_in_the_rail() {
+    let at = |image: &[u8], point: Point<f64, Logical>| {
+        let offset = (point.y.round() as usize * 1280 + point.x.round() as usize) * 4;
+        image[offset..offset + 4].to_vec()
+    };
+    let is_red = |px: &[u8]| px[0] > 200 && px[1] < 50 && px[2] < 50;
+    let mut f = setup_workspace_rail_with(|config| {
+        config.window_rules.push(WindowRule {
+            block_out_from: Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture)),
+            ..Default::default()
+        });
+    });
+    let output = f.clarion_output(1);
+    let center = resting_source_card_center(&mut f, &output);
+    let image = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let px = at(&image, center);
+    assert!(!is_red(&px), "the window content is blocked out: {px:?}");
+    assert!(px[3] == 255 && px[0] < 40 && px[1] < 40 && px[2] < 40, "black fill: {px:?}");
+}
+
+#[test]
+fn an_open_resting_rail_requests_periodic_refresh_pulses() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion_complete_animations();
+    f.clarion().stage_manager_ui.update_config(true);
+    {
+        let c = f.clarion();
+        let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off);
+    }
+    f.clarion_complete_animations();
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_millis(100));
+    assert!(f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
+    f.clarion().stage_manager_ui.advance_animations();
+    f.clarion().stage_manager_ui.update_config(true);
+    {
+        let c = f.clarion();
+        let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off);
+    }
+    assert!(!f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_millis(150));
+    assert!(!f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
+}
+
 /// The projected centre of a rail card, where a click hits it.
 fn card_click_point(card: &crate::ui::stage_manager::StageRailCard, shear: f64) -> Point<f64, Logical> {
     let cos = card.angle.cos();
