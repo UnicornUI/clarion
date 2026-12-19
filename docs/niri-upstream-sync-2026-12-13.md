@@ -512,7 +512,12 @@ HDR（需 HDR 显示/内容）。这些不阻塞合入，记录为后续人工�
    （WindowRule、Action、HotCorners）保留原写法。
 5. **[中·已完成（文档）] clap 大枚举**：保留 16 MiB 测试线程；已在 `CONTRIBUTING.md` 写明
    原因与“不要在枚举生成/拆分前调低”的约束。生成式子命令表仍留作长期项。
-6. **[低] Stage/Expo 的 hide 表现**：黑位 vs 空槽需要产品决定；决定后统一 stage/expo/cube 与 MRU。
+6. **[低·已完成] Stage/Expo 的 hide 表现**：产品决定 = **空槽**。`kind=fill` 继续画黑块；
+   `kind=hide` 在 Stage/Expo/Cube/MRU 等预览里保留槽位但不画内容（背景透出）。实现上
+   Stage Manager 的卡片纹理改走 `RenderTarget::ScreenCapture`（此前用 Output，会把被 hide
+   的窗口内容缓存进卡片），`RenderSnapshot` 对 `should_hide` 直接返回无纹理。测试：
+   `a_hidden_window_leaves_an_empty_slot_in_the_rail_card`（红窗口在卡片里消失）+
+   `hidden_windows_keep_the_slot_but_paint_no_preview_content`。
 7. **[低·已完成] `drm-lease` 撤销的单元测试**：抽出 `backend::tty::leases_to_revoke`，
    `platform/device_bridge` 的断开路径调用它；单测覆盖“任一 connector 断开 → 其租约被撤销、
    无关断开不动租约”。

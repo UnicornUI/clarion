@@ -255,6 +255,11 @@ impl StageManagerUi {
         // affine card mesh. Scene passes are front-to-back, so it is pushed
         // before the cards.
         self.render_app_icons(plan, output_scale, windows, &mut ctx, push);
+        // Card textures are previews, exactly like the Dock and MRU thumbnails:
+        // render them through the screen-capture route so a `block-out-from`
+        // window becomes its black placeholder (fill) or nothing at all (hide)
+        // instead of leaking live contents into a cached card texture.
+        ctx.target = crate::render_helpers::RenderTarget::ScreenCapture;
         let mut meshed = false;
         if let Some(mut gles) = ctx.as_gles() {
             if MeshRenderElement::is_available(gles.renderer) {

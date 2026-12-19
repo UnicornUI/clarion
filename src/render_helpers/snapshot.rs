@@ -67,6 +67,12 @@ impl<C, B, T> RenderSnapshot<C, B, T> {
     /// Scale of the cache selected by `texture()`, not the latest requested scale.
     /// The texture can outlive the output scale on which it was first rendered.
     pub fn texture_scale(&self, target: RenderTarget) -> Option<Scale<f64>> {
+        if target.should_hide(self.block_out_from) {
+            // `kind="hide"` keeps the preview slot but paints nothing: there is
+            // no blocked-out texture to sample, so callers skip the content and
+            // the stage/expo/MRU background shows through.
+            return None;
+        }
         let cache = if target.should_block_out(self.block_out_from) {
             &self.blocked_out_texture
         } else if target != RenderTarget::Output && self.contents_with_blocked_out_bg.is_some() {
@@ -179,6 +185,9 @@ where
         C::RenderElement: RenderElement<R>,
         B::RenderElement: RenderElement<R>,
     {
+        if ctx.target.should_hide(self.block_out_from) {
+            return None;
+        }
         if ctx.target.should_block_out(self.block_out_from) {
             snapshot_texture_or_retry(&self.blocked_out_texture, scale, || {
                 let _span = clarion_tracy_span!("RenderSnapshot::texture");
@@ -388,6 +397,47 @@ mod tests {
                 assert_eq!(snapshot.texture_scale(target), Some(Scale::from(scale)));
             }
         }
+    }
+
+    #[test]
+    fn hidden_windows_keep_the_slot_but_paint_no_preview_content() {
+        let mut snapshot = scale_test_snapshot();
+        snapshot.texture.set(cached_texture_at(2.)).unwrap();
+        snapshot
+            .texture_with_blocked_out_bg
+            .set(cached_texture_at(1.5))
+            .unwrap();
+        snapshot
+            .blocked_out_texture
+            .set(cached_texture_at(1.25))
+            .unwrap();
+        snapshot.contents_with_blocked_out_bg = Some(Vec::new());
+
+        // Black fill stays a filled slot.
+        snapshot.block_out_from = Some(BlockOutFrom::fill(BlockOutTarget::Screencast));
+        assert_eq!(
+            snapshot.texture_scale(RenderTarget::Screencast),
+            Some(Scale::from(1.25))
+        );
+
+        // Hide leaves the captured target empty instead of sampling the black
+        // cache, so the preview draws the background through the slot.
+        snapshot.block_out_from = Some(BlockOutFrom::hide(BlockOutTarget::Screencast));
+        assert_eq!(
+            snapshot.texture_scale(RenderTarget::Output),
+            Some(Scale::from(2.)),
+            "the real output still shows the window"
+        );
+        assert_eq!(snapshot.texture_scale(RenderTarget::Screencast), None);
+        assert_eq!(
+            snapshot.texture_scale(RenderTarget::ScreenCapture),
+            Some(Scale::from(1.5)),
+            "other capture targets keep their own privacy route"
+        );
+
+        snapshot.block_out_from = Some(BlockOutFrom::hide(BlockOutTarget::ScreenCapture));
+        assert_eq!(snapshot.texture_scale(RenderTarget::Screencast), None);
+        assert_eq!(snapshot.texture_scale(RenderTarget::ScreenCapture), None);
     }
 
     #[test]

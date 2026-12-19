@@ -502,6 +502,10 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   卡片身后的 stack plate 是 **0.5 透明度** 的玻璃板（`stack_plate_pixels` 的
   `opaque=false` 分支；只有紧贴窗口的 front plate 是 1.0），飞行残影与卡片共用同一张
   plate 纹理，所以交接时颜色一致。
+  Stage Manager 的卡片纹理按 **`RenderTarget::ScreenCapture`** 渲染（预览语义）：
+  `block-out-from` 的 `fill` 在卡片里是黑块、`hide` 是空槽（只有卡片槽位，不画窗口内容），
+  缓存纹理不会把被挡的实时内容带进截图。`RenderSnapshot` 对 `should_hide` 返回无纹理，
+  调用方保持槽位但不画内容。
   接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
   `workspace_swap` 期间冻结周期纹理刷新，落地后每次只允许一张卡片做周期重绘（每帧一次的
   预算），避免所有卡片同时过期造成落地卡顿。形成期间跳过该卡的 card-entry 动画。

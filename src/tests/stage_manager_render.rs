@@ -1,5 +1,7 @@
-use clarion_config::{Config, Workspace, WorkspaceName};
-use smithay::utils::{Logical, Point, Rectangle};
+use clarion_config::{
+    BlockOutFrom, BlockOutTarget, Config, WindowRule, Workspace, WorkspaceName,
+};
+use smithay::utils::{Logical, Point};
 
 use super::client::ClientId;
 use super::Fixture;
@@ -22,6 +24,10 @@ fn add_window(f: &mut Fixture, client: ClientId) {
 }
 
 fn setup_workspace_rail() -> Fixture {
+    setup_workspace_rail_with(|_| {})
+}
+
+fn setup_workspace_rail_with(configure: impl FnOnce(&mut Config)) -> Fixture {
     let mut config = Config {
         workspaces: ["first", "second"]
             .into_iter()
@@ -37,6 +43,7 @@ fn setup_workspace_rail() -> Fixture {
     config.overview.stage_manager.on = true;
     config.layout.auto_stack_new_windows = false;
     config.animations.workspace_switch.1.off = true;
+    configure(&mut config);
 
     let mut f = Fixture::with_config(config);
     f.init_gles_renderer();
@@ -1173,4 +1180,92 @@ fn workspace_card_is_a_drop_target_for_a_window() {
         .cards
         .iter()
         .any(|card| card.workspace == Some(target.get()) && card.drop_target));
+}
+
+/// Reveal the rail and return the centre of the active workspace's card.
+fn resting_source_card_center(
+    f: &mut Fixture,
+    output: &smithay::output::Output,
+) -> Point<f64, Logical> {
+    f.clarion()
+        .stage_manager_pointer_moved(output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    // The first plan starts the card-entry animations; finish them so the
+    // sampled slot is the resting card.
+    {
+        let clarion = f.clarion();
+        let _ = clarion.stage_manager_ui.plan(
+            output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+    }
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_secs(2));
+    f.clarion().advance_animations();
+    let center = {
+        let clarion = f.clarion();
+        let card = clarion
+            .stage_manager_ui
+            .plan(
+                output,
+                &clarion.layout,
+                clarion.config.borrow().animations.off,
+            )
+            .cards
+            .into_iter()
+            .find(|card| card.workspace.is_some() && !card.members.is_empty())
+            .expect("the inactive workspace with a window is a rail card");
+        // The card is drawn through the rail mesh: sample where the local
+        // centre lands on screen, not the pre-mesh rect centre.
+        let tuning = clarion.stage_manager_ui.tuning();
+        let cos = card.angle.cos();
+        let dx = card.geometry.size.w / 2.;
+        card.geometry.loc
+            + Point::from((
+                dx * cos,
+                card.geometry.size.h / 2. + dx * card.angle.sin() * tuning.shear,
+            ))
+    };
+    f.clarion().stage_manager_ui.update_config(false);
+    center
+}
+
+#[test]
+fn a_hidden_window_leaves_an_empty_slot_in_the_rail_card() {
+    let at = |image: &[u8], point: Point<f64, Logical>| {
+        let offset = (point.y.round() as usize * 1280 + point.x.round() as usize) * 4;
+        image[offset..offset + 4].to_vec()
+    };
+    let is_red = |px: &[u8]| px[0] > 200 && px[1] < 50 && px[2] < 50;
+
+    // The fixture paints windows red; a normal card shows that content.
+    let mut normal = setup_workspace_rail();
+    let output = normal.clarion_output(1);
+    let center = resting_source_card_center(&mut normal, &output);
+    let image = super::stage_render::pixels(&mut normal, crate::render_helpers::RenderTarget::Output);
+    assert!(
+        is_red(&at(&image, center)),
+        "the rail card previews the window: {:?}",
+        at(&image, center)
+    );
+
+    // A hide rule keeps the slot but the card texture must not carry the
+    // window: the rail renders card textures through the capture route.
+    let mut hidden = setup_workspace_rail_with(|config| {
+        config.window_rules.push(WindowRule {
+            block_out_from: Some(BlockOutFrom::hide(BlockOutTarget::ScreenCapture)),
+            ..Default::default()
+        });
+    });
+    let output = hidden.clarion_output(1);
+    let center = resting_source_card_center(&mut hidden, &output);
+    let image = super::stage_render::pixels(&mut hidden, crate::render_helpers::RenderTarget::Output);
+    assert!(
+        !is_red(&at(&image, center)),
+        "a hidden window must leave an empty slot instead of a preview: {:?}",
+        at(&image, center)
+    );
 }
