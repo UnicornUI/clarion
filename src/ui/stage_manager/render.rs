@@ -234,6 +234,9 @@ pub(super) struct CardTexture {
     pub(super) rendered_scale: Option<f64>,
     pub(super) rendered_members: Option<Vec<u64>>,
     pub(super) rendered_drop_target: Option<bool>,
+    /// Baked corner radius of the last render. A collect flight animates it as
+    /// its texture switches to card scale, so it is part of the cache key.
+    pub(super) rendered_radius: Option<f64>,
 }
 
 impl StageManagerUi {
@@ -388,7 +391,8 @@ impl StageManagerUi {
                 || texture.rendered_size != Some(slot)
                 || texture.rendered_scale != Some(output_scale)
                 || texture.rendered_members.as_deref() != Some(card.members.as_slice())
-                || texture.rendered_drop_target != Some(card.drop_target);
+                || texture.rendered_drop_target != Some(card.drop_target)
+                || texture.rendered_radius != Some(card.texture_radius);
             let periodic = plan.refresh_textures
                 && texture.rendered_at.is_none_or(|at| {
                     at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
@@ -408,7 +412,7 @@ impl StageManagerUi {
                     windows,
                     slot,
                     output_scale,
-                    self.tuning.radius,
+                    card.texture_radius,
                     card.drop_target,
                 );
                 if elements.is_empty() {
@@ -426,6 +430,7 @@ impl StageManagerUi {
                         texture.rendered_scale = Some(output_scale);
                         texture.rendered_members = Some(card.members.clone());
                         texture.rendered_drop_target = Some(card.drop_target);
+                        texture.rendered_radius = Some(card.texture_radius);
                         texture.commit.increment();
                     }
                     Err(error) => {
@@ -484,7 +489,8 @@ impl StageManagerUi {
                 || texture.rendered_size != Some(slot)
                 || texture.rendered_scale != Some(output_scale)
                 || texture.rendered_members.as_deref() != Some(card.members.as_slice())
-                || texture.rendered_drop_target != Some(card.drop_target);
+                || texture.rendered_drop_target != Some(card.drop_target)
+                || texture.rendered_radius != Some(card.texture_radius);
             let periodic = plan.refresh_textures
                 && texture.rendered_at.is_none_or(|at| {
                     at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
@@ -504,7 +510,7 @@ impl StageManagerUi {
                     windows,
                     slot,
                     output_scale,
-                    self.tuning.radius,
+                    card.texture_radius,
                     card.drop_target,
                 );
                 if elements.is_empty() {
@@ -524,6 +530,7 @@ impl StageManagerUi {
                         texture.rendered_scale = Some(output_scale);
                         texture.rendered_members = Some(card.members.clone());
                         texture.rendered_drop_target = Some(card.drop_target);
+                        texture.rendered_radius = Some(card.texture_radius);
                         texture.commit.increment();
                     }
                     Err(error) => {
@@ -689,6 +696,7 @@ impl StageManagerUi {
                 rendered_scale: None,
                 rendered_members: None,
                 rendered_drop_target: None,
+                rendered_radius: None,
             });
         }
     }

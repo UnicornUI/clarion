@@ -506,6 +506,12 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   `block-out-from` 的 `fill` 在卡片里是黑块、`hide` 是空槽（只有卡片槽位，不画窗口内容），
   缓存纹理不会把被挡的实时内容带进截图。`RenderSnapshot` 对 `should_hide` 返回无纹理，
   调用方保持槽位但不画内容。
+  收纳飞行缩到卡片内容的 `WORKSPACE_CARD_TEXTURE_SCALE`（1.5 倍）以内时，飞行卡的离屏纹理
+  从窗口尺寸切到“内容 × 1.5”，并把烘进纹理的圆角半径按 `目标半径 × 纹理宽 / 几何宽` 逐帧
+  反算，从切换时的有效半径平滑过渡到 `tuning.radius`；`texture_radius` 进纹理缓存键
+  （`rendered_radius`），按 1px 步进取值，避免每帧重渲。这样交接帧的圆角已经等于卡片自身
+  的 16px，不会再在左下角“翻一下”，同时最后一段内容更清晰。不要退回“窗口尺寸纹理直接换卡”
+  的硬切。
   过渡可以被“点回来源卡”打断：`stage_manager_workspace_click` 在 `stage_pending_swap` /
   `workspace_swap_output` 期间先用 `swap_workspace_at` 命中卡片（包含尚未 `interactive` 的
   接收卡），命中 `pending.target`、`swap source` 或 `origin` 时取消或反向，其它卡片仍吞掉点击。

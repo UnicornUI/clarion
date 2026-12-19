@@ -79,6 +79,12 @@ const WORKSPACE_PLATE_SETTLE_END: f64 = 0.94;
 /// transparent, so the trail reads as roughly the card's plate opacity.
 const WORKSPACE_PLATE_ALPHA: f64 = 0.8;
 
+/// Multiple of the rail card content at which a collect flight switches its
+/// offscreen texture from window size to card scale. From there the baked
+/// corner radius is animated so the corners reach the card's radius exactly at
+/// the handoff instead of snapping in the swap frame.
+const WORKSPACE_CARD_TEXTURE_SCALE: f64 = 1.5;
+
 /// The window-content rect inside a rail card slot, matching the offscreen card
 /// texture's letterbox fit. Flights use it as their endpoint so the window ends
 /// exactly where the card draws its content instead of at the card outline.
@@ -205,6 +211,10 @@ pub(crate) struct StageRailCard {
     /// A plate layer trailing behind the focused window during a collect
     /// flight. Plates sort behind the front card and ahead of the rail.
     pub(crate) plate: bool,
+    /// Corner radius baked into the offscreen texture. Rail cards use the
+    /// tuning radius; a collect flight animates it while its texture switches
+    /// to card scale so the corners match at the handoff.
+    pub(crate) texture_radius: f64,
 }
 
 /// Owned, per-frame description of the rail for one output.
@@ -1342,6 +1352,7 @@ impl StageManagerUi {
                 drop_target: state.drop_target == Some(id),
                 interactive: true,
                 plate: false,
+                texture_radius: self.tuning.radius,
             });
         }
         if allow_entries
@@ -1558,6 +1569,7 @@ impl StageManagerUi {
                         drop_target: false,
                         interactive: false,
                         plate: false,
+                        texture_radius: self.tuning.radius,
                     });
                     if !flight.members.is_empty() {
                         let fade = ((1. - t) / 0.2).clamp(0., 1.);
@@ -1588,13 +1600,53 @@ impl StageManagerUi {
                         t,
                     )
                 };
-                let texture_size = if flight.from.size.w * flight.from.size.h
+                let mut texture_size = if flight.from.size.w * flight.from.size.h
                     >= flight.to.size.w * flight.to.size.h
                 {
                     flight.from.size
                 } else {
                     flight.to.size
                 };
+                let mut texture_radius = self.tuning.radius;
+                if !flight.incoming {
+                    // Near the card, switch to a card-scale texture and animate
+                    // the baked radius: the window corners start at whatever
+                    // the window-size texture produced and round out to the
+                    // card's radius by the handoff, so the swap frame no longer
+                    // flips the corners.
+                    if let Some(card) = cards
+                        .iter()
+                        .find(|card| card.workspace == flight.workspace)
+                    {
+                        let content = card_content_rect(
+                            Rectangle::from_size(card.geometry.size),
+                            flight.from.size,
+                        );
+                        if content.size.w >= 1. && content.size.h >= 1. {
+                            let scale = geometry.size.w / content.size.w;
+                            if scale <= WORKSPACE_CARD_TEXTURE_SCALE {
+                                let fit =
+                                    (content.size.w / flight.from.size.w).clamp(0.01, 1.);
+                                let start = self.tuning.radius
+                                    * WORKSPACE_CARD_TEXTURE_SCALE
+                                    * fit;
+                                let progress = ((WORKSPACE_CARD_TEXTURE_SCALE - scale)
+                                    / (WORKSPACE_CARD_TEXTURE_SCALE - 1.))
+                                    .clamp(0., 1.);
+                                let progress = progress * progress * (3. - 2. * progress);
+                                let target =
+                                    start + (self.tuning.radius - start) * progress;
+                                texture_size =
+                                    content.size.upscale(WORKSPACE_CARD_TEXTURE_SCALE);
+                                // Whole-pixel steps keep the texture from being
+                                // re-rendered for sub-pixel radius changes on
+                                // every flight frame.
+                                texture_radius =
+                                    (target * texture_size.w / geometry.size.w).round().max(0.5);
+                            }
+                        }
+                    }
+                }
                 cards.push(StageRailCard {
                     core_id: flight.core_id,
                     workspace: None,
@@ -1607,6 +1659,7 @@ impl StageManagerUi {
                     drop_target: false,
                     interactive: false,
                     plate: false,
+                    texture_radius,
                 });
                 if flight.incoming {
                     continue;
@@ -1677,6 +1730,7 @@ impl StageManagerUi {
                         drop_target: false,
                         interactive: false,
                         plate: true,
+                        texture_radius: self.tuning.radius,
                     });
                 }
             }

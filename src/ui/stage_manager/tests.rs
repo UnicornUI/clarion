@@ -339,6 +339,7 @@ fn a_hover_leaving_mid_flip_keeps_the_velocity() {
             drop_target: false,
             interactive: true,
             plate: false,
+            texture_radius: 16.,
         });
     }
 

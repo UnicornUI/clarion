@@ -946,6 +946,47 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     );
     assert!(plate.members.is_empty(), "plates do not carry window textures");
 
+    // The flight texture switches to card scale before the handoff and its
+    // baked radius rounds out to exactly the card's radius, so the swap frame
+    // does not flip the corners.
+    let (flight_texture, flight_baked_radius, effective_radius, card_radius) = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is in the rail");
+        let flight = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace.is_none() && !card.plate)
+            .expect("the focused window still flies");
+        let content = crate::ui::stage_manager::card_content_rect(
+            card.geometry,
+            source_focus_rect.size,
+        );
+        (
+            flight.texture_size,
+            flight.texture_radius,
+            flight.texture_radius * content.size.w / flight.texture_size.w,
+            clarion.stage_manager_ui.tuning().radius,
+        )
+    };
+    assert!(
+        flight_texture.w <= 200.,
+        "the flight texture switched to card scale: {flight_texture:?}"
+    );
+    assert!(
+        (effective_radius - card_radius).abs() <= 1.5,
+        "the flying corners already match the card: {effective_radius} vs {card_radius}"
+    );
+    assert!(flight_baked_radius >= card_radius);
+
     // The outgoing window has just flown into this slot; the receiving card
     // and its icon row are already complete at the handoff.
     f.clarion()
