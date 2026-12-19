@@ -490,12 +490,14 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   窗口就是卡片内容，卡片不会先于窗口出现。图标行**挂在飞行窗口上**：收纳时图标行用
   `outgoing_pose` 跟随窗口移动，并在飞行前 30%（`WORKSPACE_ICON_APPEAR_SHARE`）内淡入，
   交接时已经完整，交接后固定在卡片槽位；它整体内缩（`pad = clamp(卡片宽 * 6%, 4..10)`，
-  超宽时压缩 step），不会再贴屏幕左缘。多窗口 workspace 收纳时还会额外计划一张
-  `plates_only` 的飞行卡（`WORKSPACE_PLATES_KEY` 纹理命名空间）：复用卡片的 stack plate
-  布局、只画 plate 不画窗口内容，按 S→pose 映射跟随飞行窗口，初始用
-  `WORKSPACE_PLATE_SPREAD`（1.15）把 plate 间距放大，随飞行收敛到 1，交接时与卡片自身
-  plate 完全重合；alpha 0.5，前 15% 淡入。排序 rank 是飞行窗口 0 → plates 1 →
-  workspace 卡 2，虚拟卡片始终在窗口后面。
+  超宽时压缩 step），不会再贴屏幕左缘。
+  多窗口 workspace 收纳时飞的是**整张卡片**（`WORKSPACE_COMPOSITE_KEY` 纹理命名空间）：
+  飞行的卡 `members`/`front` 直接取接收卡（focused 窗口是前层，其余成员是身后的 stack
+  plate），起始矩形 `card_aspect_rect(窗口矩形, 卡片槽位)` 是最小的、内容正好等于窗口的
+  卡片宽高比矩形（`texture_size` 取该矩形，半径与单窗口飞行一致），几何用同一个
+  `outgoing_pose` 收到卡片槽位。于是层叠在收束过程中就存在、offset 随卡片一起缩小，落地时
+  与接收卡完全重合；不要再加“飞行窗口 + 到点才形成的卡片”或独立的 plates-only 图层。
+  排序 rank 是飞行卡 0 → workspace 卡 1。
   接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
   `workspace_swap` 期间冻结周期纹理刷新，落地后每次只允许一张卡片做周期重绘（每帧一次的
   预算），避免所有卡片同时过期造成落地卡顿。形成期间跳过该卡的 card-entry 动画。

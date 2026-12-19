@@ -38,12 +38,10 @@ pub use rail::StageRailTuning;
 pub(crate) use render::StageRailRenderElement;
 
 const WORKSPACE_CARD_KEY: u64 = 1 << 63;
-/// Texture-key namespace for the plates-only copy that follows an outgoing
-/// flight behind the flying window.
-const WORKSPACE_PLATES_KEY: u64 = 1 << 62;
-/// How much farther apart the virtual stack cards start when a window is
-/// collected; they converge to the card's own plate offsets as it lands.
-const WORKSPACE_PLATE_SPREAD: f64 = 1.15;
+/// Texture-key namespace for the composite that a grouped workspace uses
+/// during a flight. It is the whole card (focused window plus the plates
+/// behind it), so it must not share a cached texture with the rail card.
+const WORKSPACE_COMPOSITE_KEY: u64 = 1 << 62;
 /// The outgoing flight moves slowly while shrinking to this fraction of the
 /// rail card; the last 20% of the size change then gets the fast approach.
 const WORKSPACE_FLIGHT_PHASE: f64 = 0.7;
@@ -84,6 +82,32 @@ pub(crate) fn card_content_rect(
     )
 }
 
+/// The smallest card-shaped rect that shows `window` as its content: the
+/// offscreen card texture renders the front window at exactly the content
+/// rect of this rect. A grouped card flies from here, so the flight starts as
+/// the focused window (its content fills this rect) and shrinks onto the rail
+/// slot, taking the plates behind it along instead of forming them at the end.
+fn card_aspect_rect(
+    window: Rectangle<f64, Logical>,
+    slot: Size<f64, Logical>,
+) -> Rectangle<f64, Logical> {
+    if slot.w < 1. || slot.h < 1. || window.size.w < 1. || window.size.h < 1. {
+        return window;
+    }
+    let fit = (slot.w / window.size.w)
+        .min(slot.h / window.size.h)
+        .max(0.01);
+    let size = Size::from((slot.w / fit, slot.h / fit));
+    Rectangle::new(
+        window.loc
+            + Point::from((
+                (window.size.w - size.w) / 2.,
+                (window.size.h - size.h) / 2.,
+            )),
+        size,
+    )
+}
+
 fn workspace_card_key(id: u64) -> u64 {
     WORKSPACE_CARD_KEY | id
 }
@@ -116,9 +140,6 @@ pub(crate) struct StageRailCard {
     /// A window drag is currently over this workspace card.
     pub(crate) drop_target: bool,
     pub(crate) interactive: bool,
-    /// Render only the stack plates (no window content). Used by the
-    /// plates-only copy that trails an outgoing flight.
-    pub(crate) plates_only: bool,
 }
 
 /// Owned, per-frame description of the rail for one output.
@@ -126,8 +147,8 @@ pub(crate) struct StageRailCard {
 pub(crate) struct StageRailPlan {
     pub(crate) alpha: f32,
     pub(crate) cards: Vec<StageRailCard>,
-    /// Screen-space icon rows. They are never attached to a flying card: a
-    /// workspace swap only fades them at their rail slots.
+    /// Screen-space icon rows. During an outgoing flight the row rides the
+    /// flying card's pose; otherwise it sits in the rail slot.
     pub(crate) icon_cards: Vec<StageRailIconCard>,
     /// Whether the periodic offscreen refresh may run this frame. Scrolling
     /// and reveal animations reuse the cached card textures; forcing a
@@ -1082,7 +1103,6 @@ impl StageManagerUi {
                 alpha,
                 drop_target: state.drop_target == Some(id),
                 interactive: true,
-                plates_only: false,
             });
         }
         if allow_entries
@@ -1169,10 +1189,10 @@ impl StageManagerUi {
                         .iter()
                         .find(|flight| flight.workspace == Some(workspace) && !flight.incoming);
                     if let Some(flight) = outgoing {
-                        // The flying window itself becomes this card. Keep the
-                        // card hidden until the window is at the card's content
-                        // rect, then swap in the same frame; the icon row starts
-                        // its own short fade from that point.
+                        // The flight is already this card (the focused window
+                        // as its front, the companions as plates), so keep the
+                        // rail copy hidden and swap it in on the handoff frame
+                        // where both are at the same rect.
                         let landed = flight_landed(flight, t, swap.linear_progress());
                         card.alpha = if landed { 1. } else { 0. };
                     } else {
@@ -1250,16 +1270,27 @@ impl StageManagerUi {
                     if flight_landed(flight, t, linear_t) {
                         (card.geometry, card.angle, 1.)
                     } else {
-                        // The row rides the window and fades in during the
-                        // approach, so it lands with the card instead of
-                        // appearing at the slot.
-                        let (pose, angle) = outgoing_pose(
-                            flight.from,
-                            flight.to,
-                            flight.from_angle,
-                            flight.to_angle,
-                            t,
-                        );
+                        // The row rides the flying card and fades in during
+                        // the approach, so it lands with the card instead of
+                        // appearing at the slot. A grouped card is flown as a
+                        // whole, so the row follows that same pose.
+                        let (pose, angle) = if card.members.len() > 1 {
+                            outgoing_pose(
+                                card_aspect_rect(flight.from, card.texture_size),
+                                card.geometry,
+                                flight.from_angle,
+                                flight.to_angle,
+                                t,
+                            )
+                        } else {
+                            outgoing_pose(
+                                flight.from,
+                                flight.to,
+                                flight.from_angle,
+                                flight.to_angle,
+                                t,
+                            )
+                        };
                         let appear = (linear_t / WORKSPACE_ICON_APPEAR_SHARE).clamp(0., 1.);
                         let alpha = (appear * appear * (3. - 2. * appear)) as f32;
                         (pose, angle, alpha)
@@ -1279,6 +1310,40 @@ impl StageManagerUi {
                 if landed {
                     // The receiving card now draws the same content at the
                     // same rect; keeping the flight card would duplicate it.
+                    continue;
+                }
+                let receiving = cards
+                    .iter()
+                    .find(|card| card.workspace == flight.workspace)
+                    .cloned();
+                // A grouped workspace flies its whole card: the focused window
+                // is the front, the companion windows are the plates behind
+                // it, and the same layout the rail draws is scaled from the
+                // window rect onto the slot. The stack therefore already
+                // exists during the approach and the handoff swaps in an
+                // identical texture instead of forming a card at the end.
+                let grouped = receiving.filter(|card| !flight.incoming && card.members.len() > 1);
+                if let Some(card) = grouped {
+                    let start = card_aspect_rect(flight.from, card.texture_size);
+                    let (geometry, angle) = outgoing_pose(
+                        start,
+                        card.geometry,
+                        flight.from_angle,
+                        flight.to_angle,
+                        t,
+                    );
+                    cards.push(StageRailCard {
+                        core_id: flight.core_id | WORKSPACE_COMPOSITE_KEY,
+                        workspace: None,
+                        members: card.members,
+                        front: card.front,
+                        texture_size: start.size,
+                        geometry,
+                        angle,
+                        alpha: 1.,
+                        drop_target: false,
+                        interactive: false,
+                    });
                     continue;
                 }
                 let (geometry, angle) = if flight.incoming {
@@ -1310,53 +1375,6 @@ impl StageManagerUi {
                     alpha: 1.,
                     drop_target: false,
                     interactive: false,
-                    plates_only: false,
-                });
-
-                // A multi-window workspace keeps its companion windows behind
-                // the flying one: a plates-only copy of the receiving card
-                // trails the window, its cards converging onto the card's own
-                // stack offsets as the window shrinks.
-                let Some(card) = cards
-                    .iter()
-                    .find(|card| card.workspace == flight.workspace)
-                    .cloned()
-                else {
-                    continue;
-                };
-                if flight.incoming || card.members.len() < 2 {
-                    continue;
-                }
-                let slot = card.geometry;
-                let front =
-                    card_content_rect(Rectangle::from_size(slot.size), flight.from.size);
-                let pose = geometry;
-                let sx = pose.size.w / front.size.w.max(1.);
-                let sy = pose.size.h / front.size.h.max(1.);
-                let spread = 1. + (WORKSPACE_PLATE_SPREAD - 1.) * (1. - t);
-                let mut mapped = Rectangle::new(
-                    Point::from((pose.loc.x - front.loc.x * sx, pose.loc.y - front.loc.y * sy)),
-                    Size::from((slot.size.w * sx, slot.size.h * sy)),
-                );
-                let center = pose.loc + Point::from((pose.size.w / 2., pose.size.h / 2.));
-                mapped = Rectangle::new(
-                    center + (mapped.loc - center).upscale(spread),
-                    mapped.size.upscale(spread),
-                );
-                let appear = (linear_t / 0.15).clamp(0., 1.);
-                let appear = (appear * appear * (3. - 2. * appear)) as f32;
-                cards.push(StageRailCard {
-                    core_id: flight.core_id | WORKSPACE_PLATES_KEY,
-                    workspace: None,
-                    members: card.members.clone(),
-                    front: card.front,
-                    texture_size: slot.size,
-                    geometry: mapped,
-                    angle,
-                    alpha: 0.5 * appear,
-                    drop_target: false,
-                    interactive: false,
-                    plates_only: true,
                 });
             }
         } else {
@@ -1377,15 +1395,7 @@ impl StageManagerUi {
         // group the established vertical order is unchanged. This runs after
         // the flight cards are appended above.
         cards.sort_by(|a, b| {
-            let rank = |card: &StageRailCard| {
-                if card.workspace.is_some() {
-                    2
-                } else if card.plates_only {
-                    1
-                } else {
-                    0
-                }
-            };
+            let rank = |card: &StageRailCard| if card.workspace.is_some() { 1 } else { 0 };
             rank(a)
                 .cmp(&rank(b))
                 .then_with(|| a.geometry.loc.y.total_cmp(&b.geometry.loc.y))

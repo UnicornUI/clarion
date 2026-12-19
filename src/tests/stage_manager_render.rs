@@ -1,5 +1,5 @@
 use clarion_config::{Config, Workspace, WorkspaceName};
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, Rectangle};
 
 use super::client::ClientId;
 use super::Fixture;
@@ -157,7 +157,7 @@ fn workspace_rail_lists_a_workspace_and_clicking_it_switches() {
         (
             plan.cards
                 .iter()
-                .filter(|card| card.workspace.is_none() && !card.interactive && !card.plates_only)
+                .filter(|card| card.workspace.is_none() && !card.interactive)
                 .count(),
             !plan
                 .cards
@@ -288,7 +288,7 @@ fn an_empty_workspace_still_flies_the_target_windows_in() {
             )
             .cards
             .iter()
-            .filter(|card| card.workspace.is_none() && !card.interactive && !card.plates_only)
+            .filter(|card| card.workspace.is_none() && !card.interactive)
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -410,7 +410,7 @@ fn a_workspace_switch_only_flies_the_focused_window() {
             )
             .cards
             .iter()
-            .filter(|card| card.workspace.is_none() && !card.interactive && !card.plates_only)
+            .filter(|card| card.workspace.is_none() && !card.interactive)
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -691,12 +691,11 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             .is_empty(),
         "the target workspace is empty"
     );
-    let source_focus = f
+    let (source_focus, source_focus_rect) = f
         .clarion()
         .layout
         .stage_manager_focused_window_rect(&output, source)
-        .expect("the source keeps a focused window")
-        .0;
+        .expect("the source keeps a focused window");
     assert_eq!(
         f.clarion()
             .layout
@@ -753,12 +752,21 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             )
             .cards
             .iter()
-            .filter(|card| card.workspace.is_none() && !card.interactive && !card.plates_only)
+            .filter(|card| card.workspace.is_none() && !card.interactive)
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(flights.len(), 1, "only the outgoing focused window flies");
-    assert_eq!(flights[0].members.first(), Some(&source_focus));
+    assert_eq!(flights.len(), 1, "only the outgoing workspace flies");
+    assert_eq!(
+        flights[0].front,
+        Some(source_focus),
+        "the focused window is the front of the flying card"
+    );
+    assert_eq!(
+        flights[0].members.len(),
+        2,
+        "the companion window stays with the card instead of being left behind"
+    );
 
     // Before the handoff the receiving card stays invisible: the flying
     // window is the only copy of the content on screen.
@@ -809,33 +817,63 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         "the icon row rides the flying window instead of waiting in its slot"
     );
 
-    // The companion window trails the flight as a semi-transparent plate stack.
-    let (plate_alpha, plate_height, plate_behind_flight) = {
+    // The flight is already the whole card: the window is its front and the
+    // companion window the plate behind it, at the card's own layout. The
+    // flight starts as the focused window (its content fills the texture) and
+    // shrinks onto the slot, so the stack converges instead of forming late.
+    let flying_card = {
         let clarion = f.clarion();
         let plan = clarion.stage_manager_ui.plan(
             &output,
             &clarion.layout,
             clarion.config.borrow().animations.off,
         );
-        let plate_index = plan
-            .cards
+        plan.cards
             .iter()
-            .position(|card| card.plates_only)
-            .expect("the companion window trails the flight");
-        let flight_index = plan
-            .cards
-            .iter()
-            .position(|card| card.workspace.is_none() && !card.plates_only)
-            .expect("the focused window flies");
-        let plate = &plan.cards[plate_index];
-        (plate.alpha, plate.geometry.size.h, plate_index > flight_index)
+            .find(|card| card.workspace.is_none() && !card.interactive)
+            .expect("the grouped workspace flies as one card")
+            .clone()
     };
-    assert!(plate_alpha > 0. && plate_alpha <= 0.5);
-    assert!(
-        plate_height > slot_height,
-        "the virtual cards start larger and converge onto the card"
+    assert_eq!(flying_card.members.len(), 2);
+    assert_eq!(flying_card.front, Some(source_focus));
+    let start_window = crate::ui::stage_manager::card_content_rect(
+        Rectangle::from_size(flying_card.texture_size),
+        source_focus_rect.size,
     );
-    assert!(plate_behind_flight, "the plates stay behind the window");
+    assert!(
+        (start_window.size.w - source_focus_rect.size.w).abs() <= 0.5
+            && (start_window.size.h - source_focus_rect.size.h).abs() <= 0.5,
+        "the card texture starts at the window: content {:?} window {:?}",
+        start_window.size,
+        source_focus_rect.size
+    );
+    let card_aspect = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is in the rail");
+        card.texture_size.w / card.texture_size.h
+    };
+    let flight_aspect = flying_card.texture_size.w / flying_card.texture_size.h;
+    assert!(
+        (flight_aspect - card_aspect).abs() < 1e-6,
+        "the flying card keeps the rail card's aspect: {flight_aspect} vs {card_aspect}"
+    );
+    assert!(
+        (riding_icon_height - flying_card.geometry.size.h).abs() < 0.5,
+        "the icon row rides the flying card, not the window content"
+    );
+    assert!(
+        flying_card.geometry.size.h > slot_height,
+        "the card starts at window size and converges onto the slot"
+    );
 
     // The outgoing window has just flown into this slot; the receiving card
     // and its icon row are already complete at the handoff.

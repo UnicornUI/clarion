@@ -424,6 +424,34 @@ fn card_content_rect_letterboxes_the_window_inside_the_card() {
 }
 
 #[test]
+fn a_grouped_flight_starts_as_the_window_and_keeps_the_card_aspect() {
+    let slot = size(160., 100.);
+    let window = Rectangle::new(Point::from((100., 200.)), size(1920., 1080.));
+
+    let start = card_aspect_rect(window, slot);
+    // The rect has the card's aspect and is centred on the window, so the
+    // card texture's content fit is the window itself.
+    assert!((start.size.w / start.size.h - slot.w / slot.h).abs() < 1e-9);
+    assert!((start.loc.x - (100. - (start.size.w - 1920.) / 2.)).abs() < 0.01);
+    assert!((start.loc.y - (200. - (start.size.h - 1080.) / 2.)).abs() < 0.01);
+    let content = card_content_rect(Rectangle::from_size(start.size), window.size);
+    assert!((content.size.w - 1920.).abs() < 0.01, "{content:?}");
+    assert!((content.size.h - 1080.).abs() < 0.01, "{content:?}");
+
+    // Tall cards grow the start rect vertically instead.
+    let tall = card_aspect_rect(window, size(100., 160.));
+    assert!((tall.size.w - 1920.).abs() < 0.01, "{tall:?}");
+    assert!((tall.size.h - 1920. / 0.625).abs() < 0.01, "{tall:?}");
+
+    // Degenerate input never divides by zero.
+    assert_eq!(
+        card_aspect_rect(window, size(0., 0.)),
+        window,
+        "an invalid slot keeps the window rect"
+    );
+}
+
+#[test]
 fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
     let flight = WorkspaceFlight {
         core_id: 1,
