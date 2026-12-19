@@ -726,6 +726,8 @@ impl smithay::backend::renderer::element::RenderElement<NativeRenderer> for Mesh
             vertices,
             self.texture_scale,
             self.alpha,
+            self.corner_plane,
+            self.corner_radius,
         )
     }
 

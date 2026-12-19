@@ -400,6 +400,8 @@ pub struct MeshPushConstants {
     pub tex_scale: [f32; 2],
     pub alpha: f32,
     pub y_inverted: f32,
+    pub quad_size: [f32; 2],
+    pub corner_radius: f32,
 }
 
 impl Default for MeshPushConstants {
@@ -411,6 +413,8 @@ impl Default for MeshPushConstants {
             tex_scale: [1.0, 1.0],
             alpha: 1.0,
             y_inverted: 0.0,
+            quad_size: [0.0, 0.0],
+            corner_radius: 0.0,
         }
     }
 }

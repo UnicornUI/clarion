@@ -5,6 +5,8 @@ layout(push_constant) uniform MeshPushConstants {
     vec2 tex_scale;
     float alpha;
     float y_inverted;
+    vec2 quad_size;
+    float corner_radius;
 } pc;
 
 layout(location = 0) in vec2 in_position;
@@ -12,6 +14,7 @@ layout(location = 1) in vec2 in_uv;
 
 layout(location = 0) out vec2 out_uv;
 layout(location = 1) out float out_alpha;
+layout(location = 2) out vec2 out_pos;
 
 void main() {
     vec2 uv = in_uv * pc.tex_scale;
@@ -20,5 +23,6 @@ void main() {
     }
     out_uv = uv;
     out_alpha = pc.alpha;
+    out_pos = in_position;
     gl_Position = pc.matrix * vec4(in_position, 0.0, 1.0);
 }

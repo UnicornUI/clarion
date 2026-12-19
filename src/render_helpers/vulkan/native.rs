@@ -3425,6 +3425,8 @@ impl NativeFrame<'_> {
         vertices: Vec<MeshGpuVertex>,
         tex_scale: [f32; 2],
         alpha: f32,
+        quad_size: [f32; 2],
+        corner_radius: f32,
     ) -> Result<(), NativeError> {
         if dst.size.is_empty() || damage.is_empty() || vertices.is_empty() {
             return Ok(());
@@ -3446,6 +3448,8 @@ impl NativeFrame<'_> {
             tex_scale,
             alpha,
             y_inverted: if texture.y_inverted { 1. } else { 0. },
+            quad_size,
+            corner_radius,
         };
         if bytemuck::cast_slice::<_, f32>(std::slice::from_ref(&pc))
             .iter()
