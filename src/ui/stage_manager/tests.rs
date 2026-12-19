@@ -398,3 +398,54 @@ fn a_custom_tuning_changes_the_rail_without_touching_the_state_machine() {
     assert!((gap(&default, &tuning()) - tuning().gap).abs() < 0.01);
     assert!((gap(&tuned, &custom) - 40.).abs() < 0.01);
 }
+
+#[test]
+fn card_content_rect_letterboxes_the_window_inside_the_card() {
+    let card = Rectangle::new(Point::from((10., 20.)), size(160., 100.));
+
+    // Wider than the card: the width fills, the height is centred.
+    let wide = card_content_rect(card, size(1920., 1080.));
+    assert!((wide.size.w - 160.).abs() < 0.01, "{wide:?}");
+    assert!((wide.size.h - 90.).abs() < 0.01, "{wide:?}");
+    assert!((wide.loc.x - 10.).abs() < 0.01, "{wide:?}");
+    assert!((wide.loc.y - 25.).abs() < 0.01, "{wide:?}");
+
+    // Taller than the card: the height fills, the width is centred.
+    let tall = card_content_rect(card, size(1080., 1920.));
+    assert!((tall.size.h - 100.).abs() < 0.01, "{tall:?}");
+    assert!((tall.size.w - 56.25).abs() < 0.01, "{tall:?}");
+    assert!(
+        (tall.loc.x - (10. + (160. - 56.25) / 2.)).abs() < 0.01,
+        "{tall:?}"
+    );
+
+    // Degenerate sizes keep the card outline so callers never divide by zero.
+    assert_eq!(card_content_rect(card, size(0., 0.)), card);
+}
+
+#[test]
+fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
+    let flight = WorkspaceFlight {
+        core_id: 1,
+        from: Rectangle::new(Point::from((100., 100.)), size(1000., 600.)),
+        to: Rectangle::new(Point::from((20., 240.)), size(20., 16.)),
+        from_angle: 0.,
+        to_angle: -0.6,
+        incoming: false,
+        workspace: Some(1),
+    };
+
+    // Early in the flight the pose is still far from the card.
+    assert!(!flight_landed(&flight, 0.9, 0.9));
+    // The pose-exact check accepts the final frame even if the curve lags.
+    assert!(flight_landed(&flight, 1., 0.9));
+    // The linear guard snaps the last few frames so the card never shows first.
+    assert!(flight_landed(&flight, 0.98, WORKSPACE_LANDING_HANDOFF));
+
+    // An incoming flight lands on the stage, never on a rail card.
+    let incoming = WorkspaceFlight {
+        incoming: true,
+        ..flight
+    };
+    assert!(!flight_landed(&incoming, 1., 1.));
+}

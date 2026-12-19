@@ -482,19 +482,21 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   （`finish_incoming_stage_switch`），飞行继续。目标 workspace 为空时只飞 outgoing focused
   window（`Outgoing`），当前 workspace 的非 focused 窗口先淡出。这样每次切换只产生一张飞行纹理，
   与窗口数无关，而且飞入不会等待旧窗口淡出。目标 workspace 的
-  其他窗口在 focused 窗口落地后淡入。接收卡在飞行的大部分时间保持 alpha 0，只在飞行
-  末尾的 `StageRailTuning.landing_ms`（默认 160ms）尾段形成：卡片从右侧
-  `WORKSPACE_LANDING_SLIDE`（18px）滑到槽位并淡入，图标行与卡片共用同一 alpha 一起
-  显现（不做逐图标 stagger）。尾段用 `Animation::linear_progress` 按墙钟时间计算，
-  避免被 flight curve 的 eased value 提前触发；飞行动画结束时卡片和图标已经是完整状态。
+  其他窗口在 focused 窗口落地后淡入。接收卡在飞行的大部分时间保持 alpha 0，并且飞行
+  **端点用卡片的内容矩形**而不是卡片外框（`card_content_rect`，与卡片纹理里窗口的
+  letterbox fit 相同），所以收纳的最后是窗口内容落在卡片内容的位置、恢复也从同一位置起飞。
+  末尾按**姿态**交接：`linear_progress >= WORKSPACE_LANDING_HANDOFF`（0.985，最后约 1–2 帧）
+  或姿态距目标 ≤1px 时，同一帧隐藏飞行卡、接收卡置 alpha 1，不做淡入、不做横向滑入——飞行的
+  窗口就是卡片内容，卡片不会先于窗口出现。图标行在交接时才开始自己的 `landing_ms`（默认
+  160ms）淡入，起始时刻按 `fly_ms * WORKSPACE_LANDING_HANDOFF` 预排
+  （`OutputState.landing_icon`），即使中间掉帧也会在下一次 `plan` 开始淡入，不会整行突然出现。
   接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
-  `workspace_swap` 期间冻结周期纹理刷新，避免尾段换纹理。形成期间跳过该卡的
-  card-entry 动画。
+  `workspace_swap` 期间冻结周期纹理刷新，落地后每次只允许一张卡片做周期重绘（每帧一次的
+  预算），避免所有卡片同时过期造成落地卡顿。形成期间跳过该卡的 card-entry 动画。
 
   飞行卡在 plan 中排在 workspace 卡之前，确保它始终盖在接收卡上方。飞行卡片的角度从舞台姿态过渡到静止
   rail 卡片的角度（返程反向），落点与随后绘制的卡片一致；
-  接收卡的图标行在落地尾段跟随飞行卡片几何移动，到位后再回到静止卡片；前段仍只在
-  卡片槽位淡入/淡出，不做逐图标移动。收纳以窗口自身 40%/50% 的
+  接收卡不再有独立横向滑入，图标行也不跟随飞行卡移动（交接后从槽位淡入）。收纳以窗口自身 40%/50% 的
   pivot（`FLIGHT_PIVOT_X/Y`，中间偏左）为锚点：前 70% 缓慢左移并收缩到卡片尺寸的
   120%（pivot 用 `progress^3`，不是静止），最后 30% 移动加速、尺寸变化变慢（只剩 20%）。
   pivot 走 `flight_pivot_path` 的二次贝塞尔弧线（法向 bow，最多 32px），不是直线；

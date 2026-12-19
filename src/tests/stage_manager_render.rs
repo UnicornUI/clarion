@@ -627,12 +627,13 @@ fn the_rail_card_forms_during_the_flight_tail() {
     };
     assert!(done.alpha > 0.99, "the card lands fully opaque");
     assert!(icon_alpha > 0.99, "the icon row lands fully visible");
+    // The card no longer has its own slide: it stays in its slot while the
+    // window flight is the only moving element.
     assert!(
-        tail.geometry.loc.x > final_x + 1.,
-        "the card slides left from the right into the slot: tail x={} final x={} tail alpha={}",
+        (tail.geometry.loc.x - final_x).abs() < 0.01,
+        "the card stays in its slot: tail x={} final x={}",
         tail.geometry.loc.x,
-        final_x,
-        tail.alpha
+        final_x
     );
 }
 
@@ -759,9 +760,32 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     assert_eq!(flights.len(), 1, "only the outgoing focused window flies");
     assert_eq!(flights[0].members.first(), Some(&source_focus));
 
+    // Before the handoff the receiving card stays invisible: the flying
+    // window is the only copy of the content on screen.
+    let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms * 9 / 10));
+    let hidden_alpha = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        plan.cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is in the rail")
+            .alpha
+    };
+    assert!(
+        hidden_alpha <= 0.01,
+        "the receiving card must not appear before the window reaches it"
+    );
+
     // The outgoing window has just flown into this slot; the receiving card
     // and its icon row are already complete at the handoff.
-    let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
     f.clarion()
         .clock
         .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms + 1));
@@ -790,9 +814,35 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         "the outgoing card must be visible at handoff"
     );
     assert!(
-        icon_alpha > 0.99,
-        "the outgoing icon row must be visible at handoff"
+        icon_alpha < 1.,
+        "the icon row starts its own fade at handoff instead of appearing with the card"
     );
+
+    // The icon row finishes its fade after the landing.
+    let landing_ms = f.clarion().stage_manager_ui.tuning().landing_ms;
+    f.clarion().clock.set_unadjusted(
+        now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms + landing_ms + 1),
+    );
+    f.clarion().advance_animations();
+    let icon_alpha = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is back in the rail");
+        plan.icon_cards
+            .iter()
+            .find(|icons| icons.members == card.members)
+            .expect("the receiving card keeps its icon row")
+            .alpha
+    };
+    assert!(icon_alpha > 0.99, "the icon row finishes fading in");
 
     f.clarion_complete_animations();
     f.clarion().update_render_elements(None);

@@ -5757,6 +5757,11 @@ impl Clarion {
                 let target_focus = self
                     .layout
                     .stage_manager_focused_window_rect(output, target);
+                // Flights target the window-content rect inside the card, not
+                // the card outline, so the window becomes the card content.
+                let incoming_card = target_focus.map_or(incoming_card, |(_, rect)| {
+                    crate::ui::stage_manager::card_content_rect(incoming_card, rect.size)
+                });
                 // Only one side animates: a non-empty target flies its focused
                 // window out of the rail, an empty target flies the outgoing
                 // focused window into it.
@@ -6022,6 +6027,9 @@ impl Clarion {
             .find(|card| card.workspace == Some(source.get()))
             .map(|card| (card.geometry, card.angle))
             .unwrap_or((incoming_card, incoming_angle));
+        let outgoing_card = outgoing_focus.as_ref().map_or(outgoing_card, |(_, rect)| {
+            crate::ui::stage_manager::card_content_rect(outgoing_card, rect.size)
+        });
         let mut hidden: Vec<u64> = outgoing_all.iter().map(|(id, _)| *id).collect();
         hidden.extend(incoming_all.iter().map(|(id, _)| *id));
         hidden.sort_unstable();

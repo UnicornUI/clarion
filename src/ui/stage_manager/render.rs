@@ -354,6 +354,10 @@ impl StageManagerUi {
         ctx: &mut RenderCtx<'_, GlesRenderer>,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
+        // At most one periodic texture refresh per frame. When a workspace
+        // flight ends, every card is older than the interval; refreshing them
+        // all in one frame is the hitch right after the landing.
+        let mut periodic_refresh_budget = plan.refresh_textures;
         for card in &plan.cards {
             let Some((area, vertices)) = card_mesh_area(card, self.tuning.shear) else {
                 continue;
@@ -367,15 +371,19 @@ impl StageManagerUi {
             else {
                 continue;
             };
-            let stale = texture.last_gles.is_none()
+            let structural = texture.last_gles.is_none()
                 || texture.rendered_size != Some(slot)
                 || texture.rendered_scale != Some(output_scale)
                 || texture.rendered_members.as_deref() != Some(card.members.as_slice())
-                || texture.rendered_drop_target != Some(card.drop_target)
-                || (plan.refresh_textures
-                    && texture.rendered_at.is_none_or(|at| {
-                        at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
-                    }));
+                || texture.rendered_drop_target != Some(card.drop_target);
+            let periodic = plan.refresh_textures
+                && texture.rendered_at.is_none_or(|at| {
+                    at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
+                });
+            let stale = structural || (periodic && periodic_refresh_budget);
+            if periodic && periodic_refresh_budget {
+                periodic_refresh_budget = false;
+            }
             if stale {
                 let elements = collect_card_elements(
                     ctx,
@@ -444,6 +452,7 @@ impl StageManagerUi {
         ctx: &mut RenderCtx<'_, NativeRenderer>,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
+        let mut periodic_refresh_budget = plan.refresh_textures;
         for card in &plan.cards {
             let Some((area, vertices)) = card_mesh_area(card, self.tuning.shear) else {
                 continue;
@@ -457,15 +466,19 @@ impl StageManagerUi {
             else {
                 continue;
             };
-            let stale = texture.last_native.is_none()
+            let structural = texture.last_native.is_none()
                 || texture.rendered_size != Some(slot)
                 || texture.rendered_scale != Some(output_scale)
                 || texture.rendered_members.as_deref() != Some(card.members.as_slice())
-                || texture.rendered_drop_target != Some(card.drop_target)
-                || (plan.refresh_textures
-                    && texture.rendered_at.is_none_or(|at| {
-                        at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
-                    }));
+                || texture.rendered_drop_target != Some(card.drop_target);
+            let periodic = plan.refresh_textures
+                && texture.rendered_at.is_none_or(|at| {
+                    at.elapsed().as_millis() as u64 >= self.tuning.texture_interval_ms
+                });
+            let stale = structural || (periodic && periodic_refresh_budget);
+            if periodic && periodic_refresh_budget {
+                periodic_refresh_budget = false;
+            }
             if stale {
                 let elements = collect_card_elements(
                     ctx,
