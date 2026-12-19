@@ -26,6 +26,9 @@ fn an_outgoing_flight_slows_then_accelerates_into_the_rail() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
+        returning: false,
+        members: Vec::new(),
+        texture_size: None,
     };
     let (start, _) = flight_pose(&flight, 0.);
     assert_eq!(start, flight.from);
@@ -84,6 +87,9 @@ fn an_outgoing_flight_shrinks_around_the_middle_left_pivot() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
+        returning: false,
+        members: Vec::new(),
+        texture_size: None,
     };
     let (pose, _) = flight_pose(&flight, 0.35);
     assert!(pose.size.w < flight.from.size.w);
@@ -117,6 +123,9 @@ fn an_incoming_flight_moves_fast_before_growing_on_arrival() {
         to_angle: 0.,
         incoming: true,
         workspace: None,
+        returning: false,
+        members: Vec::new(),
+        texture_size: None,
     };
     let (start, start_angle) = flight_pose(&flight, 0.);
     assert_eq!(start, flight.from);
@@ -295,6 +304,74 @@ fn a_drop_target_placeholder_has_an_accent_border() {
         .chunks_exact(4)
         .zip(plain.chunks_exact(4))
         .any(|(target, plain)| target[3] > plain[3].saturating_add(20)));
+}
+
+#[test]
+fn a_hover_leaving_mid_flip_keeps_the_velocity() {
+    let mut clock = Clock::default();
+    let mut ui = StageManagerUi::new(clock.clone());
+    ui.update_config(false);
+    let output = Output::new(
+        "test".to_owned(),
+        smithay::output::PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: smithay::output::Subpixel::Unknown,
+            make: "test".into(),
+            model: "test".into(),
+            serial_number: String::new(),
+        },
+    );
+    let rect = Rectangle::new(Point::from((100., 100.)), size(160., 100.));
+    {
+        let mut outputs = ui.outputs.borrow_mut();
+        let state = outputs
+            .entry(output.clone())
+            .or_insert_with(OutputState::new);
+        state.cards.push(StageRailCard {
+            core_id: 1,
+            workspace: Some(7),
+            members: Vec::new(),
+            front: None,
+            texture_size: rect.size,
+            geometry: rect,
+            angle: 0.,
+            alpha: 1.,
+            drop_target: false,
+            interactive: true,
+            plate: false,
+        });
+    }
+
+    let center = rect.loc + Point::from((rect.size.w / 2., rect.size.h / 2.));
+    assert!(ui.pointer_moved(&output, center));
+    let start = clock.now_unadjusted();
+    clock.set_unadjusted(start + Duration::from_millis(60));
+    let before = ui
+        .outputs
+        .borrow()
+        .get(&output)
+        .unwrap()
+        .hover_flips
+        .get(&1)
+        .unwrap()
+        .velocity();
+    assert!(before > 0., "the flip is still rising: {before}");
+
+    // Leaving the card mid-flip retargets to zero from the current value.
+    assert!(ui.pointer_moved(&output, Point::from((600., 600.))));
+    let after = ui
+        .outputs
+        .borrow()
+        .get(&output)
+        .unwrap()
+        .hover_flips
+        .get(&1)
+        .unwrap()
+        .velocity();
+    assert!(
+        (after - before).abs() < 1e-6,
+        "the reversal keeps the current velocity: {after} vs {before}"
+    );
 }
 
 #[test]
@@ -480,6 +557,46 @@ fn the_stack_layout_trails_the_plates_inside_the_card() {
 }
 
 #[test]
+fn a_return_flight_grows_back_without_the_collect_overshoot() {
+    let flight = WorkspaceFlight {
+        core_id: 1,
+        from: Rectangle::new(Point::from((20., 240.)), size(20., 16.)),
+        to: Rectangle::new(Point::from((100., 100.)), size(200., 100.)),
+        from_angle: -0.6,
+        to_angle: 0.,
+        incoming: false,
+        workspace: None,
+        returning: true,
+        members: Vec::new(),
+        texture_size: None,
+    };
+
+    let (start, start_angle) = return_pose(&flight, 0.);
+    assert_eq!(start, flight.from, "the return starts at the current pose");
+    assert!((start_angle - flight.from_angle).abs() < 1e-9);
+
+    let (end, end_angle) = return_pose(&flight, 1.);
+    assert_eq!(end, flight.to, "the return ends on the window");
+    assert!(end_angle.abs() < 1e-9);
+
+    let mut last = 0.;
+    for step in 0..=20 {
+        let (pose, _) = return_pose(&flight, step as f64 / 20.);
+        assert!(
+            pose.size.w >= last - 1e-9,
+            "the window only grows: {} then {}",
+            last,
+            pose.size.w
+        );
+        last = pose.size.w;
+    }
+    assert!(
+        last <= flight.to.size.w + 1e-6,
+        "a return never overshoots the window"
+    );
+}
+
+#[test]
 fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
     let flight = WorkspaceFlight {
         core_id: 1,
@@ -489,6 +606,9 @@ fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
         to_angle: -0.6,
         incoming: false,
         workspace: Some(1),
+        returning: false,
+        members: Vec::new(),
+        texture_size: None,
     };
 
     // Early in the flight the pose is still far from the card.

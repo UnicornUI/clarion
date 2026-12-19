@@ -506,6 +506,15 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   `block-out-from` 的 `fill` 在卡片里是黑块、`hide` 是空槽（只有卡片槽位，不画窗口内容），
   缓存纹理不会把被挡的实时内容带进截图。`RenderSnapshot` 对 `should_hide` 返回无纹理，
   调用方保持槽位但不画内容。
+  过渡可以被“点回来源卡”打断：`stage_manager_workspace_click` 在 `stage_pending_swap` /
+  `workspace_swap_output` 期间先用 `swap_workspace_at` 命中卡片（包含尚未 `interactive` 的
+  接收卡），命中 `pending.target`、`swap source` 或 `origin` 时取消或反向，其它卡片仍吞掉点击。
+  预淡出阶段直接取消 pending/fades；飞行中走 `reverse_workspace_swap`：把当前 pose 作为返回
+  起点，`return_pose` 单调插值回窗口或卡片 content（**不做 1.2 倍收集过冲**），`texture_size`
+  保持不变以复用原飞行纹理，图标行随返回飞行并在最后 20% 淡出；反向开始时布局只切一次，
+  落地后 `clear_stage_hidden` 并淡入其余窗口。
+  rail 的 reveal/hide、滚动、hover 翻转/放大统一用 `Animation::continuous_ease` 承接
+  `velocity()`（`ease_continuous`），中途改向时位置和速度都连续，不再“刹停再加速”。
   接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
   `workspace_swap` 期间冻结周期纹理刷新，落地后每次只允许一张卡片做周期重绘（每帧一次的
   预算），避免所有卡片同时过期造成落地卡顿。形成期间跳过该卡的 card-entry 动画。

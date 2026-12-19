@@ -256,6 +256,15 @@ struct WorkspaceFlight {
     incoming: bool,
     /// Outgoing flights follow their workspace card while the rail reflows.
     workspace: Option<u64>,
+    /// An interrupted flight on its way back to where it came from. Returns
+    /// interpolate monotonically (no collect overshoot) and end at the window
+    /// or card content rect instead of handing off to a rail card.
+    returning: bool,
+    /// The workspace members whose icon row rides a returning flight.
+    members: Vec<u64>,
+    /// Keep the interrupted flight's texture so the return does not render a
+    /// second offscreen card.
+    texture_size: Option<Size<f64, Logical>>,
 }
 
 fn lerp_rect(
@@ -381,11 +390,23 @@ fn flight_pose(flight: &WorkspaceFlight, t: f64) -> (Rectangle<f64, Logical>, f6
     )
 }
 
+/// Pose of an interrupted flight returning to where it came from. Unlike the
+/// collect path there is no 1.2x overshoot: the window grows or shrinks
+/// monotonically and settles at the destination with zero velocity.
+fn return_pose(flight: &WorkspaceFlight, t: f64) -> (Rectangle<f64, Logical>, f64) {
+    let t = t.clamp(0., 1.);
+    let ease = t * t * (3. - 2. * t);
+    (
+        lerp_rect(flight.from, flight.to, ease),
+        flight.from_angle + (flight.to_angle - flight.from_angle) * ease,
+    )
+}
+
 /// Whether an outgoing flight has reached the rail card: its window content is
 /// already at the card's content rect, so the flight can hand off to the card
 /// without the card appearing earlier.
 fn flight_landed(flight: &WorkspaceFlight, t: f64, linear_t: f64) -> bool {
-    if flight.incoming {
+    if flight.incoming || flight.returning {
         return false;
     }
     if linear_t >= WORKSPACE_LANDING_HANDOFF {
@@ -538,16 +559,19 @@ impl StageManagerUi {
         }
     }
 
-    fn ease(&self, from: f64, to: f64, duration_ms: u64) -> Option<Animation> {
+    /// Retarget an animation that may already be running. The current velocity
+    /// is carried into the new curve, so a reversal (hover sweeping across
+    /// cards, reveal changing direction) bends instead of stopping dead and
+    /// restarting.
+    fn ease_continuous(
+        &self,
+        from: f64,
+        to: f64,
+        duration_ms: u64,
+        velocity: f64,
+    ) -> Option<Animation> {
         (!self.instant && (from - to).abs() > f64::EPSILON).then(|| {
-            Animation::ease(
-                self.clock.clone(),
-                from,
-                to,
-                0.,
-                duration_ms,
-                Curve::MACOS_EASE_IN_EASE_OUT,
-            )
+            Animation::continuous_ease(self.clock.clone(), from, to, velocity, duration_ms)
         })
     }
 
@@ -601,8 +625,12 @@ impl StageManagerUi {
         };
         if state.target != target {
             state.target = target;
+            let velocity = state
+                .reveal_anim
+                .as_ref()
+                .map_or(0., Animation::velocity);
             state.reveal_anim = self
-                .ease(state.reveal, target, self.tuning.reveal_ms)
+                .ease_continuous(state.reveal, target, self.tuning.reveal_ms, velocity)
                 .or_else(|| {
                     // Animations disabled: snap.
                     state.reveal = target;
@@ -627,15 +655,18 @@ impl StageManagerUi {
                         .get(&previous)
                         .map(|anim| anim.clamped_value())
                         .unwrap_or(self.tuning.hover_turn);
+                    let velocity = state
+                        .hover_flips
+                        .get(&previous)
+                        .map_or(0., Animation::velocity);
                     state.hover_flips.insert(
                         previous,
-                        Animation::ease(
+                        Animation::continuous_ease(
                             self.clock.clone(),
                             from,
                             0.,
-                            0.,
+                            velocity,
                             self.tuning.hover_ms,
-                            Curve::MACOS_EASE_IN_EASE_OUT,
                         ),
                     );
                     let from_lift = state
@@ -643,15 +674,18 @@ impl StageManagerUi {
                         .get(&previous)
                         .map(|anim| anim.clamped_value())
                         .unwrap_or(1.);
+                    let velocity = state
+                        .hover_lifts
+                        .get(&previous)
+                        .map_or(0., Animation::velocity);
                     state.hover_lifts.insert(
                         previous,
-                        Animation::ease(
+                        Animation::continuous_ease(
                             self.clock.clone(),
                             from_lift,
                             0.,
-                            0.,
+                            velocity,
                             self.tuning.hover_ms,
-                            Curve::MACOS_EASE_IN_EASE_OUT,
                         ),
                     );
                 }
@@ -661,15 +695,18 @@ impl StageManagerUi {
                         .get(&hover)
                         .map(|anim| anim.clamped_value())
                         .unwrap_or(0.);
+                    let velocity = state
+                        .hover_flips
+                        .get(&hover)
+                        .map_or(0., Animation::velocity);
                     state.hover_flips.insert(
                         hover,
-                        Animation::ease(
+                        Animation::continuous_ease(
                             self.clock.clone(),
                             from,
                             self.tuning.hover_turn,
-                            0.,
+                            velocity,
                             self.tuning.hover_ms,
-                            Curve::MACOS_EASE_IN_EASE_OUT,
                         ),
                     );
                     let from_lift = state
@@ -677,15 +714,18 @@ impl StageManagerUi {
                         .get(&hover)
                         .map(|anim| anim.clamped_value())
                         .unwrap_or(0.);
+                    let velocity = state
+                        .hover_lifts
+                        .get(&hover)
+                        .map_or(0., Animation::velocity);
                     state.hover_lifts.insert(
                         hover,
-                        Animation::ease(
+                        Animation::continuous_ease(
                             self.clock.clone(),
                             from_lift,
                             1.,
-                            0.,
+                            velocity,
                             self.tuning.hover_ms,
-                            Curve::MACOS_EASE_IN_EASE_OUT,
                         ),
                     );
                 }
@@ -721,7 +761,16 @@ impl StageManagerUi {
                 state.hide_at = None;
                 if state.target != 0. {
                     state.target = 0.;
-                    state.reveal_anim = self.ease(state.reveal, 0., self.tuning.reveal_ms);
+                    let velocity = state
+                        .reveal_anim
+                        .as_ref()
+                        .map_or(0., Animation::velocity);
+                    state.reveal_anim = self.ease_continuous(
+                        state.reveal,
+                        0.,
+                        self.tuning.reveal_ms,
+                        velocity,
+                    );
                     if self.instant {
                         state.reveal = 0.;
                     }
@@ -866,6 +915,9 @@ impl StageManagerUi {
                 to_angle: outgoing_angle,
                 incoming: false,
                 workspace: Some(source),
+                returning: false,
+                members: Vec::new(),
+                texture_size: None,
             });
         }
         for (core_id, to) in incoming {
@@ -877,6 +929,9 @@ impl StageManagerUi {
                 to_angle: 0.,
                 incoming: true,
                 workspace: None,
+                returning: false,
+                members: Vec::new(),
+                texture_size: None,
             });
         }
         state.workspace_swap_source = Some(source);
@@ -953,11 +1008,12 @@ impl StageManagerUi {
             state.scroll = state.scroll_target;
             state.scroll_anim = None;
         } else {
+            let velocity = state.scroll_anim.as_ref().map_or(0., Animation::velocity);
             state.scroll_anim = Some(Animation::ease(
                 self.clock.clone(),
                 state.scroll,
                 state.scroll_target,
-                0.,
+                velocity,
                 self.tuning.scroll_ms,
                 Curve::MACOS_EASE_OUT,
             ));
@@ -1013,6 +1069,123 @@ impl StageManagerUi {
             .iter()
             .find(|card| card.interactive && self.card_visual(card).contains(pos))
             .and_then(|card| card.workspace)
+    }
+
+    /// Workspace ids of the transition currently in progress: `(source,
+    /// origin)`. `origin` is the clicked workspace for a restore.
+    pub(crate) fn swap_workspaces(&self, output: &Output) -> Option<(Option<u64>, Option<u64>)> {
+        let outputs = self.outputs.borrow();
+        let state = outputs.get(output)?;
+        state.workspace_swap.as_ref()?;
+        Some((state.workspace_swap_source, state.workspace_swap_origin))
+    }
+
+    /// Current pose of the flying window, for reversing a transition.
+    pub(crate) fn swap_flight(
+        &self,
+        output: &Output,
+    ) -> Option<(u64, Rectangle<f64, Logical>, f64)> {
+        let outputs = self.outputs.borrow();
+        let state = outputs.get(output)?;
+        let swap = state.workspace_swap.as_ref()?;
+        let t = swap.clamped_value().clamp(0., 1.);
+        let flight = state
+            .workspace_flights
+            .iter()
+            .find(|flight| !flight.returning && (flight.incoming || flight.workspace.is_some()))?;
+        let (pose, angle) = if flight.incoming {
+            flight_pose(flight, t)
+        } else {
+            outgoing_pose(
+                flight.from,
+                flight.to,
+                flight.from_angle,
+                flight.to_angle,
+                t,
+            )
+        };
+        Some((flight.core_id, pose, angle))
+    }
+
+    /// Card under a position while a transition is running. The receiving card
+    /// is not interactive yet (it is still hidden), but clicking it cancels the
+    /// transition, so hit testing must include it.
+    pub(crate) fn swap_workspace_at(
+        &self,
+        output: &Output,
+        pos: Point<f64, Logical>,
+    ) -> Option<u64> {
+        let outputs = self.outputs.borrow();
+        let state = outputs.get(output)?;
+        state
+            .cards
+            .iter()
+            .find(|card| card.workspace.is_some() && self.card_visual(card).contains(pos))
+            .and_then(|card| card.workspace)
+    }
+
+    /// Replace the running transition with a return flight of `core_id` from
+    /// the current pose to `to`. The interrupted flight's texture is kept, so
+    /// the return does not render a second offscreen card.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn reverse_workspace_swap(
+        &mut self,
+        output: &Output,
+        core_id: u64,
+        from: Rectangle<f64, Logical>,
+        from_angle: f64,
+        to: Rectangle<f64, Logical>,
+        to_angle: f64,
+        members: Vec<u64>,
+        duration_ms: u64,
+    ) -> bool {
+        let mut outputs = self.outputs.borrow_mut();
+        let Some(state) = outputs.get_mut(output) else {
+            return false;
+        };
+        let texture_size = state
+            .workspace_flights
+            .iter()
+            .find(|flight| flight.core_id == core_id)
+            .map(|flight| {
+                flight.texture_size.unwrap_or_else(|| {
+                    Size::from((
+                        flight.from.size.w.max(flight.to.size.w),
+                        flight.from.size.h.max(flight.to.size.h),
+                    ))
+                })
+            })
+            .unwrap_or_else(|| {
+                Size::from((
+                    from.size.w.max(to.size.w),
+                    from.size.h.max(to.size.h),
+                ))
+            });
+        state.workspace_flights.clear();
+        state.workspace_swap_source = None;
+        state.workspace_swap_origin = None;
+        state.reflow_cards.clear();
+        state.workspace_flights.push(WorkspaceFlight {
+            core_id,
+            from,
+            to,
+            from_angle,
+            to_angle,
+            incoming: false,
+            workspace: None,
+            returning: true,
+            members,
+            texture_size: Some(texture_size),
+        });
+        state.workspace_swap = Some(Animation::ease(
+            self.clock.clone(),
+            0.,
+            1.,
+            0.,
+            duration_ms,
+            self.tuning.flight_curve,
+        ));
+        true
     }
 
     /// True when a position belongs to the rail surface, so window hit testing
@@ -1361,6 +1534,43 @@ impl StageManagerUi {
                 });
             }
             for flight in &state.workspace_flights {
+                if flight.returning {
+                    // The user clicked the card the transition started from:
+                    // the same window flies back on the texture it was already
+                    // using. Its icon row rides along and fades just before the
+                    // window reappears underneath.
+                    let (geometry, angle) = return_pose(flight, t);
+                    let texture_size = flight.texture_size.unwrap_or_else(|| {
+                        Size::from((
+                            flight.from.size.w.max(flight.to.size.w),
+                            flight.from.size.h.max(flight.to.size.h),
+                        ))
+                    });
+                    cards.push(StageRailCard {
+                        core_id: flight.core_id,
+                        workspace: None,
+                        members: vec![flight.core_id],
+                        front: Some(flight.core_id),
+                        texture_size,
+                        geometry,
+                        angle,
+                        alpha: 1.,
+                        drop_target: false,
+                        interactive: false,
+                        plate: false,
+                    });
+                    if !flight.members.is_empty() {
+                        let fade = ((1. - t) / 0.2).clamp(0., 1.);
+                        let fade = (fade * fade * (3. - 2. * fade)) as f32;
+                        icon_cards.push(StageRailIconCard {
+                            members: flight.members.clone(),
+                            geometry,
+                            angle,
+                            alpha: fade,
+                        });
+                    }
+                    continue;
+                }
                 let landed = flight_landed(flight, t, linear_t);
                 if landed {
                     // The receiving card now draws the same content at the

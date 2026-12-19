@@ -5745,14 +5745,17 @@ impl Clarion {
         pos: Point<f64, Logical>,
         _modifiers: Modifiers,
     ) -> bool {
+        // While a transition runs, clicking the card it started from reverses
+        // it; other cards are still consumed so the flight cannot be restarted.
+        if self.stage_pending_swap.is_some() || self.workspace_swap_output.is_some() {
+            let Some(id) = self.stage_manager_ui.swap_workspace_at(output, pos) else {
+                return false;
+            };
+            return self.try_reverse_stage_manager_swap(output, id);
+        }
         let Some(id) = self.stage_manager_ui.workspace_at(output, pos) else {
             return false;
         };
-        // One workspace transition at a time. The delayed pre-fade and the
-        // flight itself must not be restarted by a second click.
-        if self.stage_pending_swap.is_some() || self.workspace_swap_output.is_some() {
-            return true;
-        }
         let target = WorkspaceId::specific(id);
         let target_card = self.stage_manager_ui.card_pose(output, id);
         if self.layout.stage_manager_uses_workspace_flight() {
@@ -5897,6 +5900,109 @@ impl Clarion {
             return true;
         }
         self.layout.update_render_elements(None);
+        self.queue_redraw_all();
+        true
+    }
+
+    /// A click on the card a running transition started from. It either
+    /// cancels the pending pre-fade or turns the flight around: the window
+    /// flies back on the texture it is already using and the workspace
+    /// returns to where it came from.
+    fn try_reverse_stage_manager_swap(&mut self, output: &Output, id: u64) -> bool {
+        if let Some(pending) = self.stage_pending_swap.as_ref() {
+            if pending.output != *output || pending.target.get() != id {
+                return true;
+            }
+            let pending = self.stage_pending_swap.take().expect("checked above");
+            self.layout.set_stage_fades(&pending.output, &[]);
+            if pending.started {
+                // The restore is already flying; fold it back into the card
+                // instead of switching the workspace when the fade completes.
+                let members: Vec<u64> = self
+                    .layout
+                    .stage_manager_workspace_rects(output, pending.target)
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect();
+                if let Some((core_id, pose, angle)) = self.stage_manager_ui.swap_flight(output) {
+                    let duration = self.stage_manager_ui.tuning().fly_ms * 3 / 4;
+                    if self.stage_manager_ui.reverse_workspace_swap(
+                        output,
+                        core_id,
+                        pose,
+                        angle,
+                        pending.incoming_card,
+                        pending.incoming_angle,
+                        members,
+                        duration,
+                    ) {
+                        self.workspace_swap_output = Some(output.clone());
+                        self.layout.update_render_elements(None);
+                        self.queue_redraw_all();
+                    }
+                }
+            } else {
+                self.layout.update_render_elements(None);
+                self.queue_redraw_all();
+            }
+            return true;
+        }
+
+        let Some((source, origin)) = self.stage_manager_ui.swap_workspaces(output) else {
+            return true;
+        };
+        if Some(id) != source && Some(id) != origin {
+            return true;
+        }
+        let Some(source) = source else {
+            return true;
+        };
+        let Some((core_id, pose, angle)) = self.stage_manager_ui.swap_flight(output) else {
+            return true;
+        };
+        // Return to the workspace the transition came from. Switching back
+        // first keeps the rail, hidden set and flight target consistent.
+        let target_ws = WorkspaceId::specific(source);
+        if !self
+            .layout
+            .switch_workspace_on_output_instant(output, target_ws)
+        {
+            return true;
+        }
+        self.layout.update_render_elements(None);
+        let Some((focused, target_rect)) = self
+            .layout
+            .stage_manager_focused_window_rect(output, target_ws)
+        else {
+            return true;
+        };
+        let members: Vec<u64> = self
+            .layout
+            .stage_manager_workspace_rects(output, target_ws)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let duration = self.stage_manager_ui.tuning().fly_ms * 3 / 4;
+        if !self.stage_manager_ui.reverse_workspace_swap(
+            output,
+            core_id,
+            pose,
+            angle,
+            target_rect,
+            0.,
+            members.clone(),
+            duration,
+        ) {
+            return true;
+        }
+        self.cancel_stage_manager_fades();
+        self.layout.set_stage_hidden(output, &members);
+        self.layout.update_render_elements(None);
+        self.workspace_swap_incoming_others = members
+            .into_iter()
+            .filter(|member| *member != focused)
+            .collect();
+        self.workspace_swap_output = Some(output.clone());
         self.queue_redraw_all();
         true
     }
