@@ -31,6 +31,9 @@ use crate::render_helpers::RenderCtx;
 use crate::window::mapped::{ToplevelTexture, ToplevelTextureSource};
 use crate::window::Mapped;
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::mesh::card_mesh_area_in;
 use super::{StageManagerUi, StageRailPlan};
 
@@ -107,6 +110,19 @@ pub(super) fn part_key(part: PartKind, size: Size<f64, Logical>, scale: f64, rad
     let radius_px = (radius * scale).round().clamp(0., width.min(height) as f64 / 2.);
     PartKey { part, size_px: (width, height), radius_px: radius_px as usize,
         scale: scale.to_bits(), color }
+}
+
+#[cfg(test)]
+static STACK_PLATE_RASTERS: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static CARD_OVERLAY_RASTERS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn part_raster_counts() -> (usize, usize) {
+    (
+        STACK_PLATE_RASTERS.load(Ordering::Relaxed),
+        CARD_OVERLAY_RASTERS.load(Ordering::Relaxed),
+    )
 }
 
 pub(super) fn scale_part_rect(
@@ -698,6 +714,8 @@ pub(super) fn stack_plate_pixels(
     scale: f64,
     opaque: bool,
 ) -> Vec<u8> {
+    #[cfg(test)]
+    STACK_PLATE_RASTERS.fetch_add(1, Ordering::Relaxed);
     let width_f = width as f64;
     let height_f = height as f64;
     let border = (1.5 * scale).max(1.);
@@ -738,6 +756,8 @@ pub(super) fn card_overlay_pixels(
     empty: bool,
     drop_target: bool,
 ) -> Vec<u8> {
+    #[cfg(test)]
+    CARD_OVERLAY_RASTERS.fetch_add(1, Ordering::Relaxed);
     let width_f = width as f64;
     let height_f = height as f64;
     let border = (1.5 * scale).max(1.);

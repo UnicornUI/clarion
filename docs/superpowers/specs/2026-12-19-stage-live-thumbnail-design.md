@@ -242,3 +242,25 @@ GLES 与 Vulkan 两个路径都要支持。圆角遮罩用 **quad 的 UV 乘几�
 - Phase 2 删除旧路径；若要回滚，回退 Phase 2 的提交即可恢复离屏卡片（Phase 1 的渲染器
   能力可保留，不影响旧路径）。
 - 文档：完成后同步 AGENTS 的台前调度段落（live 纹理、圆角遮罩、隐私、刷新节奏）。
+
+## 实现偏差（2026-12-19）
+
+- 没有 `StageThumbnailLookup` trait；卡片窗口纹理直接来自
+  `Mapped::toplevel_texture`，返回 `ToplevelTexture<T> { source, view, buffer_size,
+  transform, commit }`。UV 从 `view.src` 经 `Point::to_buffer` 生成；GLES 在纹理
+  `is_y_inverted` 时单独翻转 V，native 路径交给 Vulkan 纹理标志。纯色单像素窗口使用
+  缓存的 1×1 纹理，绝不按输出尺寸放大生成。
+- plate/占位/拖放/fill part 由 `import_memory` 导入并按
+  `(kind, physical size, radius, scale, color)` 缓存；每帧 generation 只退休未使用条目。
+  `StageRailCard.texture_size` 已是 `slot_size`：workspace 卡取静止槽位，flight/return
+  取当前 pose，ghost plate 取 `layout.card`；quad 以 `geometry/slot_size` 缩放。
+- `card_pose` 返回 resting pose，飞行目标使用它。绘制 pose 在终点沿目标方向施加终端
+  `WORKSPACE_LANDING_SNAP = 3.0px`，而 `flight_landed` 仍使用未吸附的 raw pose。
+  交接验收为：内容矩形内缩 1.5px 后每通道误差 ≤8，中心 24×24 patch 精确相等，内容矩形
+  外精确相等；1.5px AA 环不计入（两条独立浮点矩形路径在高对比边缘存在亚像素 coverage 差异）。
+- 已知限制：GLES external（非 `TEXTURE_2D`）纹理目前按 2D 采样；subsurface 尚未合成进
+  卡片（Phase 3）。
+
+本实现使用 `Mapped::toplevel_texture` 的 live quad 与 mesh 圆角遮罩；part textures 由
+`StageManagerUi` 按参数缓存并按 frame generation 退休。隐私在 plan 阶段按解析后的 front
+和 `RenderTarget::ScreenCapture` 分类，`texture_interval_ms` 只触发重绘脉冲，不重建卡片内容。

@@ -344,18 +344,15 @@ Stage Manager 的左侧浮动 rail 是 workspace 列表，不是窗口组列表�
 列表、focused window 和该 workspace 的 view size；成员按 workspace 的稳定布局顺序（从左到右）排列，
 不能把 active window 提前，也不能按 app id 重排图标；rail 用 workspace view size 决定卡片宽高比。
 `StageRailCard::members` 仍是 workspace 内所有窗口，但只有 `front`（该 workspace 的 focused
-window）会进入卡片纹理；其余成员只画最多两层圆角 plate 和图标行，不再渲染它们的窗口内容，
-所以卡片纹理成本与窗口数无关。`stage_fade` 小于 1 的窗口必须跳过 background effect（blur/xray），
+window）会以 live toplevel 纹理进入卡片；其余成员只画最多两层圆角 plate 和图标行，不再采样窗口内容，
+所以采样成本与窗口数无关。`stage_fade` 小于 1 的窗口必须跳过 background effect（blur/xray），
 否则窗口内容淡出后背景模糊会留下尾帧；完整的窗口仍然照常渲染背景效果。`front` 画在栈顶（左上），plate 向右下偏移并先绘制（z 在
-`front` 下面），不能把 focused 卡放在栈底。离屏卡片的元素列表是 **front-to-back**（第一个最前），
-所以顺序必须是 focused 窗口内容 → 不透明 front 底板 → 后面的 plate；反过来写会让底板盖住
+`front` 下面），不能把 focused 卡放在栈底。四边形的提交顺序是窗口 quad → 不透明 front plate → 后面的 rear plates；反过来写会让底板盖住
 窗口，整张卡变黑。front 底板必须**不透明**，否则后面 plate 会从窗口内容的 letterbox 透明边
 透出来，看起来像盖了一层半透明黑卡。多窗口 stack 的卡片尺寸用 **front 窗口的 fit rect**
 （不是 slot 的 0.92 倍），窗口内容正好铺满卡片，后面的 plate 也用同一尺寸；否则 top 卡会像
 “把窗口纹理贴在一张大卡片上”，和后面的纯色卡观感不一致。卡片 `front` 由 `StageWorkspaceCard::focused` 提供，
-必须保证它属于 `members`，否则回退到第一个成员。`CardTexture` 按 output 归属，plan 只 prune 本 output
-的卡片；rail 完全隐藏时保留 inactive workspace 的小卡片纹理，避免下次 reveal 重渲染，active
-workspace 的纹理仍然 prune。点击卡片调用 `Layout::switch_workspace_on_output`，
+必须保证它属于 `members`，否则回退到第一个成员。part-texture cache 由 `StageManagerUi` 持有，按 part 参数寻址；每帧结束时淘汰旧 generation。点击卡片调用 `Layout::switch_workspace_on_output`，
 只切换 workspace，保留该 workspace 原有的 scrolling/Dwindle/floating、窗口位置和焦点。
 把正在拖动的窗口放到 workspace 卡片上调用
 `Layout::move_interactive_window_to_workspace`：先取消原拖动，再把该窗口移到目标
@@ -374,11 +371,11 @@ workspace 卡片为空时绘制一个可点击的纯色占位，不把空 worksp
 新出现或重新出现的卡片由 `card_entries` 做约 280ms 的顶部淡入/下滑入场，拖拽把窗口移入或移出 workspace 时也适用。
 台前调度 rail 的槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
 宽 workspace 的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
-离屏卡片纹理按静止槽位尺寸（`StageRailCard::texture_size`）渲染；hover 的 `grow` 只放大
-mesh quad，不能让它每帧改变 `rendered_size`。`refresh_textures` 在 hover flip/lift 和
-card entry 期间必须为 false；`alpha <= 0.001` 的卡片不要渲染离屏纹理（图标预热仍可保留）。
-Vulkan 离屏分配返回 backpressure 时不要打 warning（用 `NativeError::is_backpressure`），
-否则分配等待期间每帧每卡写日志会放大卡顿。
+卡片窗口内容来自 live toplevel 纹理；plate/占位/拖放 part 按静止尺寸缓存，hover/flight 只缩放
+四边形，圆角由 mesh 遮罩。`StageRailCard::texture_size` 现为 `slot_size`：workspace 卡用静止槽位，
+flight/return 用当前 pose，ghost plate 用 `layout.card`；四边形按 `geometry/slot_size` 缩放。
+交接依靠终端吸附和同一张 live 纹理，无需纹理切换。隐私按 `RenderTarget::ScreenCapture` 语义处理；
+rail 打开时每 `texture_interval_ms` 请求一帧重采样（默认 100ms）。
 
 ## 依赖注意事项
 
@@ -499,42 +496,31 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   （缩放/角度/shear），第一帧就正好藏在窗口背后（offset 0，不会凭空出现），随运动按
   `WORKSPACE_PLATE_TRAIL` 的正弦拖尾（`WORKSPACE_PLATE_ALPHA` 起步、交接时到 1），在飞行后段（`WORKSPACE_PLATE_SETTLE`，到 `WORKSPACE_PLATE_SETTLE_END`）
   收进卡片自身的 plate 偏移并回到全不透明，交接帧与接收卡的 plate 四边形完全重合。
-  plate 纹理是卡片尺寸的静态单板、同一次飞行共用一张（`collect_card_elements` 的
-  `plate` 分支），布局由 `stack_layout` 统一；不要恢复“整卡合成”、成员窗口飞行卡或
-  窗口尺寸的离屏纹理，那是之前的卡顿/突兀来源。
+  plate textures 是缓存的静态 part texture，同一次飞行共用（`stack_layout` 统一布局）；不要恢复“整卡合成”、
+  成员窗口飞行卡或窗口尺寸的离屏纹理，那是之前的卡顿/突兀来源。
   卡片身后的 stack plate 是 **0.5 透明度** 的玻璃板（`stack_plate_pixels` 的
   `opaque=false` 分支；只有紧贴窗口的 front plate 是 1.0），飞行残影与卡片共用同一张
   plate 纹理，所以交接时颜色一致。
-  Stage Manager 的卡片纹理按 **`RenderTarget::ScreenCapture`** 渲染（预览语义）：
+  Stage Manager rail 在 plan 阶段按 **`RenderTarget::ScreenCapture`** 预览语义分类隐私
+  （由解析后的 front 和 `resolved_card_privacy` 决定）：
   `block-out-from` 的 `fill` 在卡片里是黑块、`hide` 是空槽（只有卡片槽位，不画窗口内容），
   缓存纹理不会把被挡的实时内容带进截图。`RenderSnapshot` 对 `should_hide` 返回无纹理，
   调用方保持槽位但不画内容。
-  离屏卡片纹理按**实际内容**（窗口/板/占位）裁剪，不是槽位；**侧栏卡片**的 mesh 必须用
-  离屏返回的 `rendered_content`（encompassing rect）经 `card_mesh_area_in` 投影，不能拿槽位
-  铺满纹理，否则 letterbox 的窗口会被拉伸到槽位（单窗口卡片比飞行窗口宽，交接时会“跳”）。
-  注意坐标空间：`rendered_content` 在**纹理/槽位空间**，`card_mesh_area_in` 要**几何空间**
-  的矩形，所以先按 `geometry.size / texture_size` 缩放（静止时相等，hover 放大时一起放大）。
-  **飞行卡/plate 例外**：用 `Rectangle::from_size(card.geometry.size)`（几何空间）铺满整个
-  纹理；不要传 `texture_size` 或槽位矩形，否则 mesh 会按窗口纹理尺寸画在飞行姿态之外，
-  飞入/飞出会变成“全尺寸窗口平移”。
-  收纳飞行缩到卡片内容的 `WORKSPACE_CARD_TEXTURE_SCALE`（1.5 倍）以内时，飞行卡的离屏纹理
-  从窗口尺寸切到“内容 × 1.5”，并把烘进纹理的圆角半径按 `目标半径 × 纹理宽 / 几何宽` 逐帧
-  反算，从切换时的有效半径平滑过渡到 `tuning.radius`；`texture_radius` 进纹理缓存键
-  （`rendered_radius`），按 1px 步进取值，避免每帧重渲。这样交接帧的圆角已经等于卡片自身
-  的 16px，不会再在左下角“翻一下”，同时最后一段内容更清晰。不要退回“窗口尺寸纹理直接换卡”
-  的硬切。
+  窗口内容使用 live toplevel texture：workspace card 在 `slot_size` 通过 stack-aware `card_window_rect`
+  letterbox，flight/return 使用完整 pose。`card_mesh_area_in` 的 `local` 是 slot-space；parts 在
+  `slot_size` 光栅化，再按 `geometry/slot_size` 缩放四边形。圆角是 `tuning.radius` 的 mesh shader mask，
+  不重烘 texture，也没有 `rendered_content`、`texture_size` 或 `texture_radius` 的离屏路径。
   过渡可以被“点回来源卡”打断：`stage_manager_workspace_click` 在 `stage_pending_swap` /
   `workspace_swap_output` 期间先用 `swap_workspace_at` 命中卡片（包含尚未 `interactive` 的
   接收卡），命中 `pending.target`、`swap source` 或 `origin` 时取消或反向，其它卡片仍吞掉点击。
   预淡出阶段直接取消 pending/fades；飞行中走 `reverse_workspace_swap`：把当前 pose 作为返回
-  起点，`return_pose` 单调插值回窗口或卡片 content（**不做 1.2 倍收集过冲**），`texture_size`
-  保持不变以复用原飞行纹理，图标行随返回飞行并在最后 20% 淡出；反向开始时布局只切一次，
+  起点，`return_pose` 单调插值回窗口或卡片 content（**不做 1.2 倍收集过冲**），`slot_size`
+  保持 pose/resting reference，图标行随返回飞行并在最后 20% 淡出；反向开始时布局只切一次，
   落地后 `clear_stage_hidden` 并淡入其余窗口。
   rail 的 reveal/hide、滚动、hover 翻转/放大统一用 `Animation::continuous_ease` 承接
   `velocity()`（`ease_continuous`），中途改向时位置和速度都连续，不再“刹停再加速”。
-  接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
-  `workspace_swap` 期间冻结周期纹理刷新，落地后每次只允许一张卡片做周期重绘（每帧一次的
-  预算），避免所有卡片同时过期造成落地卡顿。形成期间跳过该卡的 card-entry 动画。
+  接收卡和飞行共享同一个 live quad，终端 snap 让交接精确；`workspace_swap` 期间跳过该卡的
+  card-entry 动画，不再做逐卡纹理刷新预算。
 
   飞行卡在 plan 中排在 workspace 卡之前，确保它始终盖在接收卡上方。飞行卡片的角度从舞台姿态过渡到静止
   rail 卡片的角度（返程反向），落点与随后绘制的卡片一致；

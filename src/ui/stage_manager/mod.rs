@@ -39,6 +39,11 @@ mod tests;
 pub use rail::StageRailTuning;
 pub(crate) use render::StageRailRenderElement;
 
+#[cfg(test)]
+pub(crate) fn part_raster_counts() -> (usize, usize) {
+    render::part_raster_counts()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum CardPrivacy {
     Normal,

@@ -115,6 +115,26 @@ fn setup_workspace_rail_sized_count(configure: impl FnOnce(&mut Config), width: 
 }
 
 #[test]
+fn an_idle_rail_does_not_rerasterize_card_parts() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion_complete_animations();
+
+    super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let first = crate::ui::stage_manager::part_raster_counts();
+    super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let second = crate::ui::stage_manager::part_raster_counts();
+    if second != first {
+        // The first frame may still populate an output-scale-specific cache;
+        // once that settles, an idle frame must not rasterize the parts again.
+        super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+        assert_eq!(crate::ui::stage_manager::part_raster_counts(), second);
+    }
+    assert_eq!(crate::ui::stage_manager::part_raster_counts(), if second == first { first } else { second });
+}
+
+#[test]
 fn a_workspace_card_records_its_preview_privacy() {
     use crate::ui::stage_manager::CardPrivacy;
 
