@@ -1703,7 +1703,7 @@ fn the_collect_handoff_reuses_the_same_window_quad() {
 }
 
 #[test]
-fn the_collect_handoff_is_pixel_identical() {
+fn the_collect_handoff_matches_inside_the_content() {
     let (mut f, output, source, now, start) = collecting_handoff();
     let landed_at = last_visible_flight(&mut f, &output, now, start);
     let before_plan = handoff_plan(&mut f, &output);
@@ -1722,8 +1722,8 @@ fn the_collect_handoff_is_pixel_identical() {
     let mut max_inside_delta = 0u8;
     let center_x = (flight_area.loc.x + flight_area.size.w / 2.).round() as usize;
     let center_y = (flight_area.loc.y + flight_area.size.h / 2.).round() as usize;
-    for y in center_y.saturating_sub(12)..=(center_y + 12).min(799) {
-        for x in center_x.saturating_sub(12)..=(center_x + 12).min(1279) {
+    for y in center_y.saturating_sub(12)..(center_y + 12).min(800) {
+        for x in center_x.saturating_sub(12)..(center_x + 12).min(1280) {
             let index = (y * 1280 + x) * 4;
             assert_eq!(&before[index..index + 4], &after[index..index + 4],
                 "handoff center material differs at ({x},{y})");
@@ -1740,18 +1740,18 @@ fn the_collect_handoff_is_pixel_identical() {
         // sub-pixel coverage differences between independent float paths can
         // create large channel deltas on a high-contrast edge. The centre
         // patch, inset material, exterior, and structural test verify the handoff.
-        let content = x >= flight_area.loc.x + 12. && x < flight_area.loc.x + flight_area.size.w - 12.
-            && y >= flight_area.loc.y + 12. && y < flight_area.loc.y + flight_area.size.h - 12.;
-        let boundary_ring = x >= flight_area.loc.x && x < flight_area.loc.x + flight_area.size.w
+        let inner = x >= flight_area.loc.x + 1.5 && x < flight_area.loc.x + flight_area.size.w - 1.5
+            && y >= flight_area.loc.y + 1.5 && y < flight_area.loc.y + flight_area.size.h - 1.5;
+        let in_content = x >= flight_area.loc.x && x < flight_area.loc.x + flight_area.size.w
             && y >= flight_area.loc.y && y < flight_area.loc.y + flight_area.size.h;
-        if content { inside += 1; }
+        if inner { inside += 1; }
         for channel in 0..4 {
-            if content {
+            if inner {
                 max_inside_delta = max_inside_delta.max(a[channel].abs_diff(b[channel]));
                 assert!(a[channel].abs_diff(b[channel]) <= 8,
                     "handoff content seam at ({x},{y}) channel {channel}: {} vs {}", a[channel], b[channel]);
-            } else if !boundary_ring && a[channel] != b[channel] {
-                differences.push((x, y, channel, content, a[channel], b[channel]));
+            } else if !in_content && a[channel] != b[channel] {
+                differences.push((x, y, channel, in_content, a[channel], b[channel]));
             }
         }
     }

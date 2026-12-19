@@ -1703,7 +1703,7 @@ impl StageManagerUi {
                         drop_target: false,
                         interactive: false,
                         plate: false,
-                            });
+                    });
                     if !flight.members.is_empty() {
                         let fade = ((1. - t) / 0.2).clamp(0., 1.);
                         let fade = (fade * fade * (3. - 2. * fade)) as f32;
@@ -1821,7 +1821,7 @@ impl StageManagerUi {
                         drop_target: false,
                         interactive: false,
                         plate: true,
-                            });
+                    });
                 }
             }
         } else {
