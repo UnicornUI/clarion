@@ -1880,3 +1880,72 @@ fn a_portrait_window_keeps_its_aspect_inside_its_card() {
         "the portrait window is still drawn in its card: {center:?}"
     );
 }
+
+#[test]
+fn a_toplevel_resolves_its_live_texture() {
+    use crate::render_helpers::renderer::AnyRenderer;
+    use crate::window::mapped::ToplevelTextureSource;
+    use smithay::backend::renderer::Texture as _;
+    use smithay::reexports::wayland_server::Resource as _;
+    use wayland_client::Proxy as _;
+
+    let mut f = setup_workspace_rail();
+    {
+        let state = f.clarion_state();
+        let mapped = state.clarion.layout.windows().next().unwrap().1;
+        let solid = state
+            .backend
+            .with_renderer(|renderer| match renderer {
+                AnyRenderer::Gles(renderer) => mapped
+                    .toplevel_texture(renderer)
+                    .map(|t| (t.source, t.commit)),
+                AnyRenderer::Native(_) => None,
+            })
+            .unwrap()
+            .expect("the toplevel exports a source");
+        match solid.0 {
+            ToplevelTextureSource::Solid(color) => {
+                assert!(color.r() > 0.5 && color.g() < 0.1 && color.b() < 0.1)
+            }
+            ToplevelTextureSource::Texture(_) => panic!("the fixture window is a solid color"),
+        }
+    }
+
+    let client = f.add_client();
+    let shm = f.client(client).state.shm.clone().expect("wl_shm is bound");
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(client);
+    let window = f.client(client).window(&surface);
+    window.ack_last();
+    window.attach_shm_buffer(&shm, 64, 40, 0xff00_00ff);
+    window.commit();
+    f.double_roundtrip(client);
+    let state = f.clarion_state();
+    let mapped = state
+        .clarion
+        .layout
+        .windows()
+        .find(|(_, window)| {
+            window.window.toplevel().unwrap().wl_surface().id().protocol_id()
+                == surface.id().protocol_id()
+        })
+        .map(|(_, window)| window)
+        .expect("the shm window is mapped");
+    let (size, used, _commit) = state
+        .backend
+        .with_renderer(|renderer| match renderer {
+            AnyRenderer::Gles(renderer) => {
+                mapped.toplevel_texture(renderer).map(|t| match t.source {
+                    ToplevelTextureSource::Texture(texture) => (texture.size(), t.used, t.commit),
+                    ToplevelTextureSource::Solid(_) => panic!("the shm window is a real texture"),
+                })
+            }
+            AnyRenderer::Native(_) => None,
+        })
+        .unwrap()
+        .expect("the shm window exports a texture");
+    assert_eq!((size.w, size.h), (64, 40));
+    assert_eq!((used.w, used.h), (64.0, 40.0));
+}

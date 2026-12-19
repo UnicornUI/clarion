@@ -2,8 +2,12 @@ use std::cell::{Cell, Ref, RefCell};
 use std::time::Duration;
 
 use clarion_config::{Color, Config, CornerRadius, GradientInterpolation, WindowRule};
-use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
-use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::surface::{
+    WaylandSurfaceRenderElement, WaylandSurfaceTexture,
+};
+use smithay::backend::renderer::element::{Element, Kind};
+use smithay::backend::renderer::utils::CommitCounter;
+use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::space::SpaceElement as _;
 use smithay::desktop::{PopupKind, PopupManager, Window};
@@ -12,10 +16,10 @@ use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_to
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource as _;
-use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size, Transform};
+use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Serial, Size, Transform};
 use smithay::wayland::compositor::{
-    get_parent, remove_pre_commit_hook, with_states, BufferAssignment, HookId, SurfaceAttributes,
-    SurfaceData,
+    get_parent, remove_pre_commit_hook, with_states, with_surface_tree_downward, BufferAssignment,
+    HookId, SurfaceAttributes, SurfaceData, TraversalAction,
 };
 use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::seat::WaylandFocus;
@@ -57,6 +61,21 @@ use crate::utils::{
 #[cfg(test)]
 pub(crate) type AnimationSnapshotSource =
     (Serial, Rectangle<i32, Logical>, Option<Size<i32, Logical>>);
+
+pub(crate) enum ToplevelTextureSource<T> {
+    Texture(T),
+    /// A single-pixel buffer's color is its content.
+    Solid(Color32F),
+}
+
+pub(crate) struct ToplevelTexture<T> {
+    pub(crate) source: ToplevelTextureSource<T>,
+    /// Visible source size in buffer coordinates, used to scale mesh UVs.
+    pub(crate) used: Size<f64, Buffer>,
+    pub(crate) transform: Transform,
+    /// Surface commit counter used for mesh damage tracking.
+    pub(crate) commit: CommitCounter,
+}
 
 #[derive(Debug)]
 pub struct Mapped {
@@ -361,6 +380,48 @@ impl Mapped {
 
     pub fn toplevel(&self) -> &ToplevelSurface {
         self.window.toplevel().expect("no X11 support")
+    }
+
+    pub(crate) fn toplevel_texture<R: ClarionRenderer>(
+        &self,
+        renderer: &mut R,
+    ) -> Option<ToplevelTexture<R::TextureId>> {
+        let toplevel = self.toplevel().wl_surface();
+        let mut found = None;
+        with_surface_tree_downward(
+            toplevel,
+            Point::<f64, Physical>::from((0., 0.)),
+            |_, _, _| TraversalAction::DoChildren(Point::from((0., 0.))),
+            |surface, states, location| {
+                if found.is_none() && surface == toplevel {
+                    if let Ok(Some(elem)) = WaylandSurfaceRenderElement::<R>::from_surface(
+                        renderer,
+                        surface,
+                        states,
+                        *location,
+                        1.,
+                        Kind::Unspecified,
+                    ) {
+                        let source = match elem.texture() {
+                            WaylandSurfaceTexture::Texture(texture) => {
+                                ToplevelTextureSource::Texture(texture.clone())
+                            }
+                            WaylandSurfaceTexture::SolidColor(color) => {
+                                ToplevelTextureSource::Solid(*color)
+                            }
+                        };
+                        found = Some(ToplevelTexture {
+                            source,
+                            used: elem.src().size,
+                            transform: elem.transform(),
+                            commit: elem.current_commit(),
+                        });
+                    }
+                }
+            },
+            |_, _, _| true,
+        );
+        found
     }
 
     /// Recomputes the resolved window rules and returns whether they changed.

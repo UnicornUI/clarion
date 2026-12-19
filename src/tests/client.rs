@@ -2,6 +2,8 @@ use std::cmp::min;
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Write as _;
+use std::os::fd::AsFd as _;
+use std::os::unix::fs::FileExt as _;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -48,6 +50,7 @@ use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_display::WlDisplay;
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_shm::{self, WlShm};
 use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::protocol::{wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface};
 use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle};
@@ -75,6 +78,7 @@ pub struct State {
     pub xdg_wm_base: Option<XdgWmBase>,
     pub layer_shell: Option<ZwlrLayerShellV1>,
     pub spbm: Option<WpSinglePixelBufferManagerV1>,
+    pub shm: Option<WlShm>,
     pub viewporter: Option<WpViewporter>,
     pub content_type_manager: Option<WpContentTypeManagerV1>,
     pub commit_timing_manager: Option<WpCommitTimingManagerV1>,
@@ -213,6 +217,7 @@ impl Client {
             xdg_wm_base: None,
             layer_shell: None,
             spbm: None,
+            shm: None,
             viewporter: None,
             content_type_manager: None,
             commit_timing_manager: None,
@@ -375,6 +380,41 @@ impl State {
 }
 
 impl Window {
+    /// Attach a uniformly colored ARGB8888 shm buffer.
+    pub fn attach_shm_buffer(&self, shm: &WlShm, w: u32, h: u32, argb: u32) {
+        static NEXT_SHM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let stride = w * 4;
+        let len = stride * h;
+        let path = std::path::Path::new("/tmp/opencode").join(format!(
+            "clarion-test-shm-{}-{}",
+            std::process::id(),
+            NEXT_SHM.fetch_add(1, Ordering::Relaxed),
+        ));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        file.set_len(u64::from(len)).unwrap();
+        let bytes = argb.to_ne_bytes().repeat((w * h) as usize);
+        file.write_all_at(&bytes, 0).unwrap();
+        let pool = shm.create_pool(file.as_fd(), len as i32, &self.qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            w as i32,
+            h as i32,
+            stride as i32,
+            wl_shm::Format::Argb8888,
+            &self.qh,
+            (),
+        );
+        pool.destroy();
+        self.surface.attach(Some(&buffer), 0, 0);
+        self.surface.damage_buffer(0, 0, w as i32, h as i32);
+    }
+
     pub fn commit(&self) {
         self.surface.commit();
     }
@@ -572,6 +612,8 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == WpSinglePixelBufferManagerV1::interface().name {
                     let version = min(version, WpSinglePixelBufferManagerV1::interface().version);
                     state.spbm = Some(registry.bind(name, version, qh, ()));
+                } else if interface == WlShm::interface().name {
+                    state.shm = Some(registry.bind(name, 1, qh, ()));
                 } else if interface == WpViewporter::interface().name {
                     let version = min(version, WpViewporter::interface().version);
                     state.viewporter = Some(registry.bind(name, version, qh, ()));
