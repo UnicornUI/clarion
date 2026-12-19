@@ -744,10 +744,30 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     f.clarion().advance_animations();
     assert!(f.clarion().stage_pending_swap.is_none());
     assert!(f.clarion().workspace_swap_output.is_some());
+
     assert!(
         f.clarion().workspace_swap_incoming_others.is_empty(),
         "an empty target has no incoming windows to fade in"
     );
+    // The pointer stays in the rail and ends up on the receiving card while
+    // the window still flies; hovering it must not wait for the handoff.
+    {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is in the rail")
+            .clone();
+        let center = card_click_point(&card, clarion.stage_manager_ui.tuning().shear);
+        clarion
+            .stage_manager_pointer_moved(&output, center);
+    }
     let flights = {
         let clarion = f.clarion();
         clarion
@@ -986,6 +1006,39 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         "the flying corners already match the card: {effective_radius} vs {card_radius}"
     );
     assert!(flight_baked_radius >= card_radius);
+
+    // The pointer is still on the slot the receiving card moves into, so the
+    // card is hovered during the flight and the flight aims at that pose: the
+    // window never snaps to a hovered size after landing.
+    let (card_angle, flight_angle) = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is in the rail");
+        let flight = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace.is_none() && !card.plate)
+            .expect("the focused window still flies");
+        (card.angle, flight.angle)
+    };
+    let resting = f.clarion().stage_manager_ui.tuning().resting_angle;
+    let hover_turn = f.clarion().stage_manager_ui.tuning().hover_turn;
+    assert!(
+        (card_angle - resting * (1. - hover_turn)).abs() < 0.02,
+        "the receiving card is hovered while the window flies: {card_angle}"
+    );
+    assert!(
+        (flight_angle - card_angle).abs() < 0.02,
+        "the flight aims at the hovered card: {flight_angle} vs {card_angle}"
+    );
 
     // The outgoing window has just flown into this slot; the receiving card
     // and its icon row are already complete at the handoff.

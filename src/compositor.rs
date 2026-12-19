@@ -222,6 +222,10 @@ pub(crate) struct PendingStageSwap {
     /// the flight after this fade instead.
     pub started: bool,
     pub incoming_focused: Option<u64>,
+    /// Click position that started the transition. The hover is re-evaluated
+    /// against the swapped rail so the receiving card under the pointer is
+    /// hovered while the window flies.
+    pub pos: Point<f64, Logical>,
 }
 
 /// Post-expand fade: the non-focused windows of the incoming workspace fade
@@ -5576,6 +5580,7 @@ impl Clarion {
                             pending.incoming_card,
                             pending.incoming_angle,
                             pending.mode,
+                            pending.pos,
                         ) {
                             // The flight could not start (for example a
                             // vanished source); still honour the click with a
@@ -5820,6 +5825,7 @@ impl Clarion {
                             source,
                         ) {
                             self.cancel_stage_manager_fades();
+                            self.prime_stage_manager_hover(output, pos);
                             if !fade_windows.is_empty()
                                 && fade_ms > 0
                                 && !self.config.borrow().animations.off
@@ -5842,6 +5848,7 @@ impl Clarion {
                                     ),
                                     started: true,
                                     incoming_focused,
+                                    pos,
                                 });
                                 self.queue_redraw_all();
                             } else {
@@ -5881,6 +5888,7 @@ impl Clarion {
                         ),
                         started: false,
                         incoming_focused: None,
+                        pos,
                     });
                     self.queue_redraw_all();
                     return true;
@@ -5891,6 +5899,7 @@ impl Clarion {
                     incoming_card,
                     incoming_angle,
                     mode,
+                    pos,
                 ) {
                     return true;
                 }
@@ -6086,6 +6095,7 @@ impl Clarion {
         incoming_card: Rectangle<f64, Logical>,
         incoming_angle: f64,
         mode: StageSwapMode,
+        pos: Point<f64, Logical>,
     ) -> bool {
         self.cancel_stage_manager_fades();
         let Some(source) = self
@@ -6165,8 +6175,19 @@ impl Clarion {
         }
         self.workspace_swap_incoming_others = incoming_others;
         self.workspace_swap_output = Some(output.clone());
+        self.prime_stage_manager_hover(output, pos);
         self.queue_redraw_all();
         true
+    }
+
+    /// Re-evaluate the rail hover against the swapped rail. The click happened
+    /// before the workspace switch, so the receiving card did not exist yet.
+    fn prime_stage_manager_hover(&mut self, output: &Output, pos: Point<f64, Logical>) {
+        let animations_off = self.config.borrow().animations.off;
+        let _ = self
+            .stage_manager_ui
+            .plan(output, &self.layout, animations_off);
+        self.stage_manager_ui.pointer_moved(output, pos);
     }
 
     pub fn stage_manager_click(&mut self, output: &Output, pos: Point<f64, Logical>) -> bool {

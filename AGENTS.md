@@ -512,6 +512,11 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   （`rendered_radius`），按 1px 步进取值，避免每帧重渲。这样交接帧的圆角已经等于卡片自身
   的 16px，不会再在左下角“翻一下”，同时最后一段内容更清晰。不要退回“窗口尺寸纹理直接换卡”
   的硬切。
+  收纳时接收卡片在飞行中就可以被 hover：飞行终点每帧跟随接收卡片的*当前* content/角度
+  （不是起飞时捕获的静止值），点击后按点击位置重新评估一次 hover，并且每次 plan 都用
+  记录的指针位置重算一次（rail 在指针不动时也会重排到指针下面）。这样指针停在落地卡片上
+  时 hover 在飞行中完成，落地后不会再朝用户“拉伸”到 hover 尺寸。hover 的翻转/放大统一走
+  `hover_card`（`continuous_ease`，承接速度）。
   过渡可以被“点回来源卡”打断：`stage_manager_workspace_click` 在 `stage_pending_swap` /
   `workspace_swap_output` 期间先用 `swap_workspace_at` 命中卡片（包含尚未 `interactive` 的
   接收卡），命中 `pending.target`、`swap source` 或 `origin` 时取消或反向，其它卡片仍吞掉点击。
