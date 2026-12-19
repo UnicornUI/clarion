@@ -610,36 +610,42 @@ git commit -m "feat(stage-manager): record card preview privacy in the plan"
 ### Task 6: live 卡片渲染 + plate/占位/拖放缓存
 
 **Files:**
-- Modify: `src/ui/stage_manager/render.rs`（`render_cards_gles`/`render_cards_native`、
-  卡片内容矩形、part 缓存）
-- Modify: `src/ui/stage_manager/mod.rs`（纯几何 helper）
-- Test: `src/ui/stage_manager/tests.rs`（纯 helper）、`src/tests/stage_manager_render.rs`（像素）
+- Modify: `src/ui/stage_manager/render.rs`（`render_cards_gles`/`render_cards_native`、part 缓存）
+- Modify: `src/ui/stage_manager/mod.rs`（`CardParts` 纯几何）
+- Test: `src/ui/stage_manager/tests.rs`（纯 helper）、`src/tests/stage_manager_render.rs`（像素）、
+  `src/tests/client.rs`（把 shm helper 扩成可传像素）
 
 **Interfaces:**
-- Consumes: Task 1 的 `Mapped::toplevel_texture`、Task 2 的 `WindowTexture`/`CardPrivacy`、
-  Task 3/4 的 `with_corner_radius`、现有 `stack_layout`/`card_mesh_area_in`/`card_content_rect`
+- Consumes: Task 1 的 `Mapped::toplevel_texture`/`ToplevelTextureSource`、Task 2 的隐私、Task 3/4 的
+  `with_corner_radius`、现有 `stack_layout`/`card_mesh_area_in`
 - Produces:
   ```rust
-  /// 卡片前层窗口在卡片平面里的矩形（未投影），与 stack_layout 的前卡一致。
+  /// 卡片前层窗口在卡片平面里的矩形（未投影）；没有窗口/尺寸非法时为 None。
   pub(crate) fn card_window_rect(
       slot: Size<f64, Logical>,
       window: Size<f64, Logical>,
       members: usize,
   ) -> Option<Rectangle<f64, Logical>>;
 
-  /// 卡片除窗口外的四边形（scene 顺序：front-to-back）。
-  pub(crate) fn card_part_rects(
+  /// 窗口之外的四边形状，按场景顺序（front-to-back）给出。
+  #[derive(Debug, Clone, Default, PartialEq)]
+  pub(crate) struct CardParts {
+      pub(crate) drop_target: Option<Rectangle<f64, Logical>>,
+      /// 分组卡片里紧贴窗口背后的不透明底板。
+      pub(crate) front_plate: Option<Rectangle<f64, Logical>>,
+      /// 分组卡片后面 0.5 透明的板。
+      pub(crate) plates: Vec<Rectangle<f64, Logical>>,
+      /// 空槽占位（members == 0）。
+      pub(crate) placeholder: Option<Rectangle<f64, Logical>>,
+  }
+
+  pub(crate) fn card_parts(
       slot: Size<f64, Logical>,
       window: Size<f64, Logical>,
       members: usize,
       drop_target: bool,
-  ) -> Vec<(CardPart, Rectangle<f64, Logical>)>;
-
-  #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-  pub(crate) enum CardPart { FrontPlate, Plate, Placeholder, DropTarget }
+  ) -> CardParts;
   ```
-  渲染侧新增私有结构：`PartKey { part: CardPart, size: (i32, i32), radius: u32, scale: u32 }`
-  与 `PartTexture { gles: Option<GlesTexture>, native: Option<VulkanTexture>, size: Size<i32, Buffer> }`。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -647,30 +653,22 @@ git commit -m "feat(stage-manager): record card preview privacy in the plan"
 
 ```rust
 #[test]
-fn a_single_card_has_no_plates_and_a_grouped_card_has_them() {
+fn card_parts_match_the_stack_layout() {
     let slot = size(320., 200.);
     let window = size(800., 600.);
     let single = card_window_rect(slot, window, 1).unwrap();
     assert!(single.size.w <= slot.w && single.size.h <= slot.h);
-    assert!(card_part_rects(slot, window, 1, false).is_empty());
+    let parts = card_parts(slot, window, 1, false);
+    assert!(parts.front_plate.is_none() && parts.plates.is_empty());
+    assert!(parts.placeholder.is_none());
 
-    let grouped = card_part_rects(slot, window, 3, false);
-    assert_eq!(
-        grouped.iter().filter(|(part, _)| *part == CardPart::FrontPlate).count(),
-        1
-    );
-    assert_eq!(
-        grouped.iter().filter(|(part, _)| *part == CardPart::Plate).count(),
-        1
-    );
-}
+    let parts = card_parts(slot, window, 3, false);
+    assert!(parts.front_plate.is_some());
+    assert_eq!(parts.plates.len(), 1);
 
-#[test]
-fn an_empty_card_draws_only_its_placeholder_and_drop_target() {
-    let slot = size(320., 200.);
-    let parts = card_part_rects(slot, size(0., 0.), 0, true);
-    assert!(parts.iter().any(|(part, _)| *part == CardPart::Placeholder));
-    assert!(parts.iter().any(|(part, _)| *part == CardPart::DropTarget));
+    let empty = card_parts(slot, size(0., 0.), 0, true);
+    assert!(empty.placeholder.is_some());
+    assert!(empty.drop_target.is_some());
     assert!(card_window_rect(slot, size(0., 0.), 0).is_none());
 }
 ```
@@ -679,61 +677,63 @@ fn an_empty_card_draws_only_its_placeholder_and_drop_target() {
 
 ```rust
 #[test]
-fn a_card_draws_the_live_window_and_masks_its_corners() {
+fn a_card_draws_the_live_window() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
     let center = resting_source_card_center(&mut f, &output);
     let image = super::stage_render::pixels(&mut f, RenderTarget::Output);
-    assert!(
-        is_red(&at(&image, center)),
-        "the rail card samples the live window: {:?}",
-        at(&image, center)
-    );
+    assert!(is_red(&at(&image, center)), "the card samples its window: {:?}", at(&image, center));
 }
 ```
 
-（圆角由 Task 3/4 的遮罩测试覆盖；卡片角上的像素不必在这里重复断言。）
+再补一个**真实 shm 纹理**的用例（rail 夹具的窗口是单像素，必须另有 Texture 路径的渲染覆盖）：
+把一个 64×48 的 shm 窗口（上半红、下半绿）移进非活动 workspace，渲染后断言卡片中心上方偏红、
+下方偏绿——同时验证 live 纹理采样和 UV 方向（上下不颠倒）。
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib card_part_rects a_card_draws_the_live_window`
+Run: `cargo test -p clarion --lib card_parts_match_the_stack_layout a_card_draws_the_live_window`
 Expected: FAIL（helper 不存在；卡片仍走离屏纹理）。
 
 - [ ] **Step 3: 实现**
 
 - `card_window_rect` = `stack_layout(slot, window, members)` 的 `card_rect(0)`；窗口尺寸来自
-  `windows.window(front).size()`，与 `card_content_rect` 同一个 letterbox。
-- `card_part_rects`：
-  - `members == 0` → `Placeholder`（全槽位）；`drop_target` 时再加 `DropTarget`（全槽位）。
-  - `members == 1` → 只有 `drop_target` 的 `DropTarget`。
-  - `members >= 2` → `FrontPlate`（index 0，不透明）+ 每个后续索引一个 `Plate`（0.5 透明）；
-    `drop_target` 再加 `DropTarget`。
-- `render_cards_gles`/`render_cards_native` 对每张卡按 front-to-back 推四边形：
-  1. 窗口：`front` 有值、`privacy == Normal`、`toplevel_texture` 有纹理 → `MeshRenderElement`
-     （`area = card_mesh_area_in(card, shear, window_rect)`，`with_corner_radius(tuning.radius,
-     window_rect.size)`；`alpha = plan.alpha * card.alpha`）。
-  2. `privacy == Fill` → 同样的几何，用缓存的黑 1×1 纹理；`Hide` → 不推窗口四边形。
-  3. `DropTarget` → 全槽位四边形（scene 里比窗口更靠前，和现在 overlay 在窗口上一致）。
-  4. plate/占位 → 各自的四边形（plate 贴在前卡位置，占位贴满槽位）。
-- part 纹理缓存：`StageManagerUi` 里 `RefCell<HashMap<PartKey, PartTexture>>`；miss 时调用
-  `stack_plate_pixels`/`card_overlay_pixels` **一次**，
-  `renderer.import_memory(&bytes, Fourcc::Argb8888, size, false)` 后把 `texture().clone()` 存入。
-  key 含 part、物理像素尺寸、物理半径、output scale；渲染器切换（GLES↔Vulkan）时另一种 source
-  为 `None` 并按需补。rail 完全隐藏且没有飞行卡时清空缓存。
-- 删除 `render_cards_gles/native` 里的 `ensure_texture`/`CardTexture` 窗口内容路径；`CardTexture`
-  结构与 `collect_card_elements` 若已无引用一并删除（Task 9 只收拾残余）。
-- `render_cards_flat` 保持 `mapped.render_normal`（无 mesh 时本来就不需要卡片纹理），只按
-  `card.privacy` 跳过/占位，留到 Task 8 一起接。
+  `windows.window(front).size()`（与 `card_content_rect` 同一 letterbox）。
+- `card_parts`：`members == 0` → 占位；`members == 1` → 只有可选拖放高亮；`members >= 2` →
+  `front_plate = card_rect(0)`、`plates = card_rect(1..count)`；`drop_target` 追加全槽位高亮。
+- 每张卡的场景顺序（先推 = 更靠前）：`drop_target` → 窗口四边形 → `front_plate` →
+  `plates` → 占位。`card.plate == true` 的飞行残影只画一个 0.5 透明的板，覆盖整个
+  `card.geometry.size`（不套 `stack_layout`）。
+- 窗口四边形：`privacy == Normal` 且 `front` 有窗口且 `toplevel_texture` 返回 `Some` →
+  `MeshRenderElement`，`area/vertices = card_mesh_area_in(card, shear, window_rect)`，
+  `used_texture_size = t.used`，`with_corner_radius(tuning.radius, window_rect.size)`。
+  - `ToplevelTextureSource::Solid(color)`：按颜色缓存一张 1×1 预乘 RGBA8 纹理，走同一条
+    mesh（颜色不随透视变化，但圆角遮罩要保留）。
+  - `Fill`：同几何 + 缓存的黑 1×1 纹理；`Hide`：不画窗口四边形。
+  - `Normal` 但纹理缺失：不画窗口四边形。
+- 单成员卡（`members <= 1`）在 `Hide`、纹理缺失或 `front` 找不到时画占位，而不是留一个透明洞；
+  分组卡只丢窗口内容，plate 仍画。
+- part 纹理缓存：`StageManagerUi` 里 `RefCell<HashMap<PartKey, PartTexture>>`，
+  `PartKey { part, size_px, radius_px, scale, color }`；miss 时调用
+  `stack_plate_pixels`/`card_overlay_pixels` 一次，再
+  `renderer.import_memory(&bytes, Fourcc::Argb8888, size, false)` 存下纹理句柄
+  （GLES 与 native 各一份 `Option`）。rail 隐藏且无飞行卡时清空。
+- 元素 id 必须跨帧稳定：`StageManagerUi` 里按 `(card.core_id, kind)` 缓存 `Id`，
+  **不要**每帧 `Id::new()`；否则 damage tracker 会认为所有四边形每帧都是新的，rail 每帧全量
+  重绘。commit 用窗口纹理的 `commit`（plate/占位用 `CommitCounter::default()`）。
+- `render_cards_flat` 不动（无 mesh 时 `mapped.render_normal` 已经按 ScreenCapture 语义处理
+  隐私）。
+- 删除 `render_cards_gles/native` 里的 `ensure_texture`/`CardTexture` 窗口内容路径。
 
 - [ ] **Step 4: 跑测试**
 
 Run: `cargo test -p clarion --lib stage_manager_render`
-Expected: PASS（既有 hover/图标/竖窗口测试不回归）。
+Expected: PASS（含既有 hover/图标/竖窗口/hide 测试）。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/ui/stage_manager src/tests/stage_manager_render.rs
+git add src/ui/stage_manager src/tests/stage_manager_render.rs src/tests/client.rs
 git commit -m "feat(stage-manager): render rail cards from live window textures"
 ```
 
