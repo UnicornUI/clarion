@@ -440,10 +440,6 @@ struct OutputState {
     hide_at: Option<Duration>,
     /// Per-card hover flip (0 = turned into the screen, 1 = facing you).
     hover_flips: HashMap<u64, Animation>,
-    /// Latest pointer position inside this output. The rail reflows under a
-    /// stationary pointer, so the collecting card's hover is re-evaluated every
-    /// plan instead of only on pointer events.
-    pointer: Option<Point<f64, Logical>>,
     /// Per-card hover lift, 0 = resting in its slot, 1 = fully lifted.
     hover_lifts: HashMap<u64, Animation>,
     /// Last computed geometry, used for hit testing between frames.
@@ -485,7 +481,6 @@ impl OutputState {
             reveal_anim: None,
             hide_at: None,
             hover_flips: HashMap::new(),
-            pointer: None,
             hover_lifts: HashMap::new(),
             cards: Vec::new(),
             rail_right: 0.,
@@ -653,20 +648,8 @@ impl StageManagerUi {
                 });
             changed = true;
         }
-        // A collecting workspace's receiving card is still hidden and not
-        // interactive, but the pointer already sits on its slot. Let it hover:
-        // the flight aims at the hovered card, so the landing does not snap to
-        // a hovered pose afterwards.
-        let outgoing_source = state.workspace_swap_source.filter(|_| {
-            state
-                .workspace_flights
-                .iter()
-                .any(|flight| !flight.incoming && !flight.returning && flight.workspace.is_some())
-        });
         let hover = state.cards.iter().find_map(|card| {
-            let hoverable = card.interactive
-                || outgoing_source.is_some_and(|source| card.workspace == Some(source));
-            hoverable
+            card.interactive
                 .then(|| self.card_visual(card))
                 .filter(|visual| visual.contains(pos))
                 .map(|_| card.core_id)
@@ -675,56 +658,90 @@ impl StageManagerUi {
             let previous = state.hover;
             state.hover = hover;
             changed = true;
-            if let Some(previous) = previous {
-                self.hover_card(state, previous, false);
-            }
-            if let Some(hover) = hover {
-                self.hover_card(state, hover, true);
+            if !self.instant {
+                if let Some(previous) = previous {
+                    let from = state
+                        .hover_flips
+                        .get(&previous)
+                        .map(|anim| anim.clamped_value())
+                        .unwrap_or(self.tuning.hover_turn);
+                    let velocity = state
+                        .hover_flips
+                        .get(&previous)
+                        .map_or(0., Animation::velocity);
+                    state.hover_flips.insert(
+                        previous,
+                        Animation::continuous_ease(
+                            self.clock.clone(),
+                            from,
+                            0.,
+                            velocity,
+                            self.tuning.hover_ms,
+                        ),
+                    );
+                    let from_lift = state
+                        .hover_lifts
+                        .get(&previous)
+                        .map(|anim| anim.clamped_value())
+                        .unwrap_or(1.);
+                    let velocity = state
+                        .hover_lifts
+                        .get(&previous)
+                        .map_or(0., Animation::velocity);
+                    state.hover_lifts.insert(
+                        previous,
+                        Animation::continuous_ease(
+                            self.clock.clone(),
+                            from_lift,
+                            0.,
+                            velocity,
+                            self.tuning.hover_ms,
+                        ),
+                    );
+                }
+                if let Some(hover) = hover {
+                    let from = state
+                        .hover_flips
+                        .get(&hover)
+                        .map(|anim| anim.clamped_value())
+                        .unwrap_or(0.);
+                    let velocity = state
+                        .hover_flips
+                        .get(&hover)
+                        .map_or(0., Animation::velocity);
+                    state.hover_flips.insert(
+                        hover,
+                        Animation::continuous_ease(
+                            self.clock.clone(),
+                            from,
+                            self.tuning.hover_turn,
+                            velocity,
+                            self.tuning.hover_ms,
+                        ),
+                    );
+                    let from_lift = state
+                        .hover_lifts
+                        .get(&hover)
+                        .map(|anim| anim.clamped_value())
+                        .unwrap_or(0.);
+                    let velocity = state
+                        .hover_lifts
+                        .get(&hover)
+                        .map_or(0., Animation::velocity);
+                    state.hover_lifts.insert(
+                        hover,
+                        Animation::continuous_ease(
+                            self.clock.clone(),
+                            from_lift,
+                            1.,
+                            velocity,
+                            self.tuning.hover_ms,
+                        ),
+                    );
+                }
             }
         }
-        state.pointer = Some(pos);
         changed
-    }
-
-    /// Drive a card's hover flip and lift. `enter` targets the resting hover
-    /// state; otherwise the card returns to rest. The current value and
-    /// velocity are kept so a reversal bends instead of restarting.
-    fn hover_card(&self, state: &mut OutputState, key: u64, enter: bool) {
-        if self.instant {
-            return;
-        }
-        let flip_from = state
-            .hover_flips
-            .get(&key)
-            .map(|anim| anim.clamped_value())
-            .unwrap_or(if enter { 0. } else { self.tuning.hover_turn });
-        let flip_velocity = state.hover_flips.get(&key).map_or(0., Animation::velocity);
-        state.hover_flips.insert(
-            key,
-            Animation::continuous_ease(
-                self.clock.clone(),
-                flip_from,
-                if enter { self.tuning.hover_turn } else { 0. },
-                flip_velocity,
-                self.tuning.hover_ms,
-            ),
-        );
-        let lift_from = state
-            .hover_lifts
-            .get(&key)
-            .map(|anim| anim.clamped_value())
-            .unwrap_or(if enter { 0. } else { 1. });
-        let lift_velocity = state.hover_lifts.get(&key).map_or(0., Animation::velocity);
-        state.hover_lifts.insert(
-            key,
-            Animation::continuous_ease(
-                self.clock.clone(),
-                lift_from,
-                if enter { 1. } else { 0. },
-                lift_velocity,
-                self.tuning.hover_ms,
-            ),
-        );
     }
 
     /// The pointer left every output: close the rails.
@@ -738,7 +755,6 @@ impl StageManagerUi {
                 state.hide_at = Some(now + delay);
                 changed = true;
             }
-            state.pointer = None;
             changed |= self.release_hover(state);
         }
         changed
@@ -1488,27 +1504,6 @@ impl StageManagerUi {
         } else {
             state.workspace_swap_origin = None;
         }
-        // The rail reflows under a stationary pointer, so the collecting card's
-        // hover cannot rely on a pointer event: evaluate it every plan. It then
-        // finishes before the window lands and the flight can aim at it.
-        if let (Some(source), Some(pos)) = (state.workspace_swap_source, state.pointer) {
-            let collecting = state.workspace_flights.iter().any(|flight| {
-                !flight.incoming && !flight.returning && flight.workspace.is_some()
-            });
-            if collecting {
-                if let Some(card) = cards.iter().find(|card| card.workspace == Some(source)) {
-                    let key = card.core_id;
-                    let enter = self.card_visual(card).contains(pos);
-                    let current = state
-                        .hover_flips
-                        .get(&key)
-                        .map_or(enter, |anim| anim.to() > 0.);
-                    if enter != current {
-                        self.hover_card(state, key, enter);
-                    }
-                }
-            }
-        }
         let mut icon_cards = Vec::new();
         if let Some(swap) = &state.workspace_swap {
             let t = swap.clamped_value().clamp(0., 1.);
@@ -1528,13 +1523,11 @@ impl StageManagerUi {
                         // The row rides the window and fades in during the
                         // approach, so it lands with the card instead of
                         // appearing at the slot.
-                        let content =
-                            card_content_rect(card.geometry, flight.from.size);
                         let (pose, angle) = outgoing_pose(
                             flight.from,
-                            content,
+                            flight.to,
                             flight.from_angle,
-                            card.angle,
+                            flight.to_angle,
                             t,
                         );
                         let appear = (linear_t / WORKSPACE_ICON_APPEAR_SHARE).clamp(0., 1.);
@@ -1599,21 +1592,13 @@ impl StageManagerUi {
                 let (geometry, angle) = if flight.incoming {
                     flight_pose(flight, t)
                 } else {
-                    // The receiving card can pick up a hover turn while the
-                    // window flies (the pointer still sits on its slot). Aim at
-                    // the card's current content and angle so the landing lands
-                    // on the hovered card instead of snapping to it afterwards.
-                    let (to, to_angle) = cards
-                        .iter()
-                        .find(|card| card.workspace == flight.workspace)
-                        .map(|card| {
-                            (
-                                card_content_rect(card.geometry, flight.from.size),
-                                card.angle,
-                            )
-                        })
-                        .unwrap_or((flight.to, flight.to_angle));
-                    outgoing_pose(flight.from, to, flight.from_angle, to_angle, t)
+                    outgoing_pose(
+                        flight.from,
+                        flight.to,
+                        flight.from_angle,
+                        flight.to_angle,
+                        t,
+                    )
                 };
                 let mut texture_size = if flight.from.size.w * flight.from.size.h
                     >= flight.to.size.w * flight.to.size.h
