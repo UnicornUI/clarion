@@ -375,6 +375,19 @@ pub struct OutputDevice {
     pub(crate) active_leases: Vec<DrmLease>,
 }
 
+/// Ids of the active leases that must be revoked when `connector` goes away.
+/// A lease is revoked when any of the connectors it serves disconnects, so a
+/// head-mounted display cannot keep a lease on a connector that is gone.
+pub(crate) fn leases_to_revoke(
+    leases: impl IntoIterator<Item = (u32, Vec<connector::Handle>)>,
+    connector: connector::Handle,
+) -> Vec<u32> {
+    leases
+        .into_iter()
+        .filter_map(|(id, connectors)| connectors.contains(&connector).then_some(id))
+        .collect()
+}
+
 /// Retain the old display-only fallback when a secondary GPU cannot initialize
 /// EGL. Resolve it only when native Vulkan actually needs GLES, and commit the
 /// new allocator/node only after the primary compatibility renderer is usable.
@@ -3045,10 +3058,31 @@ mod tests {
 
     use crate::backend::tty::{
         calculate_drm_mode_from_modeline, calculate_mode_cvt, estimated_vblank_delay,
-        gles_swapchain_candidates, output_uses_native_renderer, surface_uses_native_renderer,
-        vulkan_scanout_formats, KmsFrameIdentity,
+        gles_swapchain_candidates, leases_to_revoke, output_uses_native_renderer,
+        surface_uses_native_renderer, vulkan_scanout_formats, KmsFrameIdentity,
     };
     use crate::frame_clock::FrameClock;
+
+    #[test]
+    fn disconnecting_a_connector_revokes_every_lease_that_serves_it() {
+        use smithay::reexports::drm::control::connector::Handle;
+
+        let conn = |raw| {
+            smithay::reexports::drm::control::from_u32::<Handle>(raw)
+                .expect("non-zero connector handle")
+        };
+        let leases = vec![
+            (10, vec![conn(1)]),
+            (11, vec![conn(2), conn(3)]),
+            (12, vec![conn(3), conn(1)]),
+        ];
+        assert_eq!(leases_to_revoke(leases.clone(), conn(3)), vec![11, 12]);
+        assert_eq!(leases_to_revoke(leases.clone(), conn(1)), vec![10, 12]);
+        assert!(
+            leases_to_revoke(leases, conn(9)).is_empty(),
+            "unrelated disconnects keep the leases alive"
+        );
+    }
 
     #[test]
     fn hardware_cursor_rejects_hdr_scrgb_wide_gamut_and_extended_sdr_sources() {

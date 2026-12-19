@@ -1324,9 +1324,16 @@ impl Tty {
                 debug!("withdrawing non-desktop connector from DRM leasing");
 
                 // Revoke any ongoing lease.
+                let revoked = crate::backend::tty::leases_to_revoke(
+                    device
+                        .active_leases
+                        .iter()
+                        .map(|lease| (lease.id(), lease.connectors().copied().collect())),
+                    *conn,
+                );
                 device
                     .active_leases
-                    .retain(|l| !l.connectors().any(|connector| connector == conn));
+                    .retain(|lease| !revoked.contains(&lease.id()));
 
                 let conn = *conn;
                 device.non_desktop_connectors.remove(&(conn, crtc));
