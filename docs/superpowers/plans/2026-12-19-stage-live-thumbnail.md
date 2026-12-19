@@ -739,62 +739,58 @@ git commit -m "feat(stage-manager): render rail cards from live window textures"
 
 ---
 
-### Task 7: 飞行/交接（同一张纹理）
+### Task 7: 飞行/交接（同一张纹理）与旧字段清理
 
 **Files:**
-- Modify: `src/ui/stage_manager/mod.rs`（删除 `texture_size`/`texture_radius`/近卡纹理分支）
-- Modify: `src/ui/stage_manager/render.rs`（删除旧纹理分支）
+- Modify: `src/ui/stage_manager/mod.rs`（字段重命名/删除、near-card 块）
+- Modify: `src/ui/stage_manager/render.rs`（如有 `texture_size` 引用）
 - Modify: `src/compositor.rs`（若仍引用 `texture_size`）
-- Test: `src/tests/stage_manager_render.rs`（含更新 806/1008/1461/1482/1612/1641 行附近
-  断言 `texture_size`/`texture_radius` 的用例）
+- Test: `src/tests/stage_manager_render.rs`（含现有 `texture_size`/`texture_radius` 断言）、
+  `src/ui/stage_manager/tests.rs`
 
 **Interfaces:**
-- Consumes: Task 6 的 live 卡片渲染
-- Produces: 飞行卡与接收卡共用 `front` 的 live 纹理与同一 `stack_layout` 投影；模型里不再有
-  `texture_size`/`texture_radius`，`WORKSPACE_CARD_TEXTURE_SCALE` 删除。
+- Consumes: Task 6 的 live 卡片渲染与 `texture_size` 的“光栅参考尺寸”语义
+- Produces:
+  - `StageRailCard.texture_size` **重命名为 `slot_size`**（Task 6 已依赖它做 hover/flight 的
+    固定光栅尺寸；语义：workspace 卡=静止槽位，flight/return 卡=当前姿态，plate 残影=
+    `layout.card`）。不要删除它，否则 hover 会重新逐帧光栅化。
+  - 删除 `StageRailCard.texture_radius`、`WorkspaceFlight.texture_size`、
+    `WORKSPACE_CARD_TEXTURE_SCALE` 与 `plan_workspaces` 里“近卡切换到内容×1.5 纹理”的整段
+    （包括 `let _ = texture_size;`）。
+  - 飞行卡与接收卡共用同一 `front` 的 live 纹理与同一 `content` 投影。
 
-- [ ] **Step 1: 写失败测试（交接像素相等）**
+- [ ] **Step 1: 写失败测试**
 
-```rust
-#[test]
-fn the_collect_handoff_is_pixel_identical() {
-    // 复用 opening_an_empty_workspace... 的流程，把时钟分别推进到
-    // fly 的 0.984 与 0.986（linear_progress），各渲染一帧。
-    // 接收卡区域（`card_window_rect` 投影后的矩形内缩 2px）必须逐像素相等。
-}
-```
+1）结构级（首选，确定性）——`the_collect_handoff_reuses_the_same_window_quad`：在
+`flight_landed` 翻转的那一帧，用上一帧的 flight 卡（`card_mesh_area_in` 于其目标/整姿态）与
+当前帧的接收卡比较：`front` 相同、两块 `area` 的 loc/size 差 < 0.01px。复用
+`clicking_the_collecting_card_turns_the_flight_around` 的时钟推进方式。
 
-同一个文件再补：
+2）像素级——`the_collect_handoff_is_pixel_identical`：渲染切换前一帧与后一帧，在接收卡的
+内容矩形内断言每个通道差 ≤ 8、内容矩形外完全相同。注释写明：最后一帧的 flight 姿态与静态
+content 在设计上允许 <1px 的差异（`WORKSPACE_LANDING_HANDOFF` 是姿态阈值），所以“像素完全
+相等”的结构保证由（1）承担，像素测试只防肉眼可见的材质/圆角跳变。
 
-```rust
-#[test]
-fn the_handoff_keeps_a_portrait_windows_aspect() {
-    // 竖窗口：交接前后卡片里红色内容的宽高与接收卡一致（±1px）。
-}
+3）`the_handoff_keeps_a_portrait_windows_aspect`：竖窗口交接前后卡片里红色内容的宽高与接收卡
+一致（±1px）。
 
-#[test]
-fn the_handoff_plate_quads_coincide() {
-    // 多窗口 workspace：飞行残影 plate 的屏幕矩形与静态卡的 Plate 矩形相差 < 0.5px。
-}
-```
+4）`the_handoff_plate_quads_coincide`：多窗口 workspace 的飞行残影 plate 屏幕矩形与静态卡
+`Plate` 矩形相差 < 0.5px。
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cargo test -p clarion --lib the_collect_handoff_is_pixel_identical`
-Expected: FAIL（飞行卡仍在用 texel 不同/圆角不同的离屏纹理）。
+Run: `cargo test -p clarion --lib the_collect_handoff`
+Expected: FAIL（字段仍在/像素有跳变）。
 
 - [ ] **Step 3: 实现**
 
-- 飞行卡原本就 `front = Some(flight.core_id)`，不新增字段；渲染自然用 live 纹理。
-- 删除 `plan_workspaces` 里 `WORKSPACE_CARD_TEXTURE_SCALE` 的近卡逻辑（1624–1670 行）、
-  `StageRailCard.texture_size`/`texture_radius` 字段与所有赋值，以及
-  `WorkspaceFlight.texture_size`（mod.rs 的 return 分支与 `src/ui/stage_manager/tests.rs`
-  的 flight 夹具都引用它）；plate 残影用同一 `stack_layout`
-  （`card_geometry.size` + `flight.from.size`）计算几何，落点仍是 `projected_content_rect`。
-- 交接：`flight_landed` 时飞行卡消失、接收卡 alpha 1；两者窗口四边形由同一
-  `card_mesh_area_in` 产生，不插入淡入/缩放。
-- 更新所有 `texture_size`/`texture_radius` 断言：改成几何/内容矩形断言（例如
-  “返程起点姿态”直接比 `geometry`），不要为了编译删掉断言。
+- 重命名 `texture_size` → `slot_size` 并更新所有构造点/使用点；删除 `texture_radius` 与
+  `WorkspaceFlight.texture_size`，return 卡的 `slot_size = geometry.size`。
+- 删除 `WORKSPACE_CARD_TEXTURE_SCALE` 与近卡纹理切换整段；flight 卡 `slot_size =
+  geometry.size`（Task 6 已如此），plate 残影 `slot_size = layout.card`。
+- 更新测试里的 `texture_size`/`texture_radius` 断言：改成几何/内容矩形断言（例如返程起点
+  姿态直接比 `geometry`），不要为编译删断言。
+- 交接：`flight_landed` 时飞行卡消失、接收卡 alpha 1，两者窗口四边形同源同投影。
 
 - [ ] **Step 4: 跑测试**
 
