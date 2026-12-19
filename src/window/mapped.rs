@@ -7,6 +7,7 @@ use smithay::backend::renderer::element::surface::{
 };
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::utils::CommitCounter;
+use smithay::backend::renderer::utils::SurfaceView;
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::space::SpaceElement as _;
@@ -16,7 +17,7 @@ use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_to
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource as _;
-use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Serial, Size, Transform};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Serial, Size, Transform};
 use smithay::wayland::compositor::{
     get_parent, remove_pre_commit_hook, with_states, BufferAssignment, HookId, SurfaceAttributes,
     SurfaceData,
@@ -70,11 +71,9 @@ pub(crate) enum ToplevelTextureSource<T> {
 
 pub(crate) struct ToplevelTexture<T> {
     pub(crate) source: ToplevelTextureSource<T>,
-    /// Visible source size in buffer coordinates, used to scale mesh UVs.
-    pub(crate) used: Size<f64, Buffer>,
-    /// Consumed by the rail mesh in the next task; kept here so the texture
-    /// description is complete.
-    #[allow(dead_code)]
+    pub(crate) view: SurfaceView,
+    /// `Element::buffer_size()`: the buffer's logical size.
+    pub(crate) buffer_size: Size<i32, Logical>,
     pub(crate) transform: Transform,
     /// Surface commit counter used for mesh damage tracking.
     pub(crate) commit: CommitCounter,
@@ -409,7 +408,8 @@ impl Mapped {
             };
             Some(ToplevelTexture {
                 source,
-                used: elem.src().size,
+                view: elem.view(),
+                buffer_size: elem.buffer_size(),
                 transform: elem.transform(),
                 commit: elem.current_commit(),
             })

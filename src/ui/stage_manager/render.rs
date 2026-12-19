@@ -28,11 +28,42 @@ use crate::render_helpers::renderer::ClarionRenderer;
 use crate::render_helpers::vulkan::native::NativeRenderer;
 use crate::render_helpers::vulkan::VulkanTexture;
 use crate::render_helpers::RenderCtx;
-use crate::window::mapped::ToplevelTextureSource;
+use crate::window::mapped::{ToplevelTexture, ToplevelTextureSource};
 use crate::window::Mapped;
 
 use super::mesh::card_mesh_area_in;
 use super::{StageManagerUi, StageRailPlan};
+
+fn window_uvs<T: PartBackend>(
+    vertices: &mut [crate::render_helpers::mesh::MeshVertex],
+    source: &ToplevelTexture<T::TextureId>,
+    texture: &T::TextureId,
+) -> Size<f64, smithay::utils::Buffer> {
+    let texture_size = T::texture_size(texture);
+    let src = source.view.src;
+    let area = source.buffer_size.to_f64();
+    let rotated = matches!(
+        source.transform,
+        Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+    );
+    let buffer_scale = if rotated {
+        texture_size.w / area.h
+    } else {
+        texture_size.w / area.w
+    };
+    for vertex in vertices {
+        let p = Point::<f64, Logical>::from((
+            src.loc.x + f64::from(vertex.uv[0]) * src.size.w,
+            src.loc.y + f64::from(vertex.uv[1]) * src.size.h,
+        ));
+        let b = p.to_buffer(Scale::from(buffer_scale), source.transform, &area);
+        vertex.uv = [
+            (b.x / texture_size.w) as f32,
+            (if T::flip_y(texture) { 1. - b.y / texture_size.h } else { b.y / texture_size.h }) as f32,
+        ];
+    }
+    texture_size
+}
 
 clarion_render_elements! {
     StageRailRenderElement<R> => {
@@ -48,12 +79,12 @@ clarion_render_elements! {
 pub(super) enum QuadKind { Window, FrontPlate, Plate(usize), Drop, Placeholder }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum PartKind { FrontPlate, Plate, Drop, Placeholder, Solid }
+pub(super) enum PartKind { FrontPlate, Plate, Drop, Placeholder, Solid }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct PartKey {
     part: PartKind,
-    size_px: (usize, usize),
+    pub(super) size_px: (usize, usize),
     radius_px: usize,
     scale: u64,
     color: Option<[u8; 4]>,
@@ -63,21 +94,58 @@ pub(super) struct PartKey {
 pub(super) struct PartTexture {
     gles: Option<GlesTexture>,
     native: Option<VulkanTexture>,
+    pub(super) last_used: u64,
+}
+
+pub(super) fn retain_recent_parts(cache: &mut std::collections::HashMap<PartKey, PartTexture>, frame: u64) {
+    cache.retain(|_, entry| frame.wrapping_sub(entry.last_used) <= 1);
+}
+
+pub(super) fn part_key(part: PartKind, size: Size<f64, Logical>, scale: f64, radius: f64, color: Option<[u8; 4]>) -> PartKey {
+    let width = if part == PartKind::Solid { 1 } else { (size.w * scale).round().max(1.) as usize };
+    let height = if part == PartKind::Solid { 1 } else { (size.h * scale).round().max(1.) as usize };
+    let radius_px = (radius * scale).round().clamp(0., width.min(height) as f64 / 2.);
+    PartKey { part, size_px: (width, height), radius_px: radius_px as usize,
+        scale: scale.to_bits(), color }
+}
+
+pub(super) fn scale_part_rect(
+    rect: Rectangle<f64, Logical>,
+    raster: Size<f64, Logical>,
+    geometry: Size<f64, Logical>,
+) -> Rectangle<f64, Logical> {
+    let sx = geometry.w / raster.w.max(1.);
+    let sy = geometry.h / raster.h.max(1.);
+    Rectangle::new(
+        Point::from((rect.loc.x * sx, rect.loc.y * sy)),
+        Size::from((rect.size.w * sx, rect.size.h * sy)),
+    )
 }
 
 trait PartBackend: ClarionRenderer {
     fn get(part: &PartTexture) -> Option<Self::TextureId>;
     fn set(part: &mut PartTexture, texture: Self::TextureId);
+    fn flip_y(texture: &Self::TextureId) -> bool;
+    fn texture_size(texture: &Self::TextureId) -> Size<f64, smithay::utils::Buffer>;
 }
 
 impl PartBackend for GlesRenderer {
     fn get(part: &PartTexture) -> Option<GlesTexture> { part.gles.clone() }
     fn set(part: &mut PartTexture, texture: GlesTexture) { part.gles = Some(texture); }
+    fn flip_y(texture: &GlesTexture) -> bool { texture.is_y_inverted() }
+    fn texture_size(texture: &GlesTexture) -> Size<f64, smithay::utils::Buffer> {
+        use smithay::backend::renderer::Texture as _;
+        texture.size().to_f64()
+    }
 }
 
 impl PartBackend for NativeRenderer {
     fn get(part: &PartTexture) -> Option<VulkanTexture> { part.native.clone() }
     fn set(part: &mut PartTexture, texture: VulkanTexture) { part.native = Some(texture); }
+    fn flip_y(_: &VulkanTexture) -> bool { false }
+    fn texture_size(texture: &VulkanTexture) -> Size<f64, smithay::utils::Buffer> {
+        Size::from((f64::from(texture.width), f64::from(texture.height)))
+    }
 }
 
 /// Resolves and rasterises application icons for grouped rail cards. The
@@ -249,7 +317,10 @@ impl StageManagerUi {
         mut ctx: RenderCtx<R>,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
+        let frame = self.part_frame.get().wrapping_add(1);
+        self.part_frame.set(frame);
         if plan.is_empty() {
+            retain_recent_parts(&mut *self.part_textures.borrow_mut(), frame);
             return;
         }
         let output_scale = output.current_scale().fractional_scale();
@@ -266,13 +337,13 @@ impl StageManagerUi {
         let mut meshed = false;
         if let Some(mut gles) = ctx.as_gles() {
             if MeshRenderElement::is_available(gles.renderer) {
-                self.render_cards_gles(plan, output, output_scale, windows, &mut gles, push);
+                self.render_cards_gles(plan, output_scale, windows, &mut gles, push);
                 meshed = true;
             }
         }
         if !meshed {
             if let Some(mut native) = ctx.as_native() {
-                self.render_cards_native(plan, output, output_scale, windows, &mut native, push);
+                self.render_cards_native(plan, output_scale, windows, &mut native, push);
                 meshed = true;
             }
         }
@@ -280,6 +351,7 @@ impl StageManagerUi {
         if !meshed {
             self.render_cards_flat(plan, output, output_scale, windows, &mut ctx, push);
         }
+        retain_recent_parts(&mut *self.part_textures.borrow_mut(), frame);
     }
 
     fn render_app_icons<R: ClarionRenderer>(
@@ -362,24 +434,24 @@ impl StageManagerUi {
     }
 
     fn render_cards_gles<R: ClarionRenderer>(
-        &self, plan: &StageRailPlan, output: &Output, scale: f64,
+        &self, plan: &StageRailPlan, scale: f64,
         windows: &dyn WindowLookup<Mapped>, ctx: &mut RenderCtx<'_, GlesRenderer>,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
-        self.render_live_cards(plan, output, scale, windows, ctx.renderer, push, MeshRenderElement::new);
+        self.render_live_cards(plan, scale, windows, ctx.renderer, push, MeshRenderElement::new);
     }
 
     fn render_cards_native<R: ClarionRenderer>(
-        &self, plan: &StageRailPlan, output: &Output, scale: f64,
+        &self, plan: &StageRailPlan, scale: f64,
         windows: &dyn WindowLookup<Mapped>, ctx: &mut RenderCtx<'_, NativeRenderer>,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
     ) {
-        self.render_live_cards(plan, output, scale, windows, ctx.renderer, push, MeshRenderElement::new_vulkan);
+        self.render_live_cards(plan, scale, windows, ctx.renderer, push, MeshRenderElement::new_vulkan);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn render_live_cards<R: ClarionRenderer, T: PartBackend>(
-        &self, plan: &StageRailPlan, _output: &Output, scale: f64,
+        &self, plan: &StageRailPlan, scale: f64,
         windows: &dyn WindowLookup<Mapped>, renderer: &mut T,
         push: &mut dyn FnMut(StageRailRenderElement<R>),
         mesh: impl Fn(Id, CommitCounter, T::TextureId, Size<f64, smithay::utils::Buffer>,
@@ -388,35 +460,37 @@ impl StageManagerUi {
         for card in &plan.cards {
             if card.alpha <= 0.001 { continue; }
             let alpha = plan.alpha * card.alpha;
-            let mut draw = |kind: QuadKind, rect: Rectangle<f64, Logical>, texture: T::TextureId,
-                            used: Size<f64, smithay::utils::Buffer>, commit: CommitCounter, radius: bool| {
+            let draw = |kind: QuadKind, rect: Rectangle<f64, Logical>, texture: T::TextureId,
+                            used: Size<f64, smithay::utils::Buffer>, commit: CommitCounter, radius: bool,
+                            push: &mut dyn FnMut(StageRailRenderElement<R>)| {
                 let Some((area, vertices)) = card_mesh_area_in(card, self.tuning.shear, rect) else { return; };
-                let id = self.quad_id(card.core_id, kind);
+                let id = self.quad_id(card.core_id, kind, card.front, card.privacy);
                 let element = mesh(id, commit, texture, used, area, vertices, alpha, Kind::Unspecified);
                 push(StageRailRenderElement::Mesh(if radius {
                     element.with_corner_radius(self.tuning.radius as f32, rect.size)
                 } else { element }));
             };
-            let slot = card.geometry.size;
+            let slot = card.texture_size;
+            let scale_rect = |rect| scale_part_rect(rect, slot, card.geometry.size);
             if card.plate {
-                let rect = Rectangle::from_size(slot);
-                if let Some((texture, used)) = self.part_texture(renderer, PartKind::Plate, rect.size, scale, self.tuning.radius, None) {
-                    draw(QuadKind::Plate(0), rect, texture, used, CommitCounter::default(), false);
+                if let Some((texture, used)) = self.part_texture(renderer, PartKind::Plate, slot, scale, self.tuning.radius, None) {
+                    draw(QuadKind::Plate(0), Rectangle::from_size(card.geometry.size), texture, used, CommitCounter::default(), false, push);
                 }
                 continue;
             }
-            let front = card.front.filter(|id| card.members.contains(id)).or_else(|| card.members.first().copied());
+            let front = card.front;
             let mapped = front.and_then(|id| windows.window(id));
             let window_size = mapped.map(|m| m.size().to_f64()).unwrap_or_else(|| Size::from((0., 0.)));
             let parts = super::card_parts(slot, window_size, card.members.len(), card.drop_target);
             if let Some(rect) = parts.drop_target {
                 if let Some((texture, used)) = self.part_texture(renderer, PartKind::Drop, rect.size, scale, self.tuning.radius, None) {
-                    draw(QuadKind::Drop, rect, texture, used, CommitCounter::default(), false);
+                    draw(QuadKind::Drop, scale_rect(rect), texture, used, CommitCounter::default(), false, push);
                 }
             }
             let rect = super::card_window_rect(slot, window_size, card.members.len());
             let mut window_drawn = false;
             if let Some(rect) = rect {
+                let rect = scale_rect(rect);
                 let source = match card.privacy {
                     super::CardPrivacy::Normal => mapped.and_then(|mapped| mapped.toplevel_texture(renderer)),
                     super::CardPrivacy::Fill => None,
@@ -424,58 +498,67 @@ impl StageManagerUi {
                 };
                 if card.privacy == super::CardPrivacy::Fill {
                     if let Some((texture, used)) = self.part_texture(renderer, PartKind::Solid, Size::from((1., 1.)), scale, 0., Some([0, 0, 0, 255])) {
-                        draw(QuadKind::Window, rect, texture, used, CommitCounter::default(), true);
+                        draw(QuadKind::Window, rect, texture, used, CommitCounter::default(), true, push);
                         window_drawn = true;
                     }
                 } else if let Some(source) = source {
-                    let (texture, used) = match source.source {
-                        ToplevelTextureSource::Texture(texture) => (Some(texture), source.used),
+                    let texture = match &source.source {
+                        ToplevelTextureSource::Texture(texture) => Some(texture.clone()),
                         ToplevelTextureSource::Solid(color) => {
                             let color = color.components().map(|v| (v * 255.).round().clamp(0., 255.) as u8);
                             let bgra = [color[2], color[1], color[0], color[3]];
-                            let texture = self.part_texture(renderer, PartKind::Solid, Size::from((1., 1.)), scale, 0., Some(bgra)).map(|(texture, _)| texture);
-                            (texture, Size::from((1., 1.)))
+                            self.part_texture(renderer, PartKind::Solid, Size::from((1., 1.)), scale, 0., Some(bgra)).map(|(texture, _)| texture)
                         }
                     };
                     if let Some(texture) = texture {
-                        draw(QuadKind::Window, rect, texture, used, source.commit, true);
+                        let Some((area, mut vertices)) = card_mesh_area_in(card, self.tuning.shear, rect) else { continue; };
+                        let used = if matches!(source.source, ToplevelTextureSource::Texture(_)) {
+                            window_uvs::<T>(&mut vertices, &source, &texture)
+                        } else {
+                            T::texture_size(&texture)
+                        };
+                        let id = self.quad_id(card.core_id, QuadKind::Window, card.front, card.privacy);
+                        push(StageRailRenderElement::Mesh(
+                            mesh(id, source.commit, texture, used, area, vertices, alpha, Kind::Unspecified)
+                                .with_corner_radius(self.tuning.radius as f32, rect.size)
+                        ));
                         window_drawn = true;
                     }
                 }
             }
             if let Some(rect) = parts.front_plate {
                 if let Some((texture, used)) = self.part_texture(renderer, PartKind::FrontPlate, rect.size, scale, self.tuning.radius, None) {
-                    draw(QuadKind::FrontPlate, rect, texture, used, CommitCounter::default(), false);
+                    draw(QuadKind::FrontPlate, scale_rect(rect), texture, used, CommitCounter::default(), false, push);
                 }
             }
             for (index, rect) in parts.plates.into_iter().enumerate() {
                 if let Some((texture, used)) = self.part_texture(renderer, PartKind::Plate, rect.size, scale, self.tuning.radius, None) {
-                    draw(QuadKind::Plate(index), rect, texture, used, CommitCounter::default(), false);
+                    draw(QuadKind::Plate(index), scale_rect(rect), texture, used, CommitCounter::default(), false, push);
                 }
             }
             if let Some(rect) = parts.placeholder.or_else(|| (!window_drawn && card.members.len() <= 1).then(|| Rectangle::from_size(slot))) {
                 if let Some((texture, used)) = self.part_texture(renderer, PartKind::Placeholder, rect.size, scale, self.tuning.radius, None) {
-                    draw(QuadKind::Placeholder, rect, texture, used, CommitCounter::default(), false);
+                    draw(QuadKind::Placeholder, scale_rect(rect), texture, used, CommitCounter::default(), false, push);
                 }
             }
         }
     }
 
-    fn quad_id(&self, core: u64, kind: QuadKind) -> Id {
-        self.quad_ids.borrow_mut().entry((core, kind)).or_insert_with(Id::new).clone()
+    fn quad_id(&self, core: u64, kind: QuadKind, front: Option<u64>, privacy: super::CardPrivacy) -> Id {
+        let identity = if kind == QuadKind::Window { (front, privacy) } else { (None, super::CardPrivacy::Normal) };
+        self.quad_ids.borrow_mut().entry((core, kind, identity.0, identity.1)).or_insert_with(Id::new).clone()
     }
 
     fn part_texture<T: PartBackend>(
         &self, renderer: &mut T, part: PartKind, size: Size<f64, Logical>, scale: f64,
         radius: f64, color: Option<[u8; 4]>,
     ) -> Option<(T::TextureId, Size<f64, smithay::utils::Buffer>)> {
-        let width = (size.w * scale).round().max(1.) as usize;
-        let height = (size.h * scale).round().max(1.) as usize;
-        let radius_px = (radius * scale).round().clamp(0., width.min(height) as f64 / 2.);
-        let key = PartKey { part, size_px: (width, height), radius_px: radius_px as usize,
-            scale: scale.to_bits(), color };
+        let key = part_key(part, size, scale, radius, color);
+        let (width, height) = key.size_px;
+        let radius_px = key.radius_px as f64;
         let mut cache = self.part_textures.borrow_mut();
         let entry = cache.entry(key).or_default();
+        entry.last_used = self.part_frame.get();
         let texture = T::get(entry);
         let texture = match texture {
             Some(texture) => texture,

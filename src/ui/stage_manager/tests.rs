@@ -25,6 +25,17 @@ fn card_privacy_follows_the_block_out_rule_and_the_target() {
     assert_eq!(card_privacy(screencast, RenderTarget::Screencast), CardPrivacy::Fill);
 }
 
+#[test]
+fn unfocused_card_uses_the_first_members_privacy_identity() {
+    let members = [41, 42];
+    let hidden = 41;
+    let front = resolved_card_front(None, &members);
+    assert_eq!(front, Some(hidden));
+    assert_eq!(resolved_card_front(Some(99), &members), Some(hidden));
+    assert_eq!(resolved_card_front(Some(42), &members), Some(42));
+    assert_eq!(resolved_card_front(None, &[]), None);
+}
+
 fn tuning() -> StageRailTuning {
     StageRailTuning::default()
 }
@@ -192,6 +203,42 @@ fn card_parts_match_the_stack_layout() {
     assert!(empty.placeholder.is_some());
     assert!(empty.drop_target.is_some());
     assert!(card_window_rect(slot, size(0., 0.), 0).is_none());
+}
+
+#[test]
+fn solid_parts_are_one_pixel_at_double_output_scale() {
+    let key = super::render::part_key(
+        super::render::PartKind::Solid,
+        size(1., 1.),
+        2.,
+        0.,
+        Some([0, 0, 0, 255]),
+    );
+    assert_eq!(key.size_px, (1, 1));
+}
+
+#[test]
+fn hovered_card_scales_rects_but_reuses_resting_part_pixels() {
+    let raster = size(160., 100.);
+    let rect = card_window_rect(raster, size(640., 480.), 1).unwrap();
+    let grown = super::render::scale_part_rect(rect, raster, size(240., 150.));
+    assert!((grown.size.w - rect.size.w * 1.5).abs() < 1e-9);
+    assert!((grown.loc.y - rect.loc.y * 1.5).abs() < 1e-9);
+    let key_before = super::render::part_key(super::render::PartKind::Plate, raster, 2., 12., None);
+    let key_after = super::render::part_key(super::render::PartKind::Plate, raster, 2., 12., None);
+    assert_eq!(key_before, key_after);
+}
+
+#[test]
+fn part_cache_retires_entries_after_two_render_frames() {
+    let mut cache = HashMap::new();
+    let key = super::render::part_key(super::render::PartKind::Plate, size(64., 40.), 1., 8., None);
+    cache.insert(key, super::render::PartTexture::default());
+    cache.get_mut(&key).unwrap().last_used = 1;
+    super::render::retain_recent_parts(&mut cache, 2);
+    assert_eq!(cache.len(), 1);
+    super::render::retain_recent_parts(&mut cache, 3);
+    assert!(cache.is_empty());
 }
 
 /// The visible bounds of the sheared card mesh, not its layout slot.

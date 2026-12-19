@@ -11,10 +11,10 @@
 //! The implementation is split by responsibility:
 //! - `rail`: the tuning table, reveal cascade and stack/ring geometry;
 //! - `mesh`: the pure card projection;
-//! - `render`: offscreen card textures and the mesh render path;
+//! - `render`: live card textures, part caching and the mesh render path;
 //! - `tests`: geometry checks that need no GPU or compositor state.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -39,7 +39,7 @@ mod tests;
 pub use rail::StageRailTuning;
 pub(crate) use render::StageRailRenderElement;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum CardPrivacy {
     Normal,
     Fill,
@@ -54,6 +54,10 @@ pub(crate) fn card_privacy(rule: Option<BlockOutFrom>, target: RenderTarget) -> 
     } else {
         CardPrivacy::Normal
     }
+}
+
+fn resolved_card_front(focused: Option<u64>, members: &[u64]) -> Option<u64> {
+    focused.filter(|id| members.contains(id)).or_else(|| members.first().copied())
 }
 
 const WORKSPACE_CARD_KEY: u64 = 1 << 63;
@@ -276,9 +280,7 @@ pub(crate) struct StageRailCard {
     pub(crate) front: Option<u64>,
     /// Privacy policy for the preview content, evaluated with screen-capture semantics.
     pub(crate) privacy: CardPrivacy,
-    /// The size used for the offscreen card texture. Hover lift only grows the
-    /// mesh quad, so this stays at the rail slot size and the texture is not
-    /// re-rendered once per hover frame.
+    /// Raster reference size. Hover lift grows only the mesh quad.
     pub(crate) texture_size: Size<f64, Logical>,
     /// Card slot in output coordinates, after the perspective mesh is applied.
     pub(crate) geometry: Rectangle<f64, Logical>,
@@ -293,7 +295,7 @@ pub(crate) struct StageRailCard {
     /// A plate layer trailing behind the focused window during a collect
     /// flight. Plates sort behind the front card and ahead of the rail.
     pub(crate) plate: bool,
-    /// Corner radius baked into the offscreen texture. Rail cards use the
+    /// Corner radius used by the card mask. Rail cards use the
     /// tuning radius; a collect flight animates it while its texture switches
     /// to card scale so the corners match at the handoff.
     pub(crate) texture_radius: f64,
@@ -595,7 +597,8 @@ pub struct StageManagerUi {
     instant: bool,
     outputs: RefCell<HashMap<Output, OutputState>>,
     part_textures: RefCell<HashMap<PartKey, PartTexture>>,
-    quad_ids: RefCell<HashMap<(u64, QuadKind), smithay::backend::renderer::element::Id>>,
+    part_frame: Cell<u64>,
+    quad_ids: RefCell<HashMap<(u64, QuadKind, Option<u64>, CardPrivacy), smithay::backend::renderer::element::Id>>,
     /// Application badges for grouped rail cards, resolved lazily from the
     /// installed icon theme.
     app_icons: RefCell<AppIconCache>,
@@ -615,6 +618,7 @@ impl StageManagerUi {
             instant: false,
             outputs: RefCell::new(HashMap::new()),
             part_textures: RefCell::new(HashMap::new()),
+            part_frame: Cell::new(0),
             quad_ids: RefCell::new(HashMap::new()),
             app_icons: RefCell::new(AppIconCache::default()),
         }
@@ -1346,9 +1350,6 @@ impl StageManagerUi {
             .collect();
 
         let mut outputs = self.outputs.borrow_mut();
-        let other_rails_hidden = outputs.iter().all(|(other, state)| {
-            other == output || (state.reveal <= 0.01 && state.workspace_flights.is_empty())
-        });
         let state = outputs
             .entry(output.clone())
             .or_insert_with(OutputState::new);
@@ -1435,12 +1436,13 @@ impl StageManagerUi {
             } else {
                 rect
             };
+            let front = resolved_card_front(workspace.focused, &workspace.members);
             cards.push(StageRailCard {
                 core_id: card_key,
                 workspace: Some(id),
                 members: workspace.members.clone(),
-                front: workspace.focused,
-                privacy: preview_privacy(workspace.focused),
+                front,
+                privacy: preview_privacy(front),
                 texture_size: rect.size,
                 geometry: card_geometry,
                 angle: resting_angle * (1. - hover),
@@ -1647,19 +1649,13 @@ impl StageManagerUi {
                     // using. Its icon row rides along and fades just before the
                     // window reappears underneath.
                     let (geometry, angle) = return_pose(flight, t);
-                    let texture_size = flight.texture_size.unwrap_or_else(|| {
-                        Size::from((
-                            flight.from.size.w.max(flight.to.size.w),
-                            flight.from.size.h.max(flight.to.size.h),
-                        ))
-                    });
                     cards.push(StageRailCard {
                         core_id: flight.core_id,
                         workspace: None,
                         members: vec![flight.core_id],
                         front: Some(flight.core_id),
                         privacy: preview_privacy(Some(flight.core_id)),
-                        texture_size,
+                        texture_size: geometry.size,
                         geometry,
                         angle,
                         alpha: 1.,
@@ -1739,18 +1735,19 @@ impl StageManagerUi {
                                 // re-rendered for sub-pixel radius changes on
                                 // every flight frame.
                                 texture_radius =
-                                    (target * texture_size.w / geometry.size.w).round().max(0.5);
+                                    target * geometry.size.w / content.size.w;
                             }
                         }
                     }
                 }
+                let _ = texture_size; // Retain the old flight calculation until Task 7.
                 cards.push(StageRailCard {
                     core_id: flight.core_id,
                     workspace: None,
                     members: vec![flight.core_id],
                     front: Some(flight.core_id),
                     privacy: preview_privacy(Some(flight.core_id)),
-                    texture_size,
+                    texture_size: geometry.size,
                     geometry,
                     angle,
                     alpha: 1.,
@@ -1808,7 +1805,7 @@ impl StageManagerUi {
                         * scale;
                     let lift = 1. + trail * 0.08;
                     cards.push(StageRailCard {
-                        core_id: flight.core_id | WORKSPACE_PLATE_KEY,
+                        core_id: flight.core_id | WORKSPACE_PLATE_KEY | ((index as u64) << 56),
                         workspace: None,
                         members: Vec::new(),
                         front: None,
@@ -1864,15 +1861,8 @@ impl StageManagerUi {
                 .cmp(&rank(b))
                 .then_with(|| a.geometry.loc.y.total_cmp(&b.geometry.loc.y))
         });
-        // Only cards in the current plan may keep an offscreen texture. The
-        // rail can show every workspace and a flight card for every moving
-        // window; without this sweep each one ever shown would retain a GPU
-        // buffer after it leaves the rail.
-        // IDs persist through a hidden rail and across other outputs' plans;
-        // pruning one output here would reassign IDs to its neighbors.
-        if other_rails_hidden && state.reveal <= 0.01 && !cards.iter().any(|card| card.workspace.is_none()) {
-            self.part_textures.borrow_mut().clear();
-        }
+        // Part textures have a two-frame working set, retired after rendering.
+        // Stable mesh IDs persist through hiding and across output plans.
         state.cards = cards.clone();
         if state
             .hover

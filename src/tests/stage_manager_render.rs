@@ -146,6 +146,42 @@ fn a_workspace_card_records_its_preview_privacy() {
 }
 
 #[test]
+fn the_first_member_keeps_its_privacy_after_focus_moves_away() {
+    use crate::ui::stage_manager::CardPrivacy;
+
+    let mut f = setup_workspace_rail_with(|config| {
+        config.window_rules.push(WindowRule {
+            block_out_from: Some(BlockOutFrom::hide(BlockOutTarget::ScreenCapture)),
+            ..Default::default()
+        });
+    });
+    let output = f.clarion_output(1);
+    let target = f.clarion().layout.stage_manager_workspaces(&output).into_iter()
+        .find(|ws| !ws.active && !ws.members.is_empty()).unwrap();
+    let first = target.members[0];
+    // Park a second member in the tiling layer, then focus a floating window
+    // and move that focus away. The remaining member must retain its rule.
+    let target_index = f.clarion().layout.monitor_for_output(&output).unwrap().idx_of_ws(target.id).unwrap();
+    let source_index = f.clarion().layout.monitor_for_output(&output).unwrap().active_workspace_idx();
+    let other = f.clarion().layout.windows().find(|(_, m)| m.core_id() != first).unwrap().1.window.clone();
+    f.clarion().layout.move_to_workspace(Some(&other), target_index, crate::layout::ActivateWindow::No);
+    let first_window = f.clarion().layout.windows().find(|(_, m)| m.core_id() == first).unwrap().1.window.clone();
+    f.clarion().layout.set_window_floating(Some(&first_window), true);
+    f.clarion().layout.move_to_workspace(Some(&first_window), source_index, crate::layout::ActivateWindow::No);
+    let target = f.clarion().layout.stage_manager_workspaces(&output).into_iter()
+        .find(|ws| ws.id == target.id).unwrap();
+    assert!(!target.members.is_empty(), "the workspace still has a member");
+    // The layout automatically focuses the remaining tiling member.
+    f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    let c = f.clarion();
+    let plan = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off);
+    let card = plan.cards.iter().find(|card| card.workspace == Some(target.id.get())).unwrap();
+    assert_eq!(card.front, target.members.first().copied());
+    assert_eq!(card.privacy, CardPrivacy::Hide);
+}
+
+#[test]
 fn workspace_rail_lists_a_workspace_and_clicking_it_switches() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
@@ -1370,7 +1406,14 @@ fn a_card_draws_the_live_window() {
 fn a_shm_card_keeps_top_and_bottom_in_order() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
+    let mut previous_clients = Vec::new();
+    f.clarion().display_handle.backend_handle().with_all_clients(|id| previous_clients.push(id));
     let client = f.add_client();
+    let mut owner = None;
+    f.clarion().display_handle.backend_handle().with_all_clients(|id| {
+        if !previous_clients.contains(&id) { owner = Some(id); }
+    });
+    let owner = owner.expect("new client is registered");
     let window = f.client(client).create_window();
     let surface = window.surface.clone();
     window.commit();
@@ -1386,7 +1429,11 @@ fn a_shm_card_keeps_top_and_bottom_in_order() {
     window.ack_last_and_commit();
     f.double_roundtrip(client);
     let (core_id, mapped) = f.clarion().layout.windows()
-        .find(|(_, mapped)| mapped.toplevel().wl_surface().id().protocol_id() == surface.id().protocol_id())
+        .find(|(_, mapped)| {
+            let server = mapped.toplevel().wl_surface();
+            server.id().protocol_id() == surface.id().protocol_id()
+                && server.client().is_some_and(|client| client.id() == owner)
+        })
         .map(|(_, mapped)| (mapped.core_id(), mapped.window.clone()))
         .expect("shm window mapped");
     let target = f.clarion().layout.stage_manager_workspaces(&output).into_iter().find(|ws| !ws.active).unwrap();
@@ -1420,6 +1467,89 @@ fn a_shm_card_keeps_top_and_bottom_in_order() {
     let bottom = pixel(center.y + card_height * 0.25);
     assert!(top[0] > 180 && top[1] < 70, "top should be red: {top:?}");
     assert!(bottom[1] > 180 && bottom[0] < 70, "bottom should be green: {bottom:?}");
+
+    // A new commit is sampled directly, without rebuilding an offscreen card.
+    let next = 0xff00_00ff_u32.to_ne_bytes().repeat(64 * 48);
+    f.client(client).window(&surface).attach_shm_pixels(&shm, 64, 48, &next);
+    f.client(client).window(&surface).commit();
+    f.double_roundtrip(client);
+    let now = f.clarion().clock.now_unadjusted();
+    let interval = f.clarion().stage_manager_ui.tuning().texture_interval_ms;
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_millis(interval + 1));
+    f.clarion().advance_animations();
+    let image = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let offset = (center.y.round() as usize * 1280 + center.x.round() as usize) * 4;
+    let blue = &image[offset..offset + 4];
+    assert!(blue[2] > 180 && blue[0] < 70 && blue[1] < 70,
+        "the live card samples the new commit rather than its cached red/green pixels: {blue:?}");
+}
+
+#[test]
+fn a_rotated_shm_card_samples_both_screen_quadrants() {
+    let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
+    let mut previous_clients = Vec::new();
+    f.clarion().display_handle.backend_handle().with_all_clients(|id| previous_clients.push(id));
+    let client = f.add_client();
+    let mut owner = None;
+    f.clarion().display_handle.backend_handle().with_all_clients(|id| {
+        if !previous_clients.contains(&id) { owner = Some(id); }
+    });
+    let owner = owner.expect("new client is registered");
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(client);
+    let mut bytes = Vec::with_capacity(48 * 64 * 4);
+    for _y in 0..64 {
+        for x in 0..48 {
+            bytes.extend_from_slice(&if x < 24 { 0xffff_0000_u32 } else { 0xff00_ff00_u32 }.to_ne_bytes());
+        }
+    }
+    let shm = f.client(client).state.shm.clone().unwrap();
+    let window = f.client(client).window(&surface);
+    window.surface.set_buffer_transform(wayland_client::protocol::wl_output::Transform::_90);
+    window.attach_shm_pixels(&shm, 48, 64, &bytes);
+    window.set_size(64, 48);
+    window.ack_last_and_commit();
+    f.double_roundtrip(client);
+    let (core_id, mapped) = f.clarion().layout.windows()
+        .find(|(_, mapped)| {
+            let server = mapped.toplevel().wl_surface();
+            server.id().protocol_id() == surface.id().protocol_id()
+                && server.client().is_some_and(|client| client.id() == owner)
+        })
+        .map(|(_, mapped)| (mapped.core_id(), mapped.window.clone()))
+        .expect("rotated shm window mapped");
+    let target = f.clarion().layout.stage_manager_workspaces(&output).into_iter().find(|ws| !ws.active).unwrap();
+    let index = f.clarion().layout.monitor_for_output(&output).unwrap().idx_of_ws(target.id).unwrap();
+    let active = f.clarion().layout.monitor_for_output(&output).unwrap().active_workspace_ref().id();
+    let active_index = f.clarion().layout.monitor_for_output(&output).unwrap().idx_of_ws(active).unwrap();
+    let existing: Vec<_> = f.clarion().layout.windows()
+        .filter(|(_, m)| target.members.contains(&m.core_id()))
+        .map(|(_, m)| m.window.clone()).collect();
+    for old in existing { f.clarion().layout.move_to_workspace(Some(&old), active_index, crate::layout::ActivateWindow::No); }
+    f.clarion().layout.move_to_workspace(Some(&mapped), index, crate::layout::ActivateWindow::No);
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+    f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    { let c = f.clarion(); let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off); }
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_secs(2));
+    f.clarion().advance_animations();
+    let (center, height) = {
+        let c = f.clarion();
+        let cards = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off).cards;
+        let card = cards.iter().find(|card| card.front == Some(core_id)).expect("rotated card");
+        (card_click_point(card, c.stage_manager_ui.tuning().shear), card.geometry.size.h)
+    };
+    let image = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let pixel = |y: f64| { let offset = (y.round() as usize * 1280 + center.x.round() as usize) * 4; &image[offset..offset + 4] };
+    let top = pixel(center.y - height * 0.25);
+    let bottom = pixel(center.y + height * 0.25);
+    assert!(top[1] > 180 && top[0] < 70, "rotated top quadrant is green: {top:?}");
+    assert!(bottom[0] > 180 && bottom[1] < 70, "rotated bottom quadrant is red: {bottom:?}");
 }
 
 #[test]
@@ -1441,8 +1571,8 @@ fn a_hidden_window_leaves_an_empty_slot_in_the_rail_card() {
         at(&image, center)
     );
 
-    // A hide rule keeps the slot but the card texture must not carry the
-    // window: the rail renders card textures through the capture route.
+    // A hide rule keeps an opaque placeholder in the slot without sampling
+    // the private window.
     let mut hidden = setup_workspace_rail_with(|config| {
         config.window_rules.push(WindowRule {
             block_out_from: Some(BlockOutFrom::hide(BlockOutTarget::ScreenCapture)),
@@ -1457,6 +1587,9 @@ fn a_hidden_window_leaves_an_empty_slot_in_the_rail_card() {
         "a hidden window must leave an empty slot instead of a preview: {:?}",
         at(&image, center)
     );
+    let pixel = at(&image, center + Point::from((0., 22.)));
+    assert!(pixel[3] == 255 && pixel[0] > 15 && pixel[0] < 200,
+        "the hidden card has a visible dark placeholder: {pixel:?}");
 }
 
 /// The projected centre of a rail card, where a click hits it.
@@ -2048,13 +2181,13 @@ fn a_toplevel_resolves_its_live_texture() {
         })
         .map(|(_, window)| window)
         .expect("the shm window is mapped");
-    let (size, used, transform, _commit) = state
+    let (size, view, buffer_size, transform, commit) = state
         .backend
         .with_renderer(|renderer| match renderer {
             AnyRenderer::Gles(renderer) => {
                 mapped.toplevel_texture(renderer).map(|t| match t.source {
                     ToplevelTextureSource::Texture(texture) => {
-                        (texture.size(), t.used, t.transform, t.commit)
+                        (texture.size(), t.view, t.buffer_size, t.transform, t.commit)
                     }
                     ToplevelTextureSource::Solid(_) => panic!("the shm window is a real texture"),
                 })
@@ -2064,6 +2197,8 @@ fn a_toplevel_resolves_its_live_texture() {
         .unwrap()
         .expect("the shm window exports a texture");
     assert_eq!((size.w, size.h), (64, 40));
-    assert_eq!((used.w, used.h), (64.0, 40.0));
+    assert_eq!((view.dst.w, view.dst.h), (mapped.size().w, mapped.size().h));
+    assert_eq!((buffer_size.w, buffer_size.h), (64, 40));
     assert_eq!(transform, Transform::Normal);
+    assert_ne!(commit, smithay::backend::renderer::utils::CommitCounter::default());
 }
