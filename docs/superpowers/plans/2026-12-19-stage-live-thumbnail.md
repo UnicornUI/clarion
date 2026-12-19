@@ -791,6 +791,11 @@ Expected: FAIL（字段仍在/像素有跳变）。
 - 更新测试里的 `texture_size`/`texture_radius` 断言：改成几何/内容矩形断言（例如返程起点
   姿态直接比 `geometry`），不要为编译删断言。
 - 交接：`flight_landed` 时飞行卡消失、接收卡 alpha 1，两者窗口四边形同源同投影。
+- **飞行窗口四边形（2026-12-19 追加）**：flight/return 卡的窗口四边形用**完整姿态**
+  （`Rectangle::from_size(card.slot_size)`），不要再把窗口 letterbox 进姿态。姿态两端都与窗口同
+  宽高比，数值上 fit≈1 但不是精确 1，亚像素 letterbox 会改变边缘采样；吸附后姿态就等于接收卡
+  的 content 矩形，四边形因此逐位一致。分组 workspace 的飞行终点用与渲染器相同的
+  `card_window_rect(slot, window, members)`（stack-aware），不要用 slot 版 letterbox。
 - **终端吸附（2026-12-19 追加）**：`WORKSPACE_LANDING_HANDOFF` 的注释一直声称“pose is snapped
   to the target”，但代码没有 snap；实测切换前一帧与接收卡的投影矩形仍差约 2px。新增
   `WORKSPACE_LANDING_SNAP = 2.5`（逻辑 px）：`outgoing_pose` 在 loc/size 四个分量都进入阈值时
