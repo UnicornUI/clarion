@@ -1406,14 +1406,8 @@ fn a_card_draws_the_live_window() {
 fn a_shm_card_keeps_top_and_bottom_in_order() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
-    let mut previous_clients = Vec::new();
-    f.clarion().display_handle.backend_handle().with_all_clients(|id| previous_clients.push(id));
+    let previous_windows: Vec<_> = f.clarion().layout.windows().map(|(_, mapped)| mapped.core_id()).collect();
     let client = f.add_client();
-    let mut owner = None;
-    f.clarion().display_handle.backend_handle().with_all_clients(|id| {
-        if !previous_clients.contains(&id) { owner = Some(id); }
-    });
-    let owner = owner.expect("new client is registered");
     let window = f.client(client).create_window();
     let surface = window.surface.clone();
     window.commit();
@@ -1432,7 +1426,7 @@ fn a_shm_card_keeps_top_and_bottom_in_order() {
         .find(|(_, mapped)| {
             let server = mapped.toplevel().wl_surface();
             server.id().protocol_id() == surface.id().protocol_id()
-                && server.client().is_some_and(|client| client.id() == owner)
+                && !previous_windows.contains(&mapped.core_id())
         })
         .map(|(_, mapped)| (mapped.core_id(), mapped.window.clone()))
         .expect("shm window mapped");
@@ -1488,14 +1482,8 @@ fn a_shm_card_keeps_top_and_bottom_in_order() {
 fn a_rotated_shm_card_samples_both_screen_quadrants() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
-    let mut previous_clients = Vec::new();
-    f.clarion().display_handle.backend_handle().with_all_clients(|id| previous_clients.push(id));
+    let previous_windows: Vec<_> = f.clarion().layout.windows().map(|(_, mapped)| mapped.core_id()).collect();
     let client = f.add_client();
-    let mut owner = None;
-    f.clarion().display_handle.backend_handle().with_all_clients(|id| {
-        if !previous_clients.contains(&id) { owner = Some(id); }
-    });
-    let owner = owner.expect("new client is registered");
     let window = f.client(client).create_window();
     let surface = window.surface.clone();
     window.commit();
@@ -1517,7 +1505,7 @@ fn a_rotated_shm_card_samples_both_screen_quadrants() {
         .find(|(_, mapped)| {
             let server = mapped.toplevel().wl_surface();
             server.id().protocol_id() == surface.id().protocol_id()
-                && server.client().is_some_and(|client| client.id() == owner)
+                && !previous_windows.contains(&mapped.core_id())
         })
         .map(|(_, mapped)| (mapped.core_id(), mapped.window.clone()))
         .expect("rotated shm window mapped");
