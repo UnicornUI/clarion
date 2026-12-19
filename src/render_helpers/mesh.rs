@@ -37,6 +37,8 @@ fn push_vertex(output: &mut Vec<f32>, vertex: MeshVertex) {
         vertex.position[1],
         vertex.uv[0],
         vertex.uv[1],
+        vertex.position[0],
+        vertex.position[1],
     ]);
 }
 
@@ -194,8 +196,11 @@ pub struct MeshProgram {
     uniform_tex: ffi::types::GLint,
     uniform_tex_scale: ffi::types::GLint,
     uniform_alpha: ffi::types::GLint,
+    uniform_quad_size: ffi::types::GLint,
+    uniform_corner_radius: ffi::types::GLint,
     attrib_position: ffi::types::GLint,
     attrib_uv: ffi::types::GLint,
+    attrib_unit_position: ffi::types::GLint,
 }
 
 impl MeshProgram {
@@ -213,8 +218,11 @@ impl MeshProgram {
                 uniform_tex: gl.GetUniformLocation(program, c"tex".as_ptr()),
                 uniform_tex_scale: gl.GetUniformLocation(program, c"tex_scale".as_ptr()),
                 uniform_alpha: gl.GetUniformLocation(program, c"alpha".as_ptr()),
+                uniform_quad_size: gl.GetUniformLocation(program, c"quad_size".as_ptr()),
+                uniform_corner_radius: gl.GetUniformLocation(program, c"corner_radius".as_ptr()),
                 attrib_position: gl.GetAttribLocation(program, c"position".as_ptr()),
                 attrib_uv: gl.GetAttribLocation(program, c"uv".as_ptr()),
+                attrib_unit_position: gl.GetAttribLocation(program, c"unit_position".as_ptr()),
             })
         })?
     }
@@ -239,6 +247,8 @@ pub struct MeshRenderElement {
     vertices: Rc<[MeshVertex]>,
     texture_scale: [f32; 2],
     alpha: f32,
+    corner_radius: f32,
+    corner_plane: [f32; 2],
     kind: Kind,
 }
 
@@ -268,6 +278,8 @@ impl MeshRenderElement {
             vertices: vertices.into(),
             texture_scale,
             alpha,
+            corner_radius: 0.,
+            corner_plane: [0., 0.],
             kind,
         }
     }
@@ -298,8 +310,18 @@ impl MeshRenderElement {
             vertices: vertices.into(),
             texture_scale,
             alpha,
+            corner_radius: 0.,
+            corner_plane: [0., 0.],
             kind,
         }
+    }
+
+    /// `radius` and `plane` are in logical coordinates of the unprojected card plane.
+    /// A nonpositive radius leaves the mesh unmasked.
+    pub fn with_corner_radius(mut self, radius: f32, plane: Size<f64, Logical>) -> Self {
+        self.corner_radius = radius;
+        self.corner_plane = [plane.w as f32, plane.h as f32];
+        self
     }
 
     pub fn is_available(renderer: &mut GlesRenderer) -> bool {
@@ -402,7 +424,7 @@ impl RenderElement<GlesRenderer> for MeshRenderElement {
                 && rect.loc.y.saturating_add(rect.size.h) >= dest.size.h
         });
         if damage_covers_dest && source_is_full {
-            resources.vertices.reserve(self.vertices.len() * 4);
+            resources.vertices.reserve(self.vertices.len() * 6);
             for &vertex in self.vertices.iter() {
                 push_vertex(&mut resources.vertices, vertex);
             }
@@ -457,9 +479,9 @@ impl RenderElement<GlesRenderer> for MeshRenderElement {
             return Ok(());
         }
 
-        let vertex_count = (resources.vertices.len() / 4) as i32;
+        let vertex_count = (resources.vertices.len() / 6) as i32;
 
-        for vertex in resources.vertices.as_chunks_mut::<4>().0 {
+        for vertex in resources.vertices.as_chunks_mut::<6>().0 {
             vertex[0] = (vertex[0] - source_min[0]) / source_size[0] * dest.size.w as f32;
             vertex[1] = (vertex[1] - source_min[1]) / source_size[1] * dest.size.h as f32;
         }
@@ -494,6 +516,12 @@ impl RenderElement<GlesRenderer> for MeshRenderElement {
                         self.texture_scale[1],
                     );
                     gl.Uniform1f(program.uniform_alpha, self.alpha);
+                    gl.Uniform1f(program.uniform_corner_radius, self.corner_radius);
+                    gl.Uniform2f(
+                        program.uniform_quad_size,
+                        self.corner_plane[0],
+                        self.corner_plane[1],
+                    );
                     gl.UniformMatrix3fv(
                         program.uniform_matrix,
                         1,
@@ -509,7 +537,7 @@ impl RenderElement<GlesRenderer> for MeshRenderElement {
                         ffi::STREAM_DRAW,
                     );
 
-                    let stride = (4 * std::mem::size_of::<f32>()) as i32;
+                    let stride = (6 * std::mem::size_of::<f32>()) as i32;
                     gl.EnableVertexAttribArray(program.attrib_position as u32);
                     if supports_instancing {
                         // Smithay's regular texture path leaves its per-instance attribute at a
@@ -518,6 +546,7 @@ impl RenderElement<GlesRenderer> for MeshRenderElement {
                         // samples one texel and the whole mesh becomes a solid color.
                         gl.VertexAttribDivisor(program.attrib_position as u32, 0);
                         gl.VertexAttribDivisor(program.attrib_uv as u32, 0);
+                        gl.VertexAttribDivisor(program.attrib_unit_position as u32, 0);
                     }
                     gl.VertexAttribPointer(
                         program.attrib_position as u32,
@@ -536,11 +565,21 @@ impl RenderElement<GlesRenderer> for MeshRenderElement {
                         stride,
                         (2 * std::mem::size_of::<f32>()) as *const _,
                     );
+                    gl.EnableVertexAttribArray(program.attrib_unit_position as u32);
+                    gl.VertexAttribPointer(
+                        program.attrib_unit_position as u32,
+                        2,
+                        ffi::FLOAT,
+                        ffi::FALSE,
+                        stride,
+                        (4 * std::mem::size_of::<f32>()) as *const _,
+                    );
 
                     gl.DrawArrays(ffi::TRIANGLES, 0, vertex_count);
 
                     gl.DisableVertexAttribArray(program.attrib_position as u32);
                     gl.DisableVertexAttribArray(program.attrib_uv as u32);
+                    gl.DisableVertexAttribArray(program.attrib_unit_position as u32);
                     gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
                     gl.BindTexture(ffi::TEXTURE_2D, 0);
                 }
@@ -799,8 +838,8 @@ mod tests {
         );
 
         assert!(!output.is_empty());
-        assert_eq!(output.len() % 12, 0);
-        for vertex in output.as_chunks::<4>().0 {
+        assert_eq!(output.len() % 18, 0);
+        for vertex in output.as_chunks::<6>().0 {
             assert!((0.25..=0.75).contains(&vertex[0]));
             assert!((0.25..=0.75).contains(&vertex[1]));
             assert_eq!(vertex[0], vertex[2]);
@@ -846,7 +885,7 @@ mod tests {
         }
 
         assert!(!output.is_empty());
-        for vertex in output.as_chunks_mut::<4>().0 {
+        for vertex in output.as_chunks_mut::<6>().0 {
             vertex[0] = (vertex[0] - source.min[0]) / (source.max[0] - source.min[0]);
             vertex[1] = (vertex[1] - source.min[1]) / (source.max[1] - source.min[1]);
             assert!((0.0..=1.0).contains(&vertex[0]));

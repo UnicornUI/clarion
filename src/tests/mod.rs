@@ -25,6 +25,7 @@ mod image_copy_capture;
 mod layer_shell;
 mod lock_screen_layers;
 mod minimized;
+mod mesh_render;
 mod mode_transitions;
 mod mru_frame_callbacks;
 mod output_preview;
