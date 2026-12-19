@@ -1612,13 +1612,11 @@ fn an_open_resting_rail_requests_periodic_refresh_pulses() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
     f.clarion().stage_manager_pointer_moved(&output, Point::from((1., 120.)));
-    f.clarion_complete_animations();
     f.clarion().stage_manager_ui.update_config(true);
     {
         let c = f.clarion();
         let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off);
     }
-    f.clarion_complete_animations();
     let now = f.clarion().clock.now_unadjusted();
     f.clarion().clock.set_unadjusted(now + std::time::Duration::from_millis(100));
     assert!(f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
@@ -1629,7 +1627,30 @@ fn an_open_resting_rail_requests_periodic_refresh_pulses() {
         let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off);
     }
     assert!(!f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
-    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_millis(150));
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_millis(199));
+    assert!(!f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_millis(200));
+    assert!(f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
+    f.clarion().stage_manager_ui.advance_animations();
+    f.clarion().stage_manager_ui.update_config(true);
+    {
+        let c = f.clarion();
+        let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off);
+    }
+
+    f.clarion().stage_manager_pointer_left();
+    let hide_delay = f.clarion().stage_manager_ui.tuning().hide_delay_ms;
+    let close_now = f.clarion().clock.now_unadjusted();
+    f.clarion().clock.set_unadjusted(
+        close_now + std::time::Duration::from_millis(hide_delay + 1),
+    );
+    f.clarion().stage_manager_ui.tick();
+    f.clarion_complete_animations();
+    {
+        let c = f.clarion();
+        let _ = c.stage_manager_ui.plan(&output, &c.layout, c.config.borrow().animations.off);
+    }
+    f.clarion().clock.set_unadjusted(close_now + std::time::Duration::from_secs(10));
     assert!(!f.clarion().stage_manager_ui.are_animations_ongoing_on(&output));
 }
 

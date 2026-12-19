@@ -745,15 +745,6 @@ impl StageManagerUi {
             .entry(output.clone())
             .or_insert_with(OutputState::new);
 
-        let rail_open = state.reveal > 0.01 || state.workspace_swap.is_some();
-        if rail_open {
-            state.refresh_at.get_or_insert_with(|| {
-                self.clock.now_unadjusted()
-                    + Duration::from_millis(self.tuning.texture_interval_ms)
-            });
-        } else {
-            state.refresh_at = None;
-        }
         let was_open = state.target > 0.5;
         let should_open = if pos.x <= self.tuning.reveal_px {
             true
@@ -1417,6 +1408,17 @@ impl StageManagerUi {
             state.scroll_target = 0.;
             state.scroll_anim = None;
         }
+        let rail_open = state.reveal > 0.01
+            || state.reveal_anim.is_some()
+            || state.target != 0.
+            || state.workspace_swap.is_some();
+        if rail_open {
+            state
+                .refresh_at
+                .get_or_insert(self.clock.now_unadjusted());
+        } else {
+            state.refresh_at = None;
+        }
 
         let geometry_windows: Vec<(u64, Size<f64, Logical>)> = windows
             .iter()
@@ -1914,7 +1916,7 @@ impl StageManagerUi {
         let refresh_interval = Duration::from_millis(self.tuning.texture_interval_ms);
         for state in outputs.values_mut() {
             if state.refresh_at.is_some_and(|refresh_at| now >= refresh_at) {
-                state.refresh_at = state.refresh_at.map(|refresh_at| refresh_at + refresh_interval);
+                state.refresh_at = Some(now + refresh_interval);
             }
             state.reveal_anim.take_if(|anim| anim.is_done());
             state.hover_flips.retain(|_, anim| !anim.is_done());
