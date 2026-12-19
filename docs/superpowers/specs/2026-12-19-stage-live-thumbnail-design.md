@@ -58,9 +58,11 @@
 `StageRailCard`（`src/ui/stage_manager/mod.rs`）改为描述“要画什么”，不再携带窗口内容的
 离屏纹理参数：
 
-- `core_id: u64`：仍用于纹理缓存键，但只覆盖 plate/占位/拖放高亮这些**小纹理**。
-- `window: Option<u64>`：卡片前层窗口的 core id；飞行卡/返回卡用它采样 live 纹理。
-- `members: Vec<u64>` / `front: Option<u64>`：保留，供图标行、命中、stack 布局。
+- `core_id: u64`：卡片身份（hover、命中、plan 记账）；plate/占位的小纹理按几何参数缓存，
+  不再按它缓存窗口内容。
+- `front: Option<u64>`：卡片前层窗口的 core id，**就是**采样 live 纹理的窗口；飞行卡/返回卡
+  也用它（不新增 `window` 字段）。
+- `members: Vec<u64>` / `workspace: Option<u64>`：保留，供图标行、命中、stack 布局、排序。
 - `privacy: CardPrivacy`：`Normal` / `Fill` / `Hide`，由窗口规则 + 预览 target 在 plan 阶段决定。
 - `geometry` / `angle` / `alpha`：不变。
 - 删除/失去用途：`texture_size`（窗口内容）、`texture_radius`、`CardTexture.rendered_*`
@@ -74,39 +76,40 @@
 
 ### 5.1 窗口纹理查询
 
-纹理查询放在台前调度的预览路径（`src/ui/stage_manager/render.rs` 新建
-`StageThumbnailLookup`），**不**扩展 `layout/scene_source.rs` 的 `WindowLookup`——后者是
-布局用的、没有渲染器访问。
+纹理查询挂在窗口本身（`src/window/mapped.rs`），**不**改布局的 `WindowLookup`：
 
 ```rust
-pub(crate) enum WindowTextureSource {
-    Gles(GlesTexture),
-    Vulkan(VulkanTexture),
-}
-
-pub(crate) struct WindowTexture {
-    pub(crate) source: WindowTextureSource,
-    /// 可见缓冲区尺寸（作为 mesh 的 used_texture_size）
-    pub(crate) used: Size<f64, Buffer>,
-    /// 缓冲区 scale/transform，用于 UV 与尺寸换算
+pub(crate) struct ToplevelTexture<T> {
+    pub(crate) texture: T,
+    /// 表面 view 的逻辑尺寸
+    pub(crate) buffer_size: Size<i32, Logical>,
+    pub(crate) view: SurfaceView,
     pub(crate) transform: Transform,
-    pub(crate) scale: f64,
+    /// 表面提交计数（mesh damage）
+    pub(crate) commit: CommitCounter,
 }
 
-pub(crate) trait StageThumbnailLookup {
-    fn texture(&self, id: u64) -> Option<WindowTexture>;
+impl Mapped {
+    pub(crate) fn toplevel_texture<R: ClarionRenderer>(
+        &self,
+        renderer: &mut R,
+    ) -> Option<ToplevelTexture<R::TextureId>>;
 }
 ```
 
-- `texture` 从窗口资源/渲染器纹理缓存解析 **toplevel 表面**的当前缓冲区纹理；无 buffer、
-  未映射、纹理已回收时返回 `None`。
-- 返回的是纹理句柄的克隆（GLES/Vulkan 纹理句柄是引用计数/句柄语义），不复制像素。
+- 只取 **toplevel 表面**当前缓冲区的纹理句柄克隆；无 buffer、未映射、纹理已回收时返回
+  `None`；`SolidColor`（单像素 buffer）也返回 `None`，让卡片走占位路径。
+- 渲染层（`src/ui/stage_manager/render.rs`）拿现有的 `windows: &dyn WindowLookup<Mapped>`
+  调它并包成 `WindowTexture<T> { texture, used, transform, commit }`；不需要新的对象安全
+  trait，也不需要 `OutputScene`/compositor 接线（`from_surface` 需要 `&mut Renderer`，
+  对象安全 trait 做不到）。
 - `privacy` 由 plan 通过窗口规则 + 预览 target 计算后放进 `StageRailCard.privacy`；
-  `texture` 只负责“有没有内容”。
+  纹理查询只负责“有没有内容”。
 
-实现验证点（Phase 1 先做）：Smithay 的 `WaylandSurfaceRenderElement` 不公开纹理；
-需要从我们的窗口资源/原生渲染元素取到纹理，或在 vendored Smithay 增加一个只读访问器。
-这是本设计唯一的硬前提，先写一个 spike 确认，再进入实现。
+已确认（Phase 1 spike）：vendored Smithay 的 `WaylandSurfaceRenderElement::texture()`
+返回公开枚举 `WaylandSurfaceTexture::Texture(R::TextureId)`，`Element` 提供
+`current_commit()`/`transform()`，元素提供 `buffer_size()`/`view()`，因此不需要 vendored
+补丁。
 
 ### 5.2 live 卡片 mesh
 
@@ -198,8 +201,8 @@ GLES 与 Vulkan 两个路径都要支持。圆角遮罩用 **quad 的 UV 乘几�
 
 ## 10. 分期
 
-- **Phase 1（渲染器与模型）**：`WindowTexture`/`WindowLookup::texture`、`LiveCardMesh`、
-  圆角遮罩、隐私四边形；卡片/飞行模型改造；保留 plate/占位的小纹理。
+- **Phase 1（渲染器与模型）**：`Mapped::toplevel_texture` / `WindowTexture<T>`、
+  `LiveCardMesh`、圆角遮罩、隐私四边形；卡片/飞行模型改造；保留 plate/占位的小纹理。
 - **Phase 2（移除旧路径）**：删除窗口内容的离屏卡片纹理、`texture_size`/`rendered_content`/
   最后一段纹理切换；交接、反向、hover、图标全部走新路径；像素级交接测试通过。
 - **Phase 3（可选）**：toplevel 之外的 surface tree 逐元素用同一仿射绘制（subsurface/
@@ -223,8 +226,8 @@ GLES 与 Vulkan 两个路径都要支持。圆角遮罩用 **quad 的 UV 乘几�
 
 ## 12. 风险 / 开放问题
 
-- **纹理访问**：Smithay 的 surface 元素不公开纹理；需要窗口资源或 vendored Smithay 增加
-  只读访问器。先在 Phase 1 验证；若不可行，退回“共享快照”方案需重新评估显存。
+- **纹理访问**：已确认 `WaylandSurfaceElement::texture()` 公开纹理句柄，无需 vendored
+  补丁（见 §5.1）。
 - **toplevel-only**：使用 subsurfaces 的客户端在缩略图里会缺子表面内容（Phase 3）。
 - **纹理生命周期**：客户端 unmap/回收时的竞态；`texture()` 必须返回可安全采样的句柄，
   否则跳过。
