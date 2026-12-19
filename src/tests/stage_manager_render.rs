@@ -765,8 +765,31 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
     f.clarion()
         .clock
-        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms * 9 / 10));
-    let hidden_alpha = {
+        .set_unadjusted(now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms / 5));
+    let (hidden_alpha, riding_icon_height) = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace == Some(source.get()))
+            .expect("the receiving card is in the rail");
+        let icons = plan
+            .icon_cards
+            .iter()
+            .find(|icons| icons.members == card.members)
+            .expect("the receiving card keeps its icon row");
+        (card.alpha, icons.geometry.size.h)
+    };
+    assert!(
+        hidden_alpha <= 0.01,
+        "the receiving card must not appear before the window reaches it"
+    );
+    let slot_height = {
         let clarion = f.clarion();
         let plan = clarion.stage_manager_ui.plan(
             &output,
@@ -777,11 +800,13 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             .iter()
             .find(|card| card.workspace == Some(source.get()))
             .expect("the receiving card is in the rail")
-            .alpha
+            .geometry
+            .size
+            .h
     };
     assert!(
-        hidden_alpha <= 0.01,
-        "the receiving card must not appear before the window reaches it"
+        riding_icon_height > slot_height + 20.,
+        "the icon row rides the flying window instead of waiting in its slot"
     );
 
     // The outgoing window has just flown into this slot; the receiving card
@@ -814,8 +839,8 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         "the outgoing card must be visible at handoff"
     );
     assert!(
-        icon_alpha < 1.,
-        "the icon row starts its own fade at handoff instead of appearing with the card"
+        icon_alpha > 0.99,
+        "the icon row has already faded in while riding the window"
     );
 
     // The icon row finishes its fade after the landing.

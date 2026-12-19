@@ -312,8 +312,16 @@ impl StageManagerUi {
             // tilted card.
             let cos = card.angle.cos().abs().max(0.2);
             let tan = card.angle.tan();
-            let step = icon_size * 0.86 * cos;
-            let start_x = card.geometry.loc.x - icon_size * 0.30;
+            // Keep the row inside the card so it never hugs the screen edge;
+            // shrink the step only when the row would overflow the card.
+            let pad = (card.geometry.size.w * 0.06).clamp(4., 10.);
+            let start_x = card.geometry.loc.x + pad;
+            let available = (card.geometry.size.w - pad * 2. - icon_size * cos).max(1.);
+            let step = if app_ids.len() > 1 {
+                (icon_size * 0.86 * cos).min((available / (app_ids.len() - 1) as f64).max(1.))
+            } else {
+                0.
+            };
             let bottom_y = card.geometry.loc.y + card.geometry.size.h - icon_size * 0.64;
             for (index, app_id) in app_ids.iter().enumerate().rev() {
                 let Some((buffer, source)) = icons.badge(app_id) else {

@@ -51,6 +51,11 @@ const WORKSPACE_REFLOW_SHARE: f64 = 0.5;
 /// snap is invisible and the card never appears before the window.
 const WORKSPACE_LANDING_HANDOFF: f64 = 0.985;
 
+/// Share of the outgoing flight over which the icon row fades in while it
+/// rides the window. By the time the window becomes the card the row is
+/// already fully visible at the card slot.
+const WORKSPACE_ICON_APPEAR_SHARE: f64 = 0.3;
+
 /// The window-content rect inside a rail card slot, matching the offscreen card
 /// texture's letterbox fit. Flights use it as their endpoint so the window ends
 /// exactly where the card draws its content instead of at the card outline.
@@ -332,14 +337,7 @@ struct OutputState {
     /// last window out of a workspace). Each animation fades and slides the
     /// card in from above the rail.
     card_entries: HashMap<u64, Animation>,
-    /// Icon rows that start fading in when a workspace flight lands, so the
-    /// card chrome appears after the window has become the card instead of
-    /// during the approach.
-    icon_fades: HashMap<u64, Animation>,
-    /// When the next outgoing flight hands off: `(workspace, clock instant)`.
-    /// The icon fade starts from here even if no frame renders exactly at the
-    /// handoff, so a skipped frame cannot leave the row fully visible.
-    landing_icon: Option<(u64, Duration)>,
+
     /// Vertical scroll of an overflowing strip, in logical pixels. `scroll`
     /// is the animated position; `scroll_target` accumulates wheel notches.
     scroll: f64,
@@ -368,8 +366,7 @@ impl OutputState {
             workspace_swap_origin: None,
             reflow_cards: Vec::new(),
             card_entries: HashMap::new(),
-            icon_fades: HashMap::new(),
-            landing_icon: None,
+
             scroll: 0.,
             scroll_target: 0.,
             scroll_anim: None,
@@ -764,8 +761,6 @@ impl StageManagerUi {
             .cloned()
             .collect();
         state.card_entries.clear();
-        state.icon_fades.clear();
-        state.landing_icon = None;
         state.workspace_flights.clear();
         for (core_id, from) in outgoing {
             state.workspace_flights.push(WorkspaceFlight {
@@ -789,13 +784,6 @@ impl StageManagerUi {
                 workspace: None,
             });
         }
-        state.landing_icon = (!outgoing.is_empty()).then(|| {
-            let at = self.clock.now()
-                + Duration::from_millis(
-                    (self.tuning.fly_ms as f64 * WORKSPACE_LANDING_HANDOFF) as u64,
-                );
-            (source, at)
-        });
         state.workspace_swap_source = Some(source);
         state.workspace_swap_origin = origin;
         state.workspace_swap = Some(Animation::ease(
@@ -824,8 +812,6 @@ impl StageManagerUi {
             state.workspace_swap_origin = None;
             state.reflow_cards.clear();
             state.card_entries.clear();
-            state.icon_fades.clear();
-            state.landing_icon = None;
         }
     }
 
@@ -1008,22 +994,6 @@ impl StageManagerUi {
         let state = outputs
             .entry(output.clone())
             .or_insert_with(OutputState::new);
-
-        if let Some((workspace, at)) = state.landing_icon {
-            if self.clock.now() >= at {
-                state.icon_fades.entry(workspace_card_key(workspace)).or_insert_with(|| {
-                    Animation::ease(
-                        self.clock.clone(),
-                        0.,
-                        1.,
-                        0.,
-                        self.tuning.landing_ms,
-                        Curve::MACOS_EASE_OUT,
-                    )
-                });
-                state.landing_icon = None;
-            }
-        }
 
         if let Some(anim) = &state.reveal_anim {
             state.reveal = anim.clamped_value().clamp(0., 1.);
@@ -1257,22 +1227,45 @@ impl StageManagerUi {
         let mut icon_cards = Vec::new();
         if let Some(swap) = &state.workspace_swap {
             let t = swap.clamped_value().clamp(0., 1.);
-            let reflow_t = (t / WORKSPACE_REFLOW_SHARE).clamp(0., 1.);
+            let linear_t = swap.linear_progress();
+            let fade_share =
+                (self.tuning.window_fade_ms as f64 / self.tuning.fly_ms.max(1) as f64)
+                    .clamp(0.01, 1.);
+            let origin_fade = (linear_t / fade_share).clamp(0., 1.);
             for card in &cards {
-                let Some(_workspace) = card.workspace else {
+                let Some(workspace) = card.workspace else {
                     continue;
                 };
-                // The icon row sits in the card slot and fades in after the
-                // window has become the card; it must not ride the flight.
-                let fade = state
-                    .icon_fades
-                    .get(&card.core_id)
-                    .map_or(1., |anim| anim.clamped_value()) as f32;
+                let outgoing = state
+                    .workspace_flights
+                    .iter()
+                    .find(|flight| flight.workspace == Some(workspace) && !flight.incoming);
+                let (geometry, angle, alpha) = if let Some(flight) = outgoing {
+                    if flight_landed(flight, t, linear_t) {
+                        (card.geometry, card.angle, 1.)
+                    } else {
+                        // The row rides the window and fades in during the
+                        // approach, so it lands with the card instead of
+                        // appearing at the slot.
+                        let (pose, angle) = outgoing_pose(
+                            flight.from,
+                            flight.to,
+                            flight.from_angle,
+                            flight.to_angle,
+                            t,
+                        );
+                        let appear = (linear_t / WORKSPACE_ICON_APPEAR_SHARE).clamp(0., 1.);
+                        let alpha = (appear * appear * (3. - 2. * appear)) as f32;
+                        (pose, angle, alpha)
+                    }
+                } else {
+                    (card.geometry, card.angle, card.alpha)
+                };
                 icon_cards.push(StageRailIconCard {
                     members: card.members.clone(),
-                    geometry: card.geometry,
-                    angle: card.angle,
-                    alpha: card.alpha * fade,
+                    geometry,
+                    angle,
+                    alpha,
                 });
             }
             if let Some(incoming) = state
@@ -1286,14 +1279,26 @@ impl StageManagerUi {
                     .filter(|flight| flight.incoming)
                     .map(|flight| flight.core_id)
                     .collect();
+                // Icons belong to the clicked card, not to the flight's
+                // content rect, so use the card slot that is still in the
+                // reflow snapshot.
+                let (geometry, angle) = state
+                    .workspace_swap_origin
+                    .and_then(|origin| {
+                        state
+                            .reflow_cards
+                            .iter()
+                            .find(|card| card.workspace == Some(origin))
+                            .map(|card| (card.geometry, card.angle))
+                    })
+                    .unwrap_or((incoming.from, incoming.from_angle));
                 icon_cards.push(StageRailIconCard {
                     members,
-                    geometry: incoming.from,
-                    angle: incoming.from_angle,
-                    alpha: (1. - reflow_t) as f32,
+                    geometry,
+                    angle,
+                    alpha: (1. - origin_fade) as f32,
                 });
             }
-            let linear_t = swap.linear_progress();
             for flight in &state.workspace_flights {
                 let landed = flight_landed(flight, t, linear_t);
                 if landed {
@@ -1336,23 +1341,14 @@ impl StageManagerUi {
             icon_cards = cards
                 .iter()
                 .filter_map(|card| {
-                    card.workspace.map(|_| {
-                        let fade = state
-                            .icon_fades
-                            .get(&card.core_id)
-                            .map_or(1., |anim| anim.clamped_value()) as f32;
-                        StageRailIconCard {
-                            members: card.members.clone(),
-                            geometry: card.geometry,
-                            angle: card.angle,
-                            alpha: card.alpha * fade,
-                        }
+                    card.workspace.map(|_| StageRailIconCard {
+                        members: card.members.clone(),
+                        geometry: card.geometry,
+                        angle: card.angle,
+                        alpha: card.alpha,
                     })
                 })
                 .collect();
-            state.icon_fades.retain(|key, anim| {
-                !anim.is_done() && cards.iter().any(|card| card.core_id == *key)
-            });
         }
         // The scene pass is front-to-back. Flight cards must stay above the
         // rail cards they are landing on, so they sort first; within each
