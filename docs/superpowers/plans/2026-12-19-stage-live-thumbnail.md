@@ -913,8 +913,10 @@ Expected: PASS（若已由 Task 6 保证则记录为回归测试；若失败按 
 - spec 末尾“实现偏差”记录：没有 `StageThumbnailLookup` trait（用 `Mapped::toplevel_texture`）；
   `ToplevelTexture` 字段是 `source/view/buffer_size/transform/commit`；UV 由 `view.src` +
   `to_buffer` 生成、GLES 单独翻 V；part 纹理走 `import_memory` 缓存 + per-frame generation；
-  终端 `WORKSPACE_LANDING_SNAP = 2.5px`；已知限制：GLES external 纹理按 2D 采样、subsurface 未
-  覆盖（Phase 3）。
+  终端 `WORKSPACE_LANDING_SNAP = 3.0px`；交接验收：内容矩形内缩 1.5px 的 ≤8/通道、中心
+  24×24 patch 精确相等、内容矩形外精确相等（1.5px AA 边界环不计——两条独立浮点路径在高对比
+  边缘上的亚像素 coverage 差异）；已知限制：GLES external 纹理按 2D 采样、subsurface 未覆盖
+  （Phase 3）。
 
 - [ ] **Step 4: 全量门禁**
 
@@ -942,9 +944,9 @@ git commit -m "docs: record the live rail thumbnail implementation"
   §9 性能 → Task 6/9 的缓存与计数；§11 测试 → 各 Task 的测试 + Task 7/8/9 的像素/隐私/
   缓存测试。
 - 未覆盖：Phase 3（subsurface/mipmap）按 spec 明确留作后续，不在本计划内。
-- 类型一致性：`CardPrivacy`/`WindowTexture<T>`/`with_corner_radius`/`CardPart` 在
-  Task 2/3/4/6/8 使用同一命名；`StageRailCard.privacy` 在 Task 5/6/8 一致；`front` 是唯一
-  的 live 窗口 id。
+- 类型一致性：`CardPrivacy`/`ToplevelTexture<T>`/`with_corner_radius`/`CardParts` 在
+  Task 1/2/3/4/6/8 使用同一命名；`StageRailCard.privacy`/`slot_size` 在 Task 5/6/7 一致；
+  `front` 是唯一的 live 窗口 id。
 
 ## Pre-flight rulings（2026-12-19）
 
