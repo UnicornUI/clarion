@@ -3,6 +3,28 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 use super::rail::{rail_geometry, RailGeometry};
 use super::*;
 
+#[test]
+fn card_privacy_follows_the_block_out_rule_and_the_target() {
+    use clarion_config::{BlockOutFrom, BlockOutTarget};
+    use crate::render_helpers::RenderTarget;
+
+    assert_eq!(card_privacy(None, RenderTarget::ScreenCapture), CardPrivacy::Normal);
+
+    let fill = Some(BlockOutFrom::fill(BlockOutTarget::ScreenCapture));
+    assert_eq!(card_privacy(fill, RenderTarget::ScreenCapture), CardPrivacy::Fill);
+    assert_eq!(card_privacy(fill, RenderTarget::Output), CardPrivacy::Normal);
+
+    let hide = Some(BlockOutFrom::hide(BlockOutTarget::ScreenCapture));
+    assert_eq!(card_privacy(hide, RenderTarget::ScreenCapture), CardPrivacy::Hide);
+
+    let screencast = Some(BlockOutFrom::fill(BlockOutTarget::Screencast));
+    assert_eq!(
+        card_privacy(screencast, RenderTarget::ScreenCapture),
+        CardPrivacy::Normal
+    );
+    assert_eq!(card_privacy(screencast, RenderTarget::Screencast), CardPrivacy::Fill);
+}
+
 fn tuning() -> StageRailTuning {
     StageRailTuning::default()
 }

@@ -18,12 +18,14 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use clarion_config::BlockOutFrom;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::animation::{Animation, Clock, Curve};
 use crate::layout::Layout;
 use crate::window::Mapped;
+use crate::render_helpers::RenderTarget;
 
 use rail::{grow, rail_geometry};
 use render::{AppIconCache, CardTexture};
@@ -36,6 +38,23 @@ mod tests;
 
 pub use rail::StageRailTuning;
 pub(crate) use render::StageRailRenderElement;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardPrivacy {
+    Normal,
+    Fill,
+    Hide,
+}
+
+pub(crate) fn card_privacy(rule: Option<BlockOutFrom>, target: RenderTarget) -> CardPrivacy {
+    if target.should_hide(rule) {
+        CardPrivacy::Hide
+    } else if target.should_block_out(rule) {
+        CardPrivacy::Fill
+    } else {
+        CardPrivacy::Normal
+    }
+}
 
 const WORKSPACE_CARD_KEY: u64 = 1 << 63;
 /// The outgoing flight moves slowly while shrinking to this fraction of the
