@@ -506,6 +506,9 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   `block-out-from` 的 `fill` 在卡片里是黑块、`hide` 是空槽（只有卡片槽位，不画窗口内容），
   缓存纹理不会把被挡的实时内容带进截图。`RenderSnapshot` 对 `should_hide` 返回无纹理，
   调用方保持槽位但不画内容。
+  离屏卡片纹理按**实际内容**（窗口/板/占位）裁剪，不是槽位；mesh 必须用离屏返回的
+  `rendered_content`（encompassing rect）经 `card_mesh_area_in` 投影，不能拿槽位铺满纹理，
+  否则 letterbox 的窗口会被拉伸到槽位——单窗口卡片看起来比飞行窗口宽，交接时会“跳”。
   收纳飞行缩到卡片内容的 `WORKSPACE_CARD_TEXTURE_SCALE`（1.5 倍）以内时，飞行卡的离屏纹理
   从窗口尺寸切到“内容 × 1.5”，并把烘进纹理的圆角半径按 `目标半径 × 纹理宽 / 几何宽` 逐帧
   反算，从切换时的有效半径平滑过渡到 `tuning.radius`；`texture_radius` 进纹理缓存键

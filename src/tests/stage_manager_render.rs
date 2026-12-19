@@ -1764,3 +1764,138 @@ fn clicking_the_pending_card_cancels_the_pre_fade() {
         source
     );
 }
+
+
+#[test]
+fn a_portrait_window_keeps_its_aspect_inside_its_card() {
+    let mut config = Config::default();
+    config.overview.stage_manager.on = true;
+    config.layout.auto_stack_new_windows = false;
+    config.animations.workspace_switch.1.off = true;
+    let mut f = Fixture::with_config(config);
+    f.init_gles_renderer();
+    f.add_output(1, (1280, 800));
+    let output = f.clarion_output(1);
+    output.change_current_state(
+        None,
+        None,
+        Some(smithay::output::Scale::Fractional(1.)),
+        None,
+    );
+    f.clarion().output_resized(&output);
+
+    // One tall client window; float it so it keeps the requested size.
+    let client = f.add_client();
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(client);
+    let window = f.client(client).window(&surface);
+    let buffer = window
+        .spbm
+        .create_u32_rgba_buffer(u32::MAX, 0, 0, u32::MAX, &window.qh, ());
+    window.surface.attach(Some(&buffer), 0, 0);
+    window.set_size(300, 700);
+    window.ack_last_and_commit();
+    f.double_roundtrip(client);
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+    f.clarion().layout.toggle_window_floating(None);
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+
+    // Move it to the other workspace so its card shows in the rail.
+    let core_id = f
+        .clarion()
+        .layout
+        .active_window()
+        .map(|window| LayoutElement::core_id(window))
+        .unwrap();
+    let target = f
+        .clarion()
+        .layout
+        .stage_manager_workspaces(&output)
+        .into_iter()
+        .find(|card| !card.active)
+        .expect("the fixture has an inactive workspace");
+    let target_index = f
+        .clarion()
+        .layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .idx_of_ws(crate::layout::workspace::WorkspaceId::specific(target.id.get()))
+        .unwrap();
+    let window = f
+        .clarion()
+        .layout
+        .windows()
+        .find(|(_, window)| window.core_id() == core_id)
+        .map(|(_, window)| window.window.clone())
+        .unwrap();
+    f.clarion().layout.move_to_workspace(
+        Some(&window),
+        target_index,
+        crate::layout::ActivateWindow::No,
+    );
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+
+    f.clarion()
+        .stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    {
+        let clarion = f.clarion();
+        let _ = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+    }
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion()
+        .clock
+        .set_unadjusted(now + std::time::Duration::from_secs(2));
+    f.clarion().advance_animations();
+    let (card, shear) = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let card = plan
+            .cards
+            .into_iter()
+            .find(|card| card.workspace == Some(target.id.get()))
+            .expect("the tall workspace is a rail card");
+        (card, clarion.stage_manager_ui.tuning().shear)
+    };
+    f.clarion().stage_manager_ui.update_config(false);
+    let image = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let sample = |x: f64, y: f64| {
+        let o = (y.round() as usize * 1280 + x.round() as usize) * 4;
+        image[o..o + 4].to_vec()
+    };
+    let mid_y = card.geometry.loc.y + card.geometry.size.h / 2.;
+    let is_red = |px: &[u8]| px[0] > 200 && px[1] < 50 && px[2] < 50;
+
+    // The 300x700 window is letterboxed into the 128x80 card slot: ~34 px wide
+    // centred, so 20 px into the slot must be empty instead of stretched red.
+    let empty = sample(
+        card.geometry.loc.x + 20.,
+        mid_y + 20. * card.angle.sin() * shear,
+    );
+    assert!(
+        !is_red(&empty),
+        "the portrait window must not be stretched across the card: {empty:?}"
+    );
+    // And it is still there in the middle of the slot.
+    let center = sample(
+        card.geometry.loc.x + 64. * card.angle.cos(),
+        mid_y + 64. * card.angle.sin() * shear,
+    );
+    assert!(
+        is_red(&center),
+        "the portrait window is still drawn in its card: {center:?}"
+    );
+}

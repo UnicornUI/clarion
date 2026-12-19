@@ -11,26 +11,34 @@ use super::StageRailCard;
 ///
 /// The card's right edge recedes for negative angles. Returns the projected
 /// bounding area (local, starting at zero) and the triangle strip vertices.
-fn card_mesh(
+/// Project one sub-rect of the card (logical coordinates inside the card slot).
+/// The offscreen card texture is trimmed to its contents, so the mesh quad must
+/// cover that content instead of the whole slot: scaling the trimmed texture
+/// over the slot would stretch a letterboxed window to the card outline.
+fn card_mesh_in(
     size: Size<f64, Logical>,
     angle: f64,
     shear: f64,
+    local: Rectangle<f64, Logical>,
 ) -> Option<(Rectangle<f64, Logical>, Vec<MeshVertex>)> {
     if size.w <= 0. || size.h <= 0. || angle.cos().abs() < 0.00001 {
         return None;
     }
+    if local.size.w <= 0. || local.size.h <= 0. {
+        return None;
+    }
     // Affine, shared by every card: horizontal compression plus a vertical
     // shear. No per-card perspective, so all card edges stay parallel.
-    let project = |u: f64, v: f64| {
-        let x = u * size.w;
-        let y = v * size.h;
+    let project = |x: f64, y: f64| {
         Point::from((x * angle.cos(), y + x * angle.sin() * shear))
     };
+    let (x, y) = (local.loc.x, local.loc.y);
+    let (w, h) = (local.size.w, local.size.h);
     let quad = [
-        project(0., 0.),
-        project(1., 0.),
-        project(1., 1.),
-        project(0., 1.),
+        project(x, y),
+        project(x + w, y),
+        project(x + w, y + h),
+        project(x, y + h),
     ];
     let min = Point::from((
         quad.iter().map(|p| p.x).fold(f64::INFINITY, f64::min),
@@ -69,10 +77,20 @@ pub(super) fn card_mesh_area(
     card: &StageRailCard,
     shear: f64,
 ) -> Option<(Rectangle<f64, Logical>, Vec<MeshVertex>)> {
-    let (local, vertices) = card_mesh(card.geometry.size, card.angle, shear)?;
+    card_mesh_area_in(card, shear, Rectangle::from_size(card.geometry.size))
+}
+
+/// Mesh for the visible content of a card. `local` is the content rect in the
+/// slot's logical coordinates (the offscreen texture's geometry).
+pub(super) fn card_mesh_area_in(
+    card: &StageRailCard,
+    shear: f64,
+    local: Rectangle<f64, Logical>,
+) -> Option<(Rectangle<f64, Logical>, Vec<MeshVertex>)> {
+    let (area, vertices) = card_mesh_in(card.geometry.size, card.angle, shear, local)?;
     // Hinge on the left edge: that edge keeps its slot position.
     Some((
-        Rectangle::new(card.geometry.loc + local.loc, local.size),
+        Rectangle::new(card.geometry.loc + area.loc, area.size),
         vertices,
     ))
 }

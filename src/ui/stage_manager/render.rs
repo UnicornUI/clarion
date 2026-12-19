@@ -31,7 +31,7 @@ use crate::render_helpers::vulkan::VulkanTexture;
 use crate::render_helpers::RenderCtx;
 use crate::window::Mapped;
 
-use super::mesh::card_mesh_area;
+use super::mesh::card_mesh_area_in;
 use super::{stack_layout, StageManagerUi, StageRailPlan};
 
 clarion_render_elements! {
@@ -237,6 +237,10 @@ pub(super) struct CardTexture {
     /// Baked corner radius of the last render. A collect flight animates it as
     /// its texture switches to card scale, so it is part of the cache key.
     pub(super) rendered_radius: Option<f64>,
+    /// Visible content rect inside the card slot, in logical slot coordinates.
+    /// The offscreen texture is trimmed to it, so the mesh must use it instead
+    /// of the whole slot.
+    pub(super) rendered_content: Option<Rectangle<f64, Logical>>,
 }
 
 impl StageManagerUi {
@@ -375,9 +379,6 @@ impl StageManagerUi {
         // all in one frame is the hitch right after the landing.
         let mut periodic_refresh_budget = plan.refresh_textures;
         for card in &plan.cards {
-            let Some((area, vertices)) = card_mesh_area(card, self.tuning.shear) else {
-                continue;
-            };
             let slot = card.texture_size;
             self.ensure_texture(output, card.core_id);
             let mut textures = self.textures.borrow_mut();
@@ -431,6 +432,10 @@ impl StageManagerUi {
                         texture.rendered_members = Some(card.members.clone());
                         texture.rendered_drop_target = Some(card.drop_target);
                         texture.rendered_radius = Some(card.texture_radius);
+                        texture.rendered_content = Some(Rectangle::new(
+                            rendered.offset(),
+                            rendered.logical_size(),
+                        ));
                         texture.commit.increment();
                     }
                     Err(error) => {
@@ -449,6 +454,14 @@ impl StageManagerUi {
                 // skipped, so a landing card can fade in without a render hitch.
                 continue;
             }
+            let content = texture
+                .rendered_content
+                .unwrap_or_else(|| Rectangle::from_size(slot));
+            let Some((area, vertices)) =
+                card_mesh_area_in(card, self.tuning.shear, content)
+            else {
+                continue;
+            };
             push(StageRailRenderElement::Mesh(MeshRenderElement::new(
                 texture.id.clone(),
                 texture.commit,
@@ -473,9 +486,6 @@ impl StageManagerUi {
     ) {
         let mut periodic_refresh_budget = plan.refresh_textures;
         for card in &plan.cards {
-            let Some((area, vertices)) = card_mesh_area(card, self.tuning.shear) else {
-                continue;
-            };
             let slot = card.texture_size;
             self.ensure_texture(output, card.core_id);
             let mut textures = self.textures.borrow_mut();
@@ -531,6 +541,9 @@ impl StageManagerUi {
                         texture.rendered_members = Some(card.members.clone());
                         texture.rendered_drop_target = Some(card.drop_target);
                         texture.rendered_radius = Some(card.texture_radius);
+                        texture.rendered_content = Some(
+                            geometry.to_f64().to_logical(Scale::from(output_scale)),
+                        );
                         texture.commit.increment();
                     }
                     Err(error) => {
@@ -555,6 +568,14 @@ impl StageManagerUi {
                 // skipped, so a landing card can fade in without a render hitch.
                 continue;
             }
+            let content = texture
+                .rendered_content
+                .unwrap_or_else(|| Rectangle::from_size(slot));
+            let Some((area, vertices)) =
+                card_mesh_area_in(card, self.tuning.shear, content)
+            else {
+                continue;
+            };
             push(StageRailRenderElement::Mesh(MeshRenderElement::new_vulkan(
                 texture.id.clone(),
                 texture.commit,
@@ -697,6 +718,7 @@ impl StageManagerUi {
                 rendered_members: None,
                 rendered_drop_target: None,
                 rendered_radius: None,
+                rendered_content: None,
             });
         }
     }
