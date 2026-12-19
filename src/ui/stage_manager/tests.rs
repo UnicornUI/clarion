@@ -36,6 +36,28 @@ fn unfocused_card_uses_the_first_members_privacy_identity() {
     assert_eq!(resolved_card_front(None, &[]), None);
 }
 
+#[test]
+fn resolved_card_privacy_uses_the_sampled_member_rule() {
+    use clarion_config::{BlockOutFrom, BlockOutTarget};
+
+    let members = [1, 2];
+    let hide = BlockOutFrom::hide(BlockOutTarget::ScreenCapture);
+    let fill = BlockOutFrom::fill(BlockOutTarget::ScreenCapture);
+
+    assert_eq!(
+        resolved_card_privacy(None, &members, |id| (id == 1).then_some(hide)),
+        CardPrivacy::Hide,
+    );
+    assert_eq!(
+        resolved_card_privacy(None, &members, |id| (id == 1).then_some(fill)),
+        CardPrivacy::Fill,
+    );
+    assert_eq!(
+        resolved_card_privacy(Some(2), &members, |id| (id == 1).then_some(hide)),
+        CardPrivacy::Normal,
+    );
+}
+
 fn tuning() -> StageRailTuning {
     StageRailTuning::default()
 }

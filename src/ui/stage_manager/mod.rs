@@ -60,6 +60,19 @@ fn resolved_card_front(focused: Option<u64>, members: &[u64]) -> Option<u64> {
     focused.filter(|id| members.contains(id)).or_else(|| members.first().copied())
 }
 
+/// Privacy for a card whose front is `focused` when it is a member, else the
+/// first member; `rule` returns the window's block-out rule (None if the
+/// window is gone).
+pub(crate) fn resolved_card_privacy(
+    focused: Option<u64>,
+    members: &[u64],
+    rule: impl Fn(u64) -> Option<clarion_config::BlockOutFrom>,
+) -> CardPrivacy {
+    resolved_card_front(focused, members)
+        .map(|front| card_privacy(rule(front), RenderTarget::ScreenCapture))
+        .unwrap_or(CardPrivacy::Normal)
+}
+
 const WORKSPACE_CARD_KEY: u64 = 1 << 63;
 /// The outgoing flight moves slowly while shrinking to this fraction of the
 /// rail card; the last 20% of the size change then gets the fast approach.
@@ -1437,12 +1450,18 @@ impl StageManagerUi {
                 rect
             };
             let front = resolved_card_front(workspace.focused, &workspace.members);
+            let privacy = resolved_card_privacy(workspace.focused, &workspace.members, |core_id| {
+                layout
+                    .windows()
+                    .find(|(_, mapped)| mapped.core_id() == core_id)
+                    .and_then(|(_, mapped)| mapped.rules().block_out_from)
+            });
             cards.push(StageRailCard {
                 core_id: card_key,
                 workspace: Some(id),
                 members: workspace.members.clone(),
                 front,
-                privacy: preview_privacy(front),
+                privacy,
                 texture_size: rect.size,
                 geometry: card_geometry,
                 angle: resting_angle * (1. - hover),
