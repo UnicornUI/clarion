@@ -45,22 +45,30 @@
 
 **Files:**
 - Modify: `src/window/mapped.rs`（`Mapped::toplevel_texture` + `ToplevelTexture`）
+- Modify: `src/tests/client.rs`（真实 `wl_shm` 缓冲区 helper；rail 夹具只有单像素 buffer）
 - Test: `src/tests/stage_manager_render.rs`（复用现有 rail 夹具）
 
 **Interfaces:**
 - Consumes: `WaylandSurfaceRenderElement::from_surface`、`Element::current_commit`、
-  `Element::transform`、`Mapped::toplevel()`
+  `Element::transform`、`Element::src`、`WaylandSurfaceTexture`、`Mapped::toplevel()`
 - Produces:
   ```rust
+  pub(crate) enum ToplevelTextureSource<T> {
+      Texture(T),
+      /// 单像素 buffer 的表面（`wp_single_pixel_buffer_v1`）：颜色本身就是要画的内容。
+      Solid(Color32F),
+  }
+
   pub(crate) struct ToplevelTexture<T> {
-      pub(crate) texture: T,
-      /// 逻辑尺寸，等于窗口表面 view 的 dst 尺寸（不是纹理像素尺寸）。
-      pub(crate) buffer_size: Size<i32, Logical>,
-      pub(crate) view: smithay::wayland::compositor::SurfaceView,
+      pub(crate) source: ToplevelTextureSource<T>,
+      /// 可见源区域，buffer 坐标；mesh 的 `used_texture_size = used`，
+      /// UV 缩放 = `used / texture.size()`。等于 `Element::src().size`。
+      pub(crate) used: Size<f64, Buffer>,
       pub(crate) transform: Transform,
       /// 表面提交计数；mesh 元素的 damage 依赖它。
       pub(crate) commit: CommitCounter,
   }
+
   impl Mapped {
       pub(crate) fn toplevel_texture<R: ClarionRenderer>(
           &self,
@@ -69,18 +77,72 @@
   }
   ```
 
+  说明：卡片的平面尺寸来自 `Mapped::size()`（逻辑坐标），不来自纹理；`used` 只用于 UV，
+  所以这里**没有**逻辑 `buffer_size` 字段。
+
 - [ ] **Step 1: 写失败测试**
 
-在 `src/tests/stage_manager_render.rs` 末尾加（该文件已有 `setup_workspace_rail` /
-`init_gles_renderer`）：
+先给测试客户端加一个真实缓冲区 helper（`src/tests/client.rs`）。现有 `Window` 只有
+`attach_new_buffer`（单像素 buffer），无法覆盖 `Texture` 分支：
+
+```rust
+// State: pub shm: Option<WlShm>; 在 registry handler 里 bind（照 spbm 的写法）。
+// delegate_noop!(State: ignore WlShm);  delegate_noop!(State: ignore WlShmPool);
+
+impl Window {
+    /// 附加一个 w×h 的 ARGB8888 shm 缓冲区，整块填充 `argb`（native-endian u32）。
+    pub fn attach_shm_buffer(&self, shm: &WlShm, w: u32, h: u32, argb: u32) {
+        let stride = w * 4;
+        let len = stride * h;
+        let path = std::env::temp_dir().join(format!(
+            "clarion-test-shm-{}-{}",
+            std::process::id(),
+            crate::utils::id::IdCounter::next(),
+        ));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        file.set_len(u64::from(len)).unwrap();
+        let pixel = argb.to_ne_bytes();
+        let bytes = pixel.repeat((w * h) as usize);
+        use std::os::unix::fs::FileExt as _;
+        file.write_all_at(&bytes, 0).unwrap();
+        use std::os::fd::AsFd as _;
+        let pool = shm.create_pool(file.as_fd(), len as i32, &self.qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            w as i32,
+            h as i32,
+            stride as i32,
+            wl_shm::Format::Argb8888,
+            &self.qh,
+            (),
+        );
+        pool.destroy();
+        self.surface.attach(Some(&buffer), 0, 0);
+        self.surface.damage_buffer(0, 0, w as i32, h as i32);
+    }
+}
+```
+
+（`IdCounter` 只是取唯一后缀的现成工具；若签名不同，用进程 id + 原子计数即可。
+`get_or_insert` 的 shm 绑定照 `color_management_native.rs:242`。）
+
+然后加两个测试：
 
 ```rust
 #[test]
 fn a_toplevel_resolves_its_live_texture() {
     use smithay::backend::renderer::Texture as _;
     use crate::render_helpers::renderer::AnyRenderer;
+    use crate::window::mapped::ToplevelTextureSource;
 
     let mut f = setup_workspace_rail();
+    let output = f.clarion_output(1);
     let mapped = f
         .clarion()
         .layout
@@ -88,26 +150,64 @@ fn a_toplevel_resolves_its_live_texture() {
         .next()
         .map(|(_, window)| window.window.clone())
         .unwrap();
-    let logical = mapped.size();
-    let got = f
+    // 1) rail 夹具的窗口是单像素 buffer：颜色就是内容。
+    let solid = f
         .clarion_state()
         .backend
         .with_renderer(|renderer| match renderer {
             AnyRenderer::Gles(renderer) => mapped
                 .toplevel_texture(renderer)
-                .map(|t| (t.texture.size(), t.buffer_size, t.commit)),
+                .map(|t| (t.source, t.commit)),
             AnyRenderer::Native(_) => None,
         })
+        .unwrap()
+        .expect("the toplevel exports a source");
+    match solid.0 {
+        ToplevelTextureSource::Solid(color) => {
+            assert!(color.r() > 0.5 && color.g() < 0.1 && color.b() < 0.1)
+        }
+        ToplevelTextureSource::Texture(_) => panic!("the fixture window is a solid color"),
+    }
+
+    // 2) 真实 shm 缓冲区：纹理尺寸 = 缓冲区尺寸，used 覆盖全缓冲区。
+    let client = f.add_client();
+    let shm = f.client(client).state.shm.clone().expect("wl_shm is bound");
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(client);
+    let window = f.client(client).window(&surface);
+    window.ack_last();
+    window.attach_shm_buffer(&shm, 64, 40, 0xff00_00ff); // ARGB8888: 不透明红
+    window.commit();
+    f.double_roundtrip(client);
+    let mapped = f
+        .clarion()
+        .layout
+        .windows()
+        .find(|(_, window)| window.core_id() == surface.id().protocol_id() as u64)
+        .map(|(_, window)| window.window.clone())
+        .or_else(|| f.clarion().layout.windows().last().map(|(_, w)| w.window.clone()))
         .unwrap();
-    let (texture_size, buffer_size, _commit) =
-        got.expect("the toplevel exported a live texture");
-    assert!(texture_size.w > 0 && texture_size.h > 0);
-    assert_eq!(
-        (buffer_size.w, buffer_size.h),
-        (logical.w.round() as i32, logical.h.round() as i32)
-    );
+    let (size, used, _commit) = f
+        .clarion_state()
+        .backend
+        .with_renderer(|renderer| match renderer {
+            AnyRenderer::Gles(renderer) => mapped.toplevel_texture(renderer).map(|t| match t.source {
+                ToplevelTextureSource::Texture(texture) => (texture.size(), t.used, t.commit),
+                ToplevelTextureSource::Solid(_) => panic!("the shm window is a real texture"),
+            }),
+            AnyRenderer::Native(_) => None,
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!((size.w, size.h), (64, 40));
+    assert_eq!((used.w, used.h), (64.0, 40.0));
 }
 ```
+
+夹具细节以编译器和实际状态为准（例如 `surface.id()` 的取法、窗口查找方式）；**不要**为了
+省事删掉 `Texture` 分支的断言。
 
 - [ ] **Step 2: 跑测试确认失败**
 
@@ -119,10 +219,14 @@ Expected: FAIL（`toplevel_texture` 不存在）。
 在 `src/window/mapped.rs`：
 
 ```rust
+pub(crate) enum ToplevelTextureSource<T> {
+    Texture(T),
+    Solid(Color32F),
+}
+
 pub(crate) struct ToplevelTexture<T> {
-    pub(crate) texture: T,
-    pub(crate) buffer_size: Size<i32, Logical>,
-    pub(crate) view: SurfaceView,
+    pub(crate) source: ToplevelTextureSource<T>,
+    pub(crate) used: Size<f64, Buffer>,
     pub(crate) transform: Transform,
     pub(crate) commit: CommitCounter,
 }
@@ -148,13 +252,17 @@ impl Mapped {
                         1.,
                         Kind::Unspecified,
                     ) {
-                        let WaylandSurfaceTexture::Texture(texture) = elem.texture() else {
-                            return;
+                        let source = match elem.texture() {
+                            WaylandSurfaceTexture::Texture(texture) => {
+                                ToplevelTextureSource::Texture(texture.clone())
+                            }
+                            WaylandSurfaceTexture::SolidColor(color) => {
+                                ToplevelTextureSource::Solid(*color)
+                            }
                         };
                         found = Some(ToplevelTexture {
-                            texture: texture.clone(),
-                            buffer_size: elem.buffer_size(),
-                            view: elem.view(),
+                            source,
+                            used: elem.src().size,
                             transform: elem.transform(),
                             commit: elem.current_commit(),
                         });
@@ -169,24 +277,25 @@ impl Mapped {
 ```
 
 要点：
-- 只取 toplevel 那一层，不遍历 subsurface（Phase 3 才做）；`SolidColor` 纹理（单像素 buffer）
-  直接返回 `None`，让卡片走占位路径。
+- 只取 toplevel 那一层，不遍历 subsurface（Phase 3 才做）。
+- 单像素 buffer 走 `Solid`，Task 6 用缓存的 1×1 纹理画同样带圆角的四边形（测试夹具就是
+  单像素窗口，不能返回 `None`）。
+- `used = elem.src().size`（buffer 坐标）；卡片的平面尺寸用 `Mapped::size()`，两者不要混。
 - `from_surface` 内部会 `import_surface`，所以对 rail 中未绘制的窗口也会按需导入。
-- 若 `WaylandSurfaceTexture`/`Element::transform` 的访问器缺失，才在 vendored Smithay 补
-  只读访问器，并同步 `third_party/smithay/clarion-smithay.patch` 与
+- 若 `WaylandSurfaceTexture`/`Element::src` 的访问器缺失，才在 vendored Smithay 补只读访问器，
+  并同步 `third_party/smithay/clarion-smithay.patch` 与
   `python3 -m pytest -q scripts/test_vendor_records.py`。
-- `buffer_size` 是逻辑尺寸；`texture.size()` 是缓冲区像素尺寸，两者之比就是
-  `MeshRenderElement` 的 `used_texture_size / texture_size`。
 
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cargo test -p clarion --lib a_toplevel_resolves_its_live_texture`
-Expected: PASS。
+Expected: PASS。再跑 `cargo test -p clarion --lib stage_manager_render` 保持全绿
+（新增的 shm helper 不应改变既有夹具行为）。
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add src/window/mapped.rs src/tests/stage_manager_render.rs
+git add src/window/mapped.rs src/tests/client.rs src/tests/stage_manager_render.rs
 git commit -m "feat(scene): expose a window's live toplevel texture"
 ```
 
