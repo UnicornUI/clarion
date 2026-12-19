@@ -503,16 +503,19 @@ HDR（需 HDR 显示/内容）。这些不阻塞合入，记录为后续人工�
    “DRM 租约”开关（走 15 秒预览确认，与启用/禁用输出一致）；输入页新增“指针”区，包含
    “焦点跟随鼠标”和“仅切换显示器”两个开关（后者仅在启用时可用，关闭时一并清除
    `outputs-only`，避免 KDL 里留下隐含启用的节点）。两者各有 roundtrip 测试。
-3. **[中] `Spawner` 生产侧 eager**：`main` 用 `Spawner::eager()`，首条 spawn 少一次子进程冷启动；
-   测试继续用 lazy 构造。
-4. **[中] schema 契约模板化**：本轮为 5 类“unit/tuple 变体新增 property”各写了一段几乎相同的
-   `FieldSpec` 断言。抽成 `assert_added_property(actual, previous, name, ty)` 之类的小工具，
-   后续动作改动会少一半样板。
-5. **[中] clap 大枚举**：动作枚举已大到让 `try_parse_from` 在默认测试线程爆栈（现用 16 MiB 线程
-   规避）。长期可考虑生成式子命令表，或至少把限制写进贡献说明。
+3. **[中·已完成] `Spawner` 生产侧 eager**：新增 `Spawner::eager()`，线程启动时先准备好
+   spawnserver；`State::new` 接收 `Spawner`，`main` 传 eager，测试继续传 lazy
+   `Spawner::new()`。`initial_spawnserver` 有单测（lazy 不启动子进程、eager 会准备）。
+4. **[中·已完成] schema 契约模板化**：新增 `assert_added_field(actual, previous, FieldSpec)`，
+   覆盖 LayoutPart / BackgroundEffectRule / Touchpad / StageManagerPart / StageManager /
+   OverviewPart / FocusFollowsMouse / FocusWorkspace* 的单字段新增断言；多字段新增
+   （WindowRule、Action、HotCorners）保留原写法。
+5. **[中·已完成（文档）] clap 大枚举**：保留 16 MiB 测试线程；已在 `CONTRIBUTING.md` 写明
+   原因与“不要在枚举生成/拆分前调低”的约束。生成式子命令表仍留作长期项。
 6. **[低] Stage/Expo 的 hide 表现**：黑位 vs 空槽需要产品决定；决定后统一 stage/expo/cube 与 MRU。
-7. **[低] `drm-lease` 撤销的单元测试**：`OutputDevice` 的租约集合可在无硬件下测试
-   “connector 断开 → 活动租约被移除”。
+7. **[低·已完成] `drm-lease` 撤销的单元测试**：抽出 `backend::tty::leases_to_revoke`，
+   `platform/device_bridge` 的断开路径调用它；单测覆盖“任一 connector 断开 → 其租约被撤销、
+   无关断开不动租约”。
 
 ### 11.5 过程教训
 
