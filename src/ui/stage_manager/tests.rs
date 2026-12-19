@@ -269,6 +269,16 @@ fn part_cache_retires_entries_after_two_render_frames() {
     assert!(cache.is_empty());
 }
 
+#[test]
+fn quad_cache_retires_entries_after_two_render_frames() {
+    let mut cache = HashMap::from([("old", 1), ("used", 2)]);
+    super::render::retain_recent_quads(&mut cache, 2);
+    assert_eq!(cache.len(), 2);
+    super::render::retain_recent_quads(&mut cache, 3);
+    assert_eq!(cache.get("used"), Some(&2));
+    assert!(!cache.contains_key("old"));
+}
+
 /// The visible bounds of the sheared card mesh, not its layout slot.
 fn visual_bounds(rect: Rectangle<f64, Logical>, tuning: &StageRailTuning) -> (f64, f64) {
     let extra = rect.size.w * tuning.resting_angle.sin().abs() * tuning.shear;

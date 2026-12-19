@@ -648,6 +648,10 @@ pub struct StageManagerUi {
     part_textures: RefCell<HashMap<PartKey, PartTexture>>,
     part_frame: Cell<u64>,
     quad_ids: RefCell<HashMap<(u64, QuadKind, Option<u64>, CardPrivacy), smithay::backend::renderer::element::Id>>,
+    /// Generation of the last render in which each stable mesh id was used.
+    /// Entries older than one frame are retired; an absent card may therefore
+    /// get a fresh id (and one full-card damage) when it returns.
+    quad_last_used: RefCell<HashMap<(u64, QuadKind, Option<u64>, CardPrivacy), u64>>,
     /// Application badges for grouped rail cards, resolved lazily from the
     /// installed icon theme.
     app_icons: RefCell<AppIconCache>,
@@ -669,6 +673,7 @@ impl StageManagerUi {
             part_textures: RefCell::new(HashMap::new()),
             part_frame: Cell::new(0),
             quad_ids: RefCell::new(HashMap::new()),
+            quad_last_used: RefCell::new(HashMap::new()),
             app_icons: RefCell::new(AppIconCache::default()),
         }
     }
@@ -1372,9 +1377,15 @@ impl StageManagerUi {
         allow_entries: bool,
     ) -> StageRailPlan {
         if !layout.stage_manager_is_on() {
+            if let Some(state) = self.outputs.borrow_mut().get_mut(output) {
+                state.refresh_at = None;
+            }
             return StageRailPlan::default();
         }
         let Some(monitor) = layout.monitor_for_output(output) else {
+            if let Some(state) = self.outputs.borrow_mut().get_mut(output) {
+                state.refresh_at = None;
+            }
             return StageRailPlan::default();
         };
         let area = monitor.working_area();

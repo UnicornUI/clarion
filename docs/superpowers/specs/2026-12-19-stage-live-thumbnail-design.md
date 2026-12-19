@@ -1,5 +1,7 @@
 # 台前调度：live 窗口缩略图映射（设计）
 
+§§1-10 describe the pre-migration design; the shipped differences are in the “实现偏差（2026-12-19）” section at the end.
+
 - 日期：2026-12-19
 - 范围：Stage Manager rail 卡片的窗口内容、收纳/恢复飞行的窗口四边形、交接
 - 状态：待审阅
@@ -264,3 +266,4 @@ GLES 与 Vulkan 两个路径都要支持。圆角遮罩用 **quad 的 UV 乘几�
 本实现使用 `Mapped::toplevel_texture` 的 live quad 与 mesh 圆角遮罩；part textures 由
 `StageManagerUi` 按参数缓存并按 frame generation 退休。隐私在 plan 阶段按解析后的 front
 和 `RenderTarget::ScreenCapture` 分类，`texture_interval_ms` 只触发重绘脉冲，不重建卡片内容。
+# §§1-10 describe the pre-migration design; the shipped differences are in the “实现偏差（2026-12-19）” section at the end.

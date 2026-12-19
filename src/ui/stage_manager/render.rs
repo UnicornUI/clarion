@@ -104,6 +104,13 @@ pub(super) fn retain_recent_parts(cache: &mut std::collections::HashMap<PartKey,
     cache.retain(|_, entry| frame.wrapping_sub(entry.last_used) <= 1);
 }
 
+pub(super) fn retain_recent_quads<K>(cache: &mut std::collections::HashMap<K, u64>, frame: u64)
+where
+    K: std::hash::Hash + Eq,
+{
+    cache.retain(|_, last_used| frame.wrapping_sub(*last_used) <= 1);
+}
+
 pub(super) fn part_key(part: PartKind, size: Size<f64, Logical>, scale: f64, radius: f64, color: Option<[u8; 4]>) -> PartKey {
     let width = if part == PartKind::Solid { 1 } else { (size.w * scale).round().max(1.) as usize };
     let height = if part == PartKind::Solid { 1 } else { (size.h * scale).round().max(1.) as usize };
@@ -337,6 +344,8 @@ impl StageManagerUi {
         self.part_frame.set(frame);
         if plan.is_empty() {
             retain_recent_parts(&mut *self.part_textures.borrow_mut(), frame);
+            retain_recent_quads(&mut *self.quad_last_used.borrow_mut(), frame);
+            self.quad_ids.borrow_mut().retain(|key, _| self.quad_last_used.borrow().contains_key(key));
             return;
         }
         let output_scale = output.current_scale().fractional_scale();
@@ -368,6 +377,8 @@ impl StageManagerUi {
             self.render_cards_flat(plan, output, output_scale, windows, &mut ctx, push);
         }
         retain_recent_parts(&mut *self.part_textures.borrow_mut(), frame);
+        retain_recent_quads(&mut *self.quad_last_used.borrow_mut(), frame);
+        self.quad_ids.borrow_mut().retain(|key, _| self.quad_last_used.borrow().contains_key(key));
     }
 
     fn render_app_icons<R: ClarionRenderer>(
@@ -567,7 +578,9 @@ impl StageManagerUi {
     fn quad_id(&self, core: u64, kind: QuadKind, front: Option<u64>, privacy: super::CardPrivacy) -> Id {
         let identity = if kind == QuadKind::Window { (front, privacy) } else { (None, super::CardPrivacy::Normal) };
         let core = if kind == QuadKind::Window { front.unwrap_or(core) } else { core };
-        self.quad_ids.borrow_mut().entry((core, kind, identity.0, identity.1)).or_insert_with(Id::new).clone()
+        let key = (core, kind, identity.0, identity.1);
+        self.quad_last_used.borrow_mut().insert(key, self.part_frame.get());
+        self.quad_ids.borrow_mut().entry(key).or_insert_with(Id::new).clone()
     }
 
     fn part_texture<T: PartBackend>(
