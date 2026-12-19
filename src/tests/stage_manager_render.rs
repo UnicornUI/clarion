@@ -157,7 +157,7 @@ fn workspace_rail_lists_a_workspace_and_clicking_it_switches() {
         (
             plan.cards
                 .iter()
-                .filter(|card| card.workspace.is_none() && !card.interactive)
+                .filter(|card| card.workspace.is_none() && !card.interactive && !card.plates_only)
                 .count(),
             !plan
                 .cards
@@ -288,7 +288,7 @@ fn an_empty_workspace_still_flies_the_target_windows_in() {
             )
             .cards
             .iter()
-            .filter(|card| card.workspace.is_none() && !card.interactive)
+            .filter(|card| card.workspace.is_none() && !card.interactive && !card.plates_only)
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -410,7 +410,7 @@ fn a_workspace_switch_only_flies_the_focused_window() {
             )
             .cards
             .iter()
-            .filter(|card| card.workspace.is_none() && !card.interactive)
+            .filter(|card| card.workspace.is_none() && !card.interactive && !card.plates_only)
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -753,7 +753,7 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
             )
             .cards
             .iter()
-            .filter(|card| card.workspace.is_none() && !card.interactive)
+            .filter(|card| card.workspace.is_none() && !card.interactive && !card.plates_only)
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -808,6 +808,34 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
         riding_icon_height > slot_height + 20.,
         "the icon row rides the flying window instead of waiting in its slot"
     );
+
+    // The companion window trails the flight as a semi-transparent plate stack.
+    let (plate_alpha, plate_height, plate_behind_flight) = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let plate_index = plan
+            .cards
+            .iter()
+            .position(|card| card.plates_only)
+            .expect("the companion window trails the flight");
+        let flight_index = plan
+            .cards
+            .iter()
+            .position(|card| card.workspace.is_none() && !card.plates_only)
+            .expect("the focused window flies");
+        let plate = &plan.cards[plate_index];
+        (plate.alpha, plate.geometry.size.h, plate_index > flight_index)
+    };
+    assert!(plate_alpha > 0. && plate_alpha <= 0.5);
+    assert!(
+        plate_height > slot_height,
+        "the virtual cards start larger and converge onto the card"
+    );
+    assert!(plate_behind_flight, "the plates stay behind the window");
 
     // The outgoing window has just flown into this slot; the receiving card
     // and its icon row are already complete at the handoff.

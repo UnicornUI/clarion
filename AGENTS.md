@@ -490,7 +490,12 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   窗口就是卡片内容，卡片不会先于窗口出现。图标行**挂在飞行窗口上**：收纳时图标行用
   `outgoing_pose` 跟随窗口移动，并在飞行前 30%（`WORKSPACE_ICON_APPEAR_SHARE`）内淡入，
   交接时已经完整，交接后固定在卡片槽位；它整体内缩（`pad = clamp(卡片宽 * 6%, 4..10)`，
-  超宽时压缩 step），不会再贴屏幕左缘。
+  超宽时压缩 step），不会再贴屏幕左缘。多窗口 workspace 收纳时还会额外计划一张
+  `plates_only` 的飞行卡（`WORKSPACE_PLATES_KEY` 纹理命名空间）：复用卡片的 stack plate
+  布局、只画 plate 不画窗口内容，按 S→pose 映射跟随飞行窗口，初始用
+  `WORKSPACE_PLATE_SPREAD`（1.15）把 plate 间距放大，随飞行收敛到 1，交接时与卡片自身
+  plate 完全重合；alpha 0.5，前 15% 淡入。排序 rank 是飞行窗口 0 → plates 1 →
+  workspace 卡 2，虚拟卡片始终在窗口后面。
   接收卡的离屏纹理在飞行开始时预渲染（alpha 0 只跳过 mesh push，不跳过纹理准备）；
   `workspace_swap` 期间冻结周期纹理刷新，落地后每次只允许一张卡片做周期重绘（每帧一次的
   预算），避免所有卡片同时过期造成落地卡顿。形成期间跳过该卡的 card-entry 动画。

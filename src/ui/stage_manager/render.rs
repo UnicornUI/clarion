@@ -398,6 +398,7 @@ impl StageManagerUi {
                     CardMembers {
                         members: &card.members,
                         front: card.front,
+                        plates_only: card.plates_only,
                     },
                     windows,
                     slot,
@@ -493,6 +494,7 @@ impl StageManagerUi {
                     CardMembers {
                         members: &card.members,
                         front: card.front,
+                        plates_only: card.plates_only,
                     },
                     windows,
                     slot,
@@ -692,6 +694,8 @@ impl StageManagerUi {
 struct CardMembers<'a> {
     members: &'a [u64],
     front: Option<u64>,
+    /// Draw only the stack plates, without any window content.
+    plates_only: bool,
 }
 
 /// Collect the card content scaled to the card size, clipped to rounded
@@ -716,6 +720,18 @@ fn collect_card_elements<R: ClarionRenderer>(
             .collect();
     }
     if members.len() == 1 {
+        if card_members.plates_only {
+            return stack_plate_element(
+                ctx,
+                slot,
+                output_scale,
+                corner_radius,
+                Point::<i32, smithay::utils::Physical>::from((0, 0)),
+                true,
+            )
+            .into_iter()
+            .collect();
+        }
         let Some(mapped) = windows.window(members[0]) else {
             return Vec::new();
         };
@@ -784,7 +800,7 @@ fn collect_card_elements<R: ClarionRenderer>(
     // The offscreen scene list is front-to-back. The focused window is the
     // visible surface, so it goes first; its opaque plate sits behind it and
     // covers the stack plates, which trail further down and right.
-    if drop_target {
+    if drop_target && !card_members.plates_only {
         elements.extend(card_overlay_element(
             ctx,
             slot,
@@ -794,15 +810,17 @@ fn collect_card_elements<R: ClarionRenderer>(
             true,
         ));
     }
-    if let Some(mapped) = front_mapped {
-        elements.extend(collect_one_card_element(
-            ctx,
-            mapped,
-            card,
-            output_scale,
-            corner_radius,
-            base_for(0),
-        ));
+    if !card_members.plates_only {
+        if let Some(mapped) = front_mapped {
+            elements.extend(collect_one_card_element(
+                ctx,
+                mapped,
+                card,
+                output_scale,
+                corner_radius,
+                base_for(0),
+            ));
+        }
     }
     if let Some(plate) = stack_plate_element(
         ctx,
