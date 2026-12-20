@@ -372,10 +372,15 @@ workspace 卡片为空时绘制一个可点击的纯色占位，不把空 worksp
 台前调度 rail 的槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
 宽 workspace 的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
 卡片窗口内容来自 live toplevel 纹理；plate/占位/拖放 part 按静止尺寸缓存，hover/flight 只缩放
-四边形，圆角由 mesh 遮罩。`StageRailCard::slot_size` 是光栅参考尺寸：workspace 卡用静止槽位，
+四边形，圆角是 `tuning.radius`（16px）的 mesh 遮罩。每个窗口四边形先画一层同圆角、plate 色的
+暗色 backing，再画窗口：客户端自带的圆角透明区在缩略图缩小时会消失，backing 让可见圆角始终等于
+卡片半径，flight 全程不缩。`StageRailCard::slot_size` 是光栅参考尺寸：workspace 卡用静止槽位，
 flight/return 用当前 pose，ghost plate 用 `layout.card`；四边形按 `geometry/slot_size` 缩放。
 交接依靠终端吸附和同一张 live 纹理，无需纹理切换。隐私按 `RenderTarget::ScreenCapture` 语义处理；
 rail 打开时每 `texture_interval_ms` 请求一帧重采样（默认 100ms）。
+多窗口 collect 在点击时就开始飞行（目标用 `preview_switch_card` 预测切换后的槽位），其他窗口在
+飞行下面并行淡出，布局切换仍在 `window_fade_ms` 结束时发生；刚变为非活动的工作区卡片在
+landing tail（`landing_ms`）内从右侧 40px 滑入，与 incoming 窗口落地同步。
 
 ## 依赖注意事项
 
