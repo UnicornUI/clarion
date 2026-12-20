@@ -25,6 +25,7 @@ use image::ImageReader;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::desktop_menu::{DesktopMenuView, MenuColors};
+use crate::desktop_layout::Cell;
 use crate::input::{QueryChanged, TextInput};
 use crate::preferences::{SurfaceAppearance, WallpaperTransition};
 
@@ -155,8 +156,15 @@ struct DesktopEntry {
 struct DesktopSnapshot {
     directory: Option<PathBuf>,
     entries: Vec<DesktopEntry>,
+    positions: DesktopPositions,
     wallpaper: Option<Arc<Image>>,
     error: Option<String>,
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+struct DesktopPositions {
+    placements: HashMap<String, Cell>,
+    legacy_order: Vec<String>,
 }
 
 struct Inspector {
@@ -179,7 +187,7 @@ enum Work {
         name: String,
     },
     Trash(Vec<PathBuf>),
-    SetOrder(Vec<String>),
+    SetPlacements(Vec<(String, Cell)>),
     AutoArrange,
     MoveInto {
         paths: Vec<PathBuf>,
@@ -427,6 +435,7 @@ pub struct DesktopView {
     catalog: Arc<AppCatalog>,
     preview: bool,
     entries: Vec<DesktopEntry>,
+    positions: DesktopPositions,
     directory: Option<PathBuf>,
     wallpaper: Option<Arc<Image>>,
     external_wallpaper: bool,
@@ -570,6 +579,7 @@ impl DesktopView {
                                     });
                                 }
                                 this.entries = snapshot.entries;
+                                this.positions = snapshot.positions;
                                 this.labels.retain(|(name, _), _| {
                                     this.entries.iter().any(|entry| &entry.name == name)
                                 });
@@ -635,6 +645,7 @@ impl DesktopView {
             catalog,
             preview,
             entries: Vec::new(),
+            positions: DesktopPositions::default(),
             directory: None,
             wallpaper: None,
             external_wallpaper: false,
@@ -1477,7 +1488,8 @@ impl DesktopView {
         }
         let order: Vec<String> = reordered.iter().map(|entry| entry.name.clone()).collect();
         self.entries = reordered;
-        self.enqueue(Work::SetOrder(order), cx);
+        let placements = order.into_iter().enumerate().map(|(index, name)| (name, Cell { column: index / 100, row: index % 100 })).collect();
+        self.enqueue(Work::SetPlacements(placements), cx);
     }
 
     /// A compositor file drop, either from another application or from this
@@ -2593,32 +2605,33 @@ fn desktop_order_key(directory: &Path) -> String {
 
 /// Load the saved icon order for one desktop directory. Missing or damaged
 /// files simply mean "use the default sort".
-fn load_desktop_order(environment: &HashMap<String, String>, directory: &Path) -> Vec<String> {
+fn load_desktop_positions(environment: &HashMap<String, String>, directory: &Path) -> DesktopPositions {
     let Ok(file) = desktop_order_path(environment) else {
-        return Vec::new();
+        return DesktopPositions::default();
     };
     let Ok(bytes) = read_regular(&file, CONFIG_LIMIT) else {
-        return Vec::new();
+        return DesktopPositions::default();
     };
     let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return Vec::new();
+        return DesktopPositions::default();
     };
-    json.get("directories")
+    let Some(value) = json.get("directories")
         .and_then(|directories| directories.get(desktop_order_key(directory)))
-        .and_then(serde_json::Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(|entry| entry.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    else { return DesktopPositions::default() };
+    if let Some(entries) = value.as_array() {
+        return DesktopPositions { legacy_order: entries.iter().filter_map(|entry| entry.as_str().map(str::to_owned)).collect(), ..Default::default() };
+    }
+    let placements = value.as_object().map(|object| object.iter().filter_map(|(name, value)| {
+        let pair = value.as_array()?;
+        Some((name.clone(), Cell { column: pair.first()?.as_u64()? as usize, row: pair.get(1)?.as_u64()? as usize }))
+    }).collect()).unwrap_or_default();
+    DesktopPositions { placements, ..Default::default() }
 }
 
-fn save_desktop_order(
+fn save_desktop_positions(
     environment: &HashMap<String, String>,
     directory: &Path,
-    order: &[String],
+    placements: &[(String, Cell)],
 ) -> Result<()> {
     let config = crate::preferences::config_directory(environment)?;
     let file = config.join(DESKTOP_ORDER_FILE);
@@ -2637,7 +2650,7 @@ fn save_desktop_order(
         Err(error) => return Err(error),
     };
     let object = json.as_object_mut().context("桌面位置配置格式无效")?;
-    object.insert("version".into(), 1.into());
+    object.insert("version".into(), 2.into());
     let directories = object
         .entry("directories")
         .or_insert_with(|| serde_json::json!({}));
@@ -2648,17 +2661,11 @@ fn save_desktop_order(
         .as_object_mut()
         .context("桌面位置目录格式无效")?;
     let key = desktop_order_key(directory);
-    if order.is_empty() {
+    if placements.is_empty() {
         directories.remove(&key);
     } else {
-        let mut seen = HashSet::new();
-        let entries: Vec<serde_json::Value> = order
-            .iter()
-            .filter(|name| seen.insert((*name).clone()))
-            .cloned()
-            .map(serde_json::Value::String)
-            .collect();
-        directories.insert(key, serde_json::Value::Array(entries));
+        let entries = placements.iter().map(|(name, cell)| (name.clone(), serde_json::json!([cell.column, cell.row]))).collect();
+        directories.insert(key, serde_json::Value::Object(entries));
     }
     fs::create_dir_all(&config)?;
     let mut temp = tempfile::NamedTempFile::new_in(&config)?;
@@ -2672,28 +2679,6 @@ fn save_desktop_order(
     Ok(())
 }
 
-/// Keep saved positions first, then append every file the order does not know
-/// about in the regular directory-first alphabetical order.
-fn apply_desktop_order(entries: &mut [DesktopEntry], order: &[String]) {
-    if order.is_empty() {
-        return;
-    }
-    let rank: HashMap<&str, usize> = order
-        .iter()
-        .enumerate()
-        .map(|(index, name)| (name.as_str(), index))
-        .collect();
-    entries.sort_by_key(|entry| {
-        let positioned = rank.get(entry.name.as_str()).copied();
-        (
-            positioned.is_none(),
-            positioned.unwrap_or(usize::MAX),
-            entry.kind != EntryKind::Directory,
-            entry.name.to_lowercase(),
-            entry.path.clone(),
-        )
-    });
-}
 
 fn path_is_taken(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
@@ -2895,6 +2880,7 @@ fn worker(
                 },
             ],
             wallpaper: None,
+            positions: DesktopPositions::default(),
             error: None,
         };
         let _ = updates.try_send(Update::Snapshot(snapshot));
@@ -2920,6 +2906,7 @@ fn worker(
             entries: Vec::new(),
             wallpaper: None,
             error: None,
+            positions: DesktopPositions::default(),
         }))
         .is_err_and(|error| matches!(error, async_channel::TrySendError::Closed(_)))
     {
@@ -2944,10 +2931,10 @@ fn worker(
                         Work::Refresh => Ok(()),
                         Work::Rename { path, name } => rename_entry(&directory, &path, &name),
                         Work::Trash(paths) => trash_entries(&directory, &paths, &environment),
-                        Work::SetOrder(order) => {
-                            save_desktop_order(&environment, &directory, &order)
+                        Work::SetPlacements(placements) => {
+                            save_desktop_positions(&environment, &directory, &placements)
                         }
-                        Work::AutoArrange => save_desktop_order(&environment, &directory, &[]),
+                        Work::AutoArrange => save_desktop_positions(&environment, &directory, &[]),
                         Work::MoveInto { paths, target } => move_into(&directory, &paths, &target),
                         Work::MoveAny { paths, target } => move_any(&paths, &target),
                         Work::CopyInto { paths, target } => copy_into(&paths, &target),
@@ -2975,8 +2962,7 @@ fn worker(
             Ok(entries) => (entries, None),
             Err(error) => (vec![], Some(format!("无法读取桌面文件夹：{error}"))),
         };
-        let order = load_desktop_order(&environment, &directory);
-        apply_desktop_order(&mut entries, &order);
+        let positions = load_desktop_positions(&environment, &directory);
         let error = operation_error.or(scan_error);
         let signature = (entries.clone(), None, error.clone());
         if forced || previous.as_ref() != Some(&signature) {
@@ -2985,6 +2971,7 @@ fn worker(
                 entries,
                 wallpaper: None,
                 error,
+                positions,
             };
             match updates.try_send(Update::Snapshot(snapshot)) {
                 Ok(()) => previous = Some(signature),
@@ -3022,21 +3009,38 @@ mod tests {
         }
         fs::create_dir(directory.join("Folder")).unwrap();
         let environment = env(root.path());
-        save_desktop_order(&environment, &directory, &["b.txt".into(), "Folder".into()]).unwrap();
-        let order = load_desktop_order(&environment, &directory);
-        assert_eq!(order, vec!["b.txt".to_string(), "Folder".to_string()]);
-        let mut entries = scan(&directory).unwrap();
-        apply_desktop_order(&mut entries, &order);
-        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, vec!["b.txt", "Folder", "a.txt"]);
+        save_desktop_positions(&environment, &directory, &[("b.txt".into(), Cell { column: 2, row: 1 }), ("Folder".into(), Cell { column: 0, row: 3 })]).unwrap();
+        let positions = load_desktop_positions(&environment, &directory);
+        assert_eq!(positions.placements["b.txt"], Cell { column: 2, row: 1 });
+        assert_eq!(positions.placements["Folder"], Cell { column: 0, row: 3 });
 
         // Auto-arrange is the same file with no entry for this directory.
-        save_desktop_order(&environment, &directory, &[]).unwrap();
-        assert!(load_desktop_order(&environment, &directory).is_empty());
-        let mut entries = scan(&directory).unwrap();
-        apply_desktop_order(&mut entries, &[]);
-        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, vec!["Folder", "a.txt", "b.txt"]);
+        save_desktop_positions(&environment, &directory, &[]).unwrap();
+        assert!(load_desktop_positions(&environment, &directory).placements.is_empty());
+    }
+
+    #[test]
+    fn desktop_positions_loads_v1_array_and_v2_object() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop"); fs::create_dir(&directory).unwrap();
+        let environment = env(root.path()); let config = root.path().join("config/clarion-shell"); fs::create_dir_all(&config).unwrap();
+        fs::write(config.join(DESKTOP_ORDER_FILE), serde_json::json!({"version":1,"directories":{desktop_order_key(&directory):["b","a"]}}).to_string()).unwrap();
+        assert_eq!(load_desktop_positions(&environment, &directory).legacy_order, vec!["b", "a"]);
+        fs::write(config.join(DESKTOP_ORDER_FILE), serde_json::json!({"version":2,"directories":{desktop_order_key(&directory):{"a":[4,2]}}}).to_string()).unwrap();
+        assert_eq!(load_desktop_positions(&environment, &directory).placements["a"], Cell { column: 4, row: 2 });
+    }
+
+    #[test]
+    fn desktop_positions_preserves_unknown_keys_and_removes_empty_directory() {
+        let root = tempfile::tempdir().unwrap(); let directory = root.path().join("Desktop"); fs::create_dir(&directory).unwrap();
+        let environment = env(root.path()); let config = root.path().join("config/clarion-shell"); fs::create_dir_all(&config).unwrap();
+        fs::write(config.join(DESKTOP_ORDER_FILE), r#"{"version":7,"future":{"ok":true},"directories":{"other":{"x":[1,1]}}}"#).unwrap();
+        save_desktop_positions(&environment, &directory, &[("a".into(), Cell { column: 1, row: 2 })]).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(config.join(DESKTOP_ORDER_FILE)).unwrap()).unwrap();
+        assert_eq!(json["future"]["ok"], true); assert_eq!(json["version"], 2); assert!(json["directories"]["other"].is_object());
+        save_desktop_positions(&environment, &directory, &[]).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(config.join(DESKTOP_ORDER_FILE)).unwrap()).unwrap();
+        assert!(json["directories"].get(desktop_order_key(&directory)).is_none());
     }
 
     #[test]
@@ -3189,8 +3193,8 @@ mod tests {
         visual.run_until_parked();
         assert!(matches!(
             work.try_recv(),
-            Ok(Work::SetOrder(order))
-                if order == vec!["second.txt".to_string(), "first.txt".to_string()]
+            Ok(Work::SetPlacements(order))
+                if order.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>() == ["second.txt", "first.txt"]
         ));
         view.read_with(visual, |view, _| {
             assert_eq!(view.entries[0].name, "second.txt");
@@ -3461,6 +3465,7 @@ mod tests {
                 preview: false,
                 accent: crate::view::accent_color("#0a84ff"),
                 entries,
+                positions: DesktopPositions::default(),
                 directory: Some(directory.to_path_buf()),
                 wallpaper: None,
                 external_wallpaper: false,
@@ -3972,6 +3977,7 @@ mod tests {
                 preview: false,
                 accent: crate::view::accent_color("#0a84ff"),
                 entries,
+                positions: DesktopPositions::default(),
                 directory: Some(directory.clone()),
                 wallpaper: None,
                 external_wallpaper: false,

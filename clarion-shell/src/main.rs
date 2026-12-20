@@ -4,6 +4,7 @@ mod app;
 mod backend;
 mod battery;
 mod desktop;
+mod desktop_layout;
 mod desktop_icons;
 mod desktop_menu;
 mod dock_folder;
