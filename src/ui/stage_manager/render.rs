@@ -31,8 +31,6 @@ use crate::render_helpers::RenderCtx;
 use crate::window::mapped::{ToplevelTexture, ToplevelTextureSource};
 use crate::window::Mapped;
 
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::mesh::card_mesh_area_in;
 use super::{StageManagerUi, StageRailPlan};
@@ -119,35 +117,36 @@ pub(super) fn part_key(part: PartKind, size: Size<f64, Logical>, scale: f64, rad
         scale: scale.to_bits(), color }
 }
 
+// Test counters are thread-local: rendering happens synchronously on the
+// calling thread, and the parallel test harness would otherwise let unrelated
+// tests inflate another test's raster counts.
 #[cfg(test)]
-static STACK_PLATE_RASTERS: AtomicUsize = AtomicUsize::new(0);
-#[cfg(test)]
-static CARD_OVERLAY_RASTERS: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-static PART_RASTER_MAX_W: AtomicUsize = AtomicUsize::new(0);
-#[cfg(test)]
-static PART_RASTER_MAX_H: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static STACK_PLATE_RASTERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CARD_OVERLAY_RASTERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PART_RASTER_MAX_W: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static PART_RASTER_MAX_H: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
 pub(crate) fn part_raster_counts() -> (usize, usize) {
     (
-        STACK_PLATE_RASTERS.load(Ordering::Relaxed),
-        CARD_OVERLAY_RASTERS.load(Ordering::Relaxed),
+        STACK_PLATE_RASTERS.with(std::cell::Cell::get),
+        CARD_OVERLAY_RASTERS.with(std::cell::Cell::get),
     )
 }
 
 #[cfg(test)]
 pub(crate) fn reset_part_raster_max() {
-    PART_RASTER_MAX_W.store(0, Ordering::Relaxed);
-    PART_RASTER_MAX_H.store(0, Ordering::Relaxed);
+    PART_RASTER_MAX_W.with(|v| v.set(0));
+    PART_RASTER_MAX_H.with(|v| v.set(0));
 }
 
 #[cfg(test)]
 pub(crate) fn part_raster_max() -> (usize, usize) {
     (
-        PART_RASTER_MAX_W.load(Ordering::Relaxed),
-        PART_RASTER_MAX_H.load(Ordering::Relaxed),
+        PART_RASTER_MAX_W.with(std::cell::Cell::get),
+        PART_RASTER_MAX_H.with(std::cell::Cell::get),
     )
 }
 
@@ -769,9 +768,9 @@ pub(super) fn stack_plate_pixels(
 ) -> Vec<u8> {
     #[cfg(test)]
     {
-        STACK_PLATE_RASTERS.fetch_add(1, Ordering::Relaxed);
-        PART_RASTER_MAX_W.fetch_max(width, Ordering::Relaxed);
-        PART_RASTER_MAX_H.fetch_max(height, Ordering::Relaxed);
+        STACK_PLATE_RASTERS.with(|v| v.set(v.get() + 1));
+        PART_RASTER_MAX_W.with(|v| v.set(v.get().max(width)));
+        PART_RASTER_MAX_H.with(|v| v.set(v.get().max(height)));
     }
     let width_f = width as f64;
     let height_f = height as f64;
@@ -815,9 +814,9 @@ pub(super) fn card_overlay_pixels(
 ) -> Vec<u8> {
     #[cfg(test)]
     {
-        CARD_OVERLAY_RASTERS.fetch_add(1, Ordering::Relaxed);
-        PART_RASTER_MAX_W.fetch_max(width, Ordering::Relaxed);
-        PART_RASTER_MAX_H.fetch_max(height, Ordering::Relaxed);
+        CARD_OVERLAY_RASTERS.with(|v| v.set(v.get() + 1));
+        PART_RASTER_MAX_W.with(|v| v.set(v.get().max(width)));
+        PART_RASTER_MAX_H.with(|v| v.set(v.get().max(height)));
     }
     let width_f = width as f64;
     let height_f = height as f64;
