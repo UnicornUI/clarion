@@ -200,12 +200,15 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   相对格子、指针下的图标是锚点）；拖到文件夹图标上仍是移入文件夹。右键「自动整理」清空
   该目录的坐标、恢复目录优先 + 字母序。方向键按格子找该方向上最近的图标（主轴距离优先、
   次轴次之），框选/命中/新建文件夹都用同一套格子。
-  右键菜单的「新建」组（`desktop_menu.rs`）除文件夹外提供 7 种文本格式
-  （`desktop_new_file.rs`：`.txt`/`.md`/`.json`/`.sh`/`.html`/`.css`/`.py`，顺序与
-  `NewFileKind::ALL` 一致）：点选后复用同一个内联命名格，**扩展名固定、只编辑主名**
-  （输入 `笔记.md` 不会变成 `笔记.md.md`）；默认主名 `未命名`（重名递增），Enter 后 worker
-  用 `create_new` 写最小骨架（脚本带 shebang、`.sh`/`.py` 为 0755，其余 0644），同名不覆盖
-  而是加 ` (2)`。新增格式只需在 `NewFileKind` 加一项、补标签/模板，并在菜单里加一行 id。
+  右键菜单的「新建」是**二级菜单**：主卡片只有一行父行（`desktop-new`），悬停/点击在右侧
+  展开 flyout；它与「打开方式」共用 `Submenu` 枚举和 `submenu_card`，父行的垂直位置由
+  `new_item_row_top` 按同一套行/分隔线算术推导（改行序时两处一起改）。flyout 里是
+  「新建文件夹…」+ 7 种文本格式（`desktop_new_file.rs`：`.txt`/`.md`/`.json`/`.sh`/
+  `.html`/`.css`/`.py`，顺序与 `NewFileKind::ALL` 一致）。点选后复用同一个内联命名格，
+  **扩展名固定、只编辑主名**（输入 `笔记.md` 不会变成 `笔记.md.md`）；默认主名 `未命名`
+  （重名递增），Enter 后 worker 用 `create_new` 写最小骨架（脚本带 shebang、`.sh`/`.py` 为
+  0755，其余 0644），同名不覆盖而是加 ` (2)`。新增格式只需在 `NewFileKind` 加一项、补
+  标签/模板，并在 `new_item_id` 里加 id。
   壁纸已移到 `wallpaper_surface.rs`，DesktopView 只绘制图标并保持透明。桌面「更换壁纸…」
   不再调用系统 portal 选择器，而是通过 `OpenSettingsPane("appearance")` 打开设置应用的外观页
   （壁纸库、历史与过渡都在那里）。
