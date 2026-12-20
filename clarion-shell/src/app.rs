@@ -4620,7 +4620,11 @@ pub(crate) fn window_options(
         window_background: if preview
             || matches!(
                 namespace,
-                "clarion-desktop" | "clarion-desktop-menu" | "clarion-dock-edge" | "clarion-osd"
+                "clarion-desktop"
+                    | "clarion-desktop-menu"
+                    | "clarion-desktop-editor"
+                    | "clarion-dock-edge"
+                    | "clarion-osd"
             ) {
             WindowBackgroundAppearance::Transparent
         } else {

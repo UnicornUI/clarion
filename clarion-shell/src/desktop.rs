@@ -24,6 +24,7 @@ use gpui::*;
 use image::ImageReader;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::desktop_editor::DesktopEditorView;
 use crate::desktop_menu::{DesktopMenuView, MenuColors};
 use crate::desktop_new_file::NewFileKind;
 use crate::desktop_layout::{
@@ -44,19 +45,6 @@ const MAX_OPEN_SELECTION: usize = 16;
 const DESKTOP_CELL_HEIGHT: f32 = 112.;
 const DESKTOP_ICON_SIZE: f32 = 64.;
 const DESKTOP_LABEL_WIDTH: f32 = 104.;
-/// The inline rename/new-folder field. One compact capsule for both so a
-/// tile never grows a control larger than its own grid cell.
-const DESKTOP_EDIT_FIELD_HEIGHT: f32 = 28.;
-/// The floating name editor: a card with a diamond arrow pointing at the tile.
-const DESKTOP_EDITOR_WIDTH: f32 = 240.;
-const DESKTOP_EDITOR_HEIGHT: f32 = 44.;
-const DESKTOP_EDITOR_RADIUS: f32 = 14.;
-const DESKTOP_EDITOR_ARROW_W: f32 = 16.;
-const DESKTOP_EDITOR_ARROW_H: f32 = 9.;
-/// Space between the tile and the arrow tip.
-const DESKTOP_EDITOR_GAP: f32 = 2.;
-const DESKTOP_EDIT_FIELD_RADIUS: f32 = 7.;
-
 /// Desktop file clipboard. It is thread-local because the Shell UI and all of
 /// its `DesktopView`s live on one thread; separate test threads stay isolated.
 #[derive(Clone, Debug)]
@@ -237,48 +225,6 @@ enum NewEntry {
     File(NewFileKind),
 }
 
-/// Where the floating name editor sits: below the tile when there is room, above
-/// it in the last rows, clamped to the grid. The arrow always points at the
-/// tile's center while staying inside the card's rounded corners.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct EditorPopup {
-    card: Bounds<Pixels>,
-    arrow: Bounds<Pixels>,
-    above: bool,
-}
-
-fn editor_popup(tile: Bounds<Pixels>, width: f32, height: f32) -> EditorPopup {
-    let card_width = DESKTOP_EDITOR_WIDTH.min(width.max(1.));
-    let card_height = DESKTOP_EDITOR_HEIGHT;
-    let center = f32::from(tile.center().x);
-    let x = (center - card_width / 2.).clamp(0., (width - card_width).max(0.));
-    let below = f32::from(tile.bottom()) + DESKTOP_EDITOR_GAP + DESKTOP_EDITOR_ARROW_H;
-    let above =
-        f32::from(tile.top()) - DESKTOP_EDITOR_GAP - DESKTOP_EDITOR_ARROW_H - card_height;
-    let place_above = below + card_height > height && above >= 0.;
-    let y = if place_above { above } else { below }
-        .clamp(0., (height - card_height).max(0.));
-    let card = Bounds::new(point(px(x), px(y)), size(px(card_width), px(card_height)));
-    let arrow_center = center.clamp(x + 14., x + card_width - 14.);
-    let arrow_y = if place_above {
-        y + card_height
-    } else {
-        y - DESKTOP_EDITOR_ARROW_H
-    };
-    let arrow = Bounds::new(
-        point(
-            px(arrow_center - DESKTOP_EDITOR_ARROW_W / 2.),
-            px(arrow_y),
-        ),
-        size(px(DESKTOP_EDITOR_ARROW_W), px(DESKTOP_EDITOR_ARROW_H)),
-    );
-    EditorPopup {
-        card,
-        arrow,
-        above: place_above,
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 enum SelectionDirection {
     Up,
@@ -445,6 +391,9 @@ pub struct DesktopView {
     /// The overlay surface painting the context menu. It is a window of its
     /// own so the compositor can frost the desktop behind it.
     menu_window: Option<WindowHandle<DesktopMenuView>>,
+    /// The overlay surface painting the name editor. The desktop layer alone
+    /// cannot take keyboard focus, so the field lives in this Exclusive one.
+    editor_window: Option<WindowHandle<DesktopEditorView>>,
     /// This window's handle, captured when the menu first opens so closing it
     /// can hand activation back to the desktop.
     own_window: Option<WindowHandle<DesktopView>>,
@@ -667,6 +616,7 @@ impl DesktopView {
             menu: None,
             menu_target: None,
             menu_window: None,
+            editor_window: None,
             own_window: None,
             rename: None,
             rename_name: String::new(),
@@ -988,11 +938,19 @@ impl DesktopView {
             return;
         };
         self.close_menu(cx);
-        self.rename = Some(entry.path);
+        self.rename = Some(entry.path.clone());
         self.rename_name = entry.name.clone();
         self.input
             .update(cx, |input, cx| input.set_text(&entry.name, true, cx));
-        self.focus_editor(window, cx);
+        self.ensure_cells(window);
+        let cell = self
+            .entries
+            .iter()
+            .position(|candidate| candidate.path == entry.path)
+            .map(|index| self.cells[index]);
+        if let Some(cell) = cell {
+            self.open_editor(cell, window, cx);
+        }
         cx.notify();
     }
 
@@ -1016,6 +974,7 @@ impl DesktopView {
                 }
             }
             self.new_entry = None;
+            self.close_editor(cx);
             window.focus(&self.focus, cx);
             match entry {
                 NewEntry::Folder => {
@@ -1038,6 +997,7 @@ impl DesktopView {
                 return;
             }
             self.rename = None;
+            self.close_editor(cx);
             window.focus(&self.focus, cx);
             self.enqueue(
                 Work::Rename {
@@ -1287,7 +1247,8 @@ impl DesktopView {
         self.selected_many.clear();
         self.input
             .update(cx, |input, cx| input.set_text(&self.rename_name, true, cx));
-        self.focus_editor(window, cx);
+        let cell = self.new_entry_cell(window);
+        self.open_editor(cell, window, cx);
         cx.notify();
     }
 
@@ -1323,26 +1284,68 @@ impl DesktopView {
         self.selected_many.clear();
         self.input
             .update(cx, |input, cx| input.set_text(&self.rename_name, true, cx));
-        self.focus_editor(window, cx);
+        let cell = self.new_entry_cell(window);
+        self.open_editor(cell, window, cx);
         cx.notify();
     }
 
-    /// Focus the name editor in the window that actually paints it. Menu
-    /// actions run with the menu window, so focusing there leaves the field
-    /// without keyboard input; queue the focus behind the menu removal instead.
-    fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = self.input.focus_handle(cx);
-        if window.window_handle().downcast::<DesktopView>().is_some() {
-            window.activate_window();
-            window.focus(&input, cx);
+    /// Open the Exclusive name-editor overlay above `cell`. The desktop layer
+    /// itself is `KeyboardInteractivity::OnDemand`, so it cannot take the
+    /// keyboard on its own; this overlay can, exactly like the context menu.
+    fn open_editor(&mut self, cell: Cell, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_cells(window);
+        let grid = self.grid(window);
+        let tile = grid.tile(cell);
+        let anchor = Bounds::new(
+            grid.origin() + tile.origin + self.scroll.offset(),
+            size(tile.size.width, px(DESKTOP_ICON_SIZE)),
+        );
+        self.close_editor(cx);
+        let Some(desktop) = window.window_handle().downcast::<DesktopView>() else {
             return;
+        };
+        let viewport = window.viewport_size();
+        let display = window.display(cx).map(|display| display.id());
+        let width = f32::from(viewport.width);
+        let height = f32::from(viewport.height);
+        let reserved = self.reserved_edges;
+        let appearance = self.appearance;
+        let accent = self.accent;
+        let input = self.input.clone();
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
+        let options = crate::app::window_options(
+            "clarion-desktop-editor",
+            display,
+            bounds,
+            false,
+            Anchor::all(),
+            -1,
+            KeyboardInteractivity::Exclusive,
+            None,
+            Layer::Overlay,
+        );
+        match cx.open_window_sync(options, move |window, cx| {
+            let focus = input.focus_handle(cx);
+            let editor = cx.new(|cx| {
+                DesktopEditorView::new(
+                    desktop, input, anchor, width, height, reserved, appearance, accent, cx,
+                )
+            });
+            window.focus(&focus, cx);
+            window.activate_window();
+            editor
+        }) {
+            Ok(editor) => self.editor_window = Some(editor),
+            Err(error) => self.send_notice(format!("无法打开名字输入框：{error}"), cx),
         }
-        if let Some(desktop) = self.own_window {
+    }
+
+    /// Remove the name-editor overlay. The removal is deferred so an event
+    /// dispatched inside the overlay can finish first.
+    fn close_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor_window.take() {
             cx.defer(move |cx| {
-                let _ = desktop.update(cx, |_, window, cx| {
-                    window.activate_window();
-                    window.focus(&input, cx);
-                });
+                let _ = editor.update(cx, |_, window, _| window.remove_window());
             });
         }
     }
@@ -1361,8 +1364,9 @@ impl DesktopView {
         }
     }
 
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        self.close_editor(cx);
         self.marquee = None;
         self.rename = None;
         self.new_entry = None;
@@ -1752,32 +1756,6 @@ impl DesktopView {
         self.cells_key = None;
         self.enqueue(Work::AutoArrange, cx);
         cx.notify();
-    }
-
-    /// The desktop window has no compositor frost region of its own; the
-    /// inline editor therefore borrows the context menu's tint and rules so the
-    /// two controls read as one material.
-    fn edit_field(&self, focused: bool) -> AnyElement {
-        let colors = MenuColors::new(self.appearance, self.accent);
-        let line = if focused {
-            colors.text().opacity(0.30)
-        } else {
-            colors.line()
-        };
-        div()
-            .debug_selector(|| "desktop-edit-field".into())
-            .w_full()
-            .h(px(DESKTOP_EDIT_FIELD_HEIGHT))
-            .flex()
-            .items_center()
-            .rounded(px(DESKTOP_EDIT_FIELD_RADIUS))
-            .bg(colors.surface())
-            .border_1()
-            .border_color(line)
-            .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(self.input.clone())
-            .into_any_element()
     }
 
     /// Type-matched artwork from the current icon theme, with the path's tags
@@ -2357,79 +2335,6 @@ impl Render for DesktopView {
                 icon = icon.child(caption);
             }
             content = content.child(icon);
-        }
-        let editor_target = if let Some(path) = self.rename.as_ref() {
-            self.entries
-                .iter()
-                .position(|entry| &entry.path == path)
-                .map(|index| self.cells[index])
-        } else {
-            new_entry_cell
-        };
-        if let Some(cell) = editor_target {
-            let popup = editor_popup(
-                layout.tile(cell),
-                layout.width(),
-                layout.content_height(),
-            );
-            let colors = MenuColors::new(self.appearance, self.accent);
-            let surface = colors.surface();
-            content = content.child(
-                div()
-                    .debug_selector(|| "desktop-editor-arrow".into())
-                    .absolute()
-                    .left(popup.arrow.left())
-                    .top(popup.arrow.top())
-                    .w(popup.arrow.size.width)
-                    .h(popup.arrow.size.height)
-                    .child(canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        let width = f32::from(bounds.size.width);
-                        let height = f32::from(bounds.size.height);
-                        let mut triangle = PathBuilder::fill();
-                        if popup.above {
-                            triangle.move_to(bounds.origin);
-                            triangle.line_to(bounds.origin + point(px(width), px(0.)));
-                            triangle.line_to(
-                                bounds.origin + point(px(width / 2.), px(height)),
-                            );
-                        } else {
-                            triangle.move_to(bounds.origin + point(px(width / 2.), px(0.)));
-                            triangle.line_to(bounds.origin + point(px(width), px(height)));
-                            triangle.line_to(bounds.origin + point(px(0.), px(height)));
-                        }
-                        if let Ok(path) = triangle.build() {
-                            window.paint_path(path, surface);
-                        }
-                    },
-                )
-                .size_full()),
-            );
-            content = content.child(
-                div()
-                    .debug_selector(|| "desktop-editor-card".into())
-                    .absolute()
-                    .left(popup.card.left())
-                    .top(popup.card.top())
-                    .w(popup.card.size.width)
-                    .h(popup.card.size.height)
-                    .rounded(px(DESKTOP_EDITOR_RADIUS))
-                    .bg(colors.surface())
-                    .shadow(vec![BoxShadow {
-                        inset: false,
-                        color: colors.shadow(),
-                        offset: point(px(0.), px(6.)),
-                        blur_radius: px(20.),
-                        spread_radius: px(0.),
-                    }])
-                    .px(px(10.))
-                    .py(px(8.))
-                    .flex()
-                    .items_center()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(self.edit_field(self.input.read(cx).focused(window))),
-            );
         }
         root = root.child(
             div()
@@ -3395,32 +3300,6 @@ mod tests {
     }
 
     #[test]
-    fn the_name_editor_popup_flips_above_the_last_row_and_clamps_to_the_grid() {
-        let grid = DesktopGeometry::new(size(px(900.), px(900.)), [0.; 4]);
-        let tile = grid.tile(Cell { column: 0, row: 1 });
-        let popup = editor_popup(tile, grid.width(), grid.content_height());
-        assert!(!popup.above);
-        assert!(popup.card.top() >= tile.bottom());
-        assert_eq!(popup.arrow.bottom(), popup.card.top());
-        assert!(popup.arrow.center().x > popup.card.left());
-        assert!(popup.arrow.center().x < popup.card.right());
-
-        let narrow = DesktopGeometry::new(size(px(400.), px(400.)), [0.; 4]);
-        let last = narrow.tile(Cell {
-            column: 0,
-            row: narrow.rows() - 1,
-        });
-        let popup = editor_popup(last, narrow.width(), narrow.content_height());
-        assert!(popup.above, "the last row puts the card above the tile");
-        assert!(popup.card.bottom() <= last.top());
-        assert_eq!(popup.arrow.top(), popup.card.bottom());
-        assert!(
-            popup.card.right() <= px(narrow.width()),
-            "the card never spills out of the grid: {popup:?}"
-        );
-    }
-
-    #[test]
     fn dropped_points_map_to_column_major_cells() {
         let grid = DesktopGeometry::new(size(px(480.), px(360.)), [0.; 4]);
         let top_right = point(px(grid.width() - 1.), px(0.));
@@ -3813,16 +3692,17 @@ mod tests {
         menu.simulate_click(markdown.center(), Modifiers::default());
         visual.run_until_parked();
 
-        // The click ran with the menu window; the desktop must own the
-        // keyboard again and the name field must be the focused element.
+        // The desktop layer cannot take keyboard focus; the Exclusive editor
+        // overlay must own it as soon as it opens.
+        let mut editor = open_editor(&view, visual);
         let input = view.read_with(visual, |view, cx| view.input.focus_handle(cx));
-        let focused = visual.update(|window, cx| window.focused(cx));
         assert_eq!(
-            focused,
+            editor.update(|window, cx| window.focused(cx)),
             Some(input),
-            "opening the editor from the menu focuses its input in the desktop window"
+            "opening the editor from the menu focuses its field in the overlay"
         );
-        visual.simulate_input("报告");
+        editor.simulate_input("报告");
+        editor.run_until_parked();
         visual.run_until_parked();
         view.read_with(visual, |view, _| {
             assert_eq!(view.rename_name, "报告", "typing lands in the field at once");
@@ -3832,25 +3712,33 @@ mod tests {
             );
         });
 
-        let tile = visual.update(|window, cx| {
+        let icon = visual.update(|window, cx| {
             let cell = view.update(cx, |view, _| {
                 view.ensure_cells(window);
                 view.new_entry_cell(window)
             });
             let grid = view.read(cx).grid(window);
-            let bounds = grid.tile(cell);
-            Bounds::new(grid.origin() + bounds.origin, bounds.size)
+            let tile = grid.tile(cell);
+            Bounds::new(
+                grid.origin() + tile.origin,
+                size(tile.size.width, px(DESKTOP_ICON_SIZE)),
+            )
         });
-        let card = visual
-            .debug_bounds("desktop-editor-card")
+        let card = editor
+            .debug_bounds("desktop-editor-popover")
             .expect("the floating editor is painted");
         assert!(
-            card.top() >= tile.bottom(),
-            "the card sits below the tile it edits: {card:?} vs {tile:?}"
+            card.top() >= icon.bottom(),
+            "the card sits just below the icon it edits: {card:?} vs {icon:?}"
+        );
+        let gap = f32::from(card.top()) - f32::from(icon.bottom());
+        assert!(
+            gap <= 20.,
+            "the popover points at the icon instead of floating away: {gap}px"
         );
         assert!(
-            visual.debug_bounds("desktop-editor-arrow").is_some(),
-            "the popup points at the tile"
+            editor.debug_bounds("desktop-editor-arrow").is_some(),
+            "the popup points at the icon"
         );
     }
 
@@ -4223,6 +4111,17 @@ mod tests {
         })
     }
 
+    /// The name editor runs in its own Exclusive overlay (the desktop layer
+    /// cannot take keyboard focus), so field assertions go through its context.
+    fn open_editor(view: &Entity<DesktopView>, visual: &VisualTestContext) -> VisualTestContext {
+        let handle = view
+            .read_with(visual, |view, _| view.editor_window)
+            .expect("the name editor overlay is open");
+        let mut editor = VisualTestContext::from_window(*handle, &visual.cx);
+        editor.run_until_parked();
+        editor
+    }
+
     fn desktop_fixture<'a>(
         cx: &'a mut TestAppContext,
         directory: &Path,
@@ -4296,6 +4195,7 @@ mod tests {
                 menu: None,
                 menu_target: None,
                 menu_window: None,
+                editor_window: None,
                 own_window: None,
                 rename: None,
                 rename_name: String::new(),
@@ -4336,31 +4236,37 @@ mod tests {
         visual.simulate_click(tile.center(), Modifiers::default());
         visual.simulate_keystrokes("f2");
         visual.run_until_parked();
-        let rename = visual
-            .debug_bounds("desktop-edit-field")
+        let mut editor = open_editor(&view, visual);
+        let rename = editor
+            .debug_bounds("desktop-editor-field")
             .expect("the rename field is painted");
         assert!(
-            f32::from(rename.size.height) <= 30.,
-            "the rename field must stay compact inside a desktop tile: {:?}",
+            f32::from(rename.size.height) <= 40.,
+            "the rename field stays compact in the popover: {:?}",
             rename
         );
         assert!(
-            visual.debug_bounds("desktop-editor-card").is_some()
-                && visual.debug_bounds("desktop-editor-arrow").is_some(),
+            editor.debug_bounds("desktop-editor-popover").is_some()
+                && editor.debug_bounds("desktop-editor-arrow").is_some(),
             "rename uses the floating card with its arrow"
         );
 
-        visual.simulate_keystrokes("escape");
+        editor.simulate_keystrokes("escape");
+        editor.run_until_parked();
+        visual.run_until_parked();
         visual.simulate_keystrokes("super-shift-n");
         visual.run_until_parked();
-        let new_folder = visual
-            .debug_bounds("desktop-edit-field")
+        let mut editor = open_editor(&view, visual);
+        let new_folder = editor
+            .debug_bounds("desktop-editor-field")
             .expect("the new-folder field is painted");
         assert_eq!(
             rename.size, new_folder.size,
             "rename and new folder share one field style"
         );
-        visual.simulate_keystrokes("escape");
+        editor.simulate_keystrokes("escape");
+        editor.run_until_parked();
+        visual.run_until_parked();
 
         let windows_before = visual.cx.windows();
         visual.simulate_mouse_down(tile.center(), MouseButton::Right, Modifiers::default());
@@ -4500,17 +4406,19 @@ mod tests {
             view.read_with(visual, |view, _| view.menu_window.is_none()),
             "the menu surface closes once its action has run"
         );
+        let mut editor = open_editor(&view, visual);
         assert!(
-            visual.debug_bounds("desktop-edit-field").is_some(),
-            "the field is painted back in the desktop window"
+            editor.debug_bounds("desktop-editor-field").is_some(),
+            "the field is painted in its own overlay"
         );
         let input_focus = view.read_with(visual, |view, cx| view.input.focus_handle(cx));
         assert_eq!(
-            visual.update(|window, cx| window.focused(cx)),
+            editor.update(|window, cx| window.focused(cx)),
             Some(input_focus),
-            "the inline field must own keyboard focus after the menu closes"
+            "the editor overlay must own keyboard focus after the menu closes"
         );
-        visual.simulate_keystrokes("escape");
+        editor.simulate_keystrokes("escape");
+        editor.run_until_parked();
         visual.run_until_parked();
 
         visual.simulate_mouse_down(tile.center(), MouseButton::Right, Modifiers::default());
@@ -4834,6 +4742,7 @@ mod tests {
                 menu: None,
                 menu_target: None,
                 menu_window: None,
+                editor_window: None,
                 own_window: None,
                 rename: None,
                 rename_name: String::new(),
@@ -4957,25 +4866,25 @@ mod tests {
         view.update(visual, |view, _| view.busy = false);
         visual.simulate_keystrokes("super-shift-n");
         assert!(view.read_with(visual, |view, _| view.new_entry.is_some()));
-        visual.update(|window, cx| {
-            let input = view.read(cx).input.clone();
+        let mut editor = open_editor(&view, visual);
+        let input = view.read_with(visual, |view, _| view.input.clone());
+        editor.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.replace_and_mark_text_in_range(None, "资料", None, window, cx)
             });
         });
-        visual.simulate_keystrokes("enter");
+        editor.simulate_keystrokes("enter");
         assert!(view.read_with(visual, |view, _| view.new_entry.is_some()));
         assert!(
             received_work.try_recv().is_err(),
             "IME confirmation must not create a folder"
         );
-        visual.update(|window, cx| {
-            let input = view.read(cx).input.clone();
+        editor.update(|window, cx| {
             input.update(cx, |input, cx| input.unmark_text(window, cx));
         });
-        visual.simulate_keystrokes("ctrl-a");
-        visual.simulate_input("新建工作资料");
-        visual.simulate_keystrokes("enter");
+        editor.simulate_keystrokes("ctrl-a");
+        editor.simulate_input("新建工作资料");
+        editor.simulate_keystrokes("enter");
         assert!(
             matches!(received_work.try_recv(), Ok(Work::CreateFolder(name)) if name == "新建工作资料")
         );
