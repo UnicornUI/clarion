@@ -25,7 +25,10 @@ use image::ImageReader;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::desktop_menu::{DesktopMenuView, MenuColors};
-use crate::desktop_layout::Cell;
+use crate::desktop_layout::{
+    append_cells, clamp_cell, from_legacy_order, nearest_in_direction, place_group,
+    push_to_nearest_free, Cell, DesktopGeometry,
+};
 use crate::input::{QueryChanged, TextInput};
 use crate::preferences::{SurfaceAppearance, WallpaperTransition};
 
@@ -37,8 +40,6 @@ const CONFIG_LIMIT: u64 = 65536;
 /// other preferences rather than inside the user's desktop folder.
 const DESKTOP_ORDER_FILE: &str = "desktop-positions.json";
 const MAX_OPEN_SELECTION: usize = 16;
-const DESKTOP_MARGIN: f32 = 16.;
-const DESKTOP_CELL_WIDTH: f32 = 112.;
 const DESKTOP_CELL_HEIGHT: f32 = 112.;
 const DESKTOP_ICON_SIZE: f32 = 64.;
 const DESKTOP_LABEL_WIDTH: f32 = 104.;
@@ -223,92 +224,15 @@ enum SelectionDirection {
     Right,
 }
 
-/// All desktop geometry is in output-local logical pixels. Painting, marquee
-/// hit testing and arrow navigation share this column-major layout.
-#[derive(Clone, Copy, Debug)]
-struct DesktopGrid {
-    origin: Point<Pixels>,
-    width: f32,
-    height: f32,
-    rows: usize,
-    cell_width: f32,
-}
-
-impl DesktopGrid {
-    fn new(viewport: Size<Pixels>, edges: [f32; 4], count: usize) -> Self {
-        let [top, bottom, left, right] = edges;
-        let width = (f32::from(viewport.width) - left - right - 2. * DESKTOP_MARGIN).max(1.);
-        let height = (f32::from(viewport.height) - top - bottom - 2. * DESKTOP_MARGIN).max(1.);
-        let visible_rows = (height / DESKTOP_CELL_HEIGHT).floor().max(1.) as usize;
-        let columns = (width / DESKTOP_CELL_WIDTH).floor().max(1.) as usize;
-        // Keep every entry reachable if a small output has more files than can
-        // fit. Ordinary desktops do not scroll or spread across the top row.
-        let rows = visible_rows.max(count.div_ceil(columns));
-        Self {
-            origin: point(px(left + DESKTOP_MARGIN), px(top + DESKTOP_MARGIN)),
-            width,
-            height,
-            rows,
-            cell_width: DESKTOP_CELL_WIDTH.min(width),
-        }
-    }
-
-    fn cell(&self, index: usize) -> Bounds<Pixels> {
-        let column = index / self.rows;
-        let row = index % self.rows;
-        Bounds::new(
-            point(
-                px((self.width - (column + 1) as f32 * self.cell_width).max(0.)),
-                px(row as f32 * DESKTOP_CELL_HEIGHT),
-            ),
-            size(px(self.cell_width), px(DESKTOP_CELL_HEIGHT)),
-        )
-    }
-
-    fn content_height(&self) -> f32 {
-        self.height.max(self.rows as f32 * DESKTOP_CELL_HEIGHT)
-    }
-
-    fn tile(&self, index: usize) -> Bounds<Pixels> {
-        let cell = self.cell(index);
-        Bounds::new(
-            cell.origin + point(px(4.), px(2.)),
-            size((cell.size.width - px(8.)).max(px(1.)), px(106.)),
-        )
-    }
-
-    fn local_position(&self, position: Point<Pixels>, offset: Point<Pixels>) -> Point<Pixels> {
-        position - self.origin - offset
-    }
-
-    fn contains(&self, position: Point<Pixels>) -> bool {
-        Bounds::new(self.origin, size(px(self.width), px(self.height))).contains(&position)
-    }
-
-    /// Grid slot under a content-local point, clamped to `0..=count`. Columns
-    /// run right to left and rows top to bottom, matching [`Self::cell`].
-    fn drop_index(&self, local: Point<Pixels>, count: usize) -> usize {
-        let x = f32::from(local.x).clamp(0., self.width.max(1.) - 0.5);
-        let y = f32::from(local.y).clamp(0., self.content_height().max(1.) - 0.5);
-        let column = ((self.width - x) / self.cell_width.max(1.)).floor().max(0.) as usize;
-        let row = (y / DESKTOP_CELL_HEIGHT).floor().max(0.) as usize;
-        let index = column
-            .saturating_mul(self.rows)
-            .saturating_add(row.min(self.rows.saturating_sub(1)));
-        index.min(count)
-    }
-
-    fn neighbor(&self, current: usize, count: usize, direction: SelectionDirection) -> usize {
-        let row = current % self.rows;
-        let column = current / self.rows;
-        match direction {
-            SelectionDirection::Up if row > 0 => current - 1,
-            SelectionDirection::Down if row + 1 < self.rows && current + 1 < count => current + 1,
-            SelectionDirection::Right if column > 0 => current - self.rows,
-            SelectionDirection::Left if (column + 1) * self.rows < count => {
-                (current + self.rows).min(count - 1)
-            }
-            _ => current,
+impl SelectionDirection {
+    /// Grid deltas for this direction. Columns run right to left, so moving
+    /// left on screen increases the column index.
+    fn delta(self) -> (i64, i64) {
+        match self {
+            SelectionDirection::Up => (0, -1),
+            SelectionDirection::Down => (0, 1),
+            SelectionDirection::Left => (1, 0),
+            SelectionDirection::Right => (-1, 0),
         }
     }
 }
@@ -479,8 +403,23 @@ pub struct DesktopView {
     accent: Hsla,
     /// Folder highlighted while a file drag hovers it.
     drop_target: Option<PathBuf>,
-    /// Insertion slot shown while an internal desktop drag hovers the grid.
-    drop_slot: Option<usize>,
+    /// Cell highlighted while an internal desktop drag hovers the grid.
+    drop_cell: Option<Cell>,
+    /// Cells aligned with `entries`, derived from `positions` and the current
+    /// output's grid. The key makes the derivation cheap to revalidate.
+    cells: Vec<Cell>,
+    cells_key: Option<CellsKey>,
+}
+
+/// Cache key for [`DesktopView::cells`]. Any change to the directory, the
+/// entry names, the saved positions or the output grid invalidates the cells.
+#[derive(Clone, PartialEq, Eq)]
+struct CellsKey {
+    directory: Option<PathBuf>,
+    names: Vec<String>,
+    positions: DesktopPositions,
+    rows: usize,
+    max_columns: usize,
 }
 
 impl DesktopView {
@@ -580,6 +519,7 @@ impl DesktopView {
                                 }
                                 this.entries = snapshot.entries;
                                 this.positions = snapshot.positions;
+                                this.cells_key = None;
                                 this.labels.retain(|(name, _), _| {
                                     this.entries.iter().any(|entry| &entry.name == name)
                                 });
@@ -679,7 +619,9 @@ impl DesktopView {
             appearance,
             accent,
             drop_target: None,
-            drop_slot: None,
+            drop_cell: None,
+            cells: Vec::new(),
+            cells_key: None,
         }
     }
 
@@ -1287,12 +1229,82 @@ impl DesktopView {
         cx.notify();
     }
 
-    fn grid(&self, window: &Window) -> DesktopGrid {
-        DesktopGrid::new(
-            window.viewport_size(),
-            self.reserved_edges,
-            self.entries.len() + usize::from(self.new_folder),
-        )
+    fn grid(&self, window: &Window) -> DesktopGeometry {
+        DesktopGeometry::new(window.viewport_size(), self.reserved_edges)
+    }
+
+    /// Recompute every entry's cell. Saved v2 placements win (clamped and
+    /// de-duplicated by entry order), a v1 order is compacted with the current
+    /// grid, and entries without a saved cell are appended after the last
+    /// positioned icon without filling earlier gaps.
+    fn ensure_cells(&mut self, window: &Window) {
+        let grid = self.grid(window);
+        let (rows, max_columns) = (grid.rows(), grid.max_columns());
+        let key = CellsKey {
+            directory: self.directory.clone(),
+            names: self.entries.iter().map(|entry| entry.name.clone()).collect(),
+            positions: self.positions.clone(),
+            rows,
+            max_columns,
+        };
+        if self.cells_key.as_ref() == Some(&key) && self.cells.len() == self.entries.len() {
+            return;
+        }
+        let saved: HashMap<String, Cell> = if !self.positions.placements.is_empty() {
+            self.positions.placements.clone()
+        } else if !self.positions.legacy_order.is_empty() {
+            from_legacy_order(&self.positions.legacy_order, rows, max_columns)
+                .into_iter()
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let mut occupied = HashSet::new();
+        let mut cells: Vec<Option<Cell>> = vec![None; self.entries.len()];
+        for (index, entry) in self.entries.iter().enumerate() {
+            let Some(&saved_cell) = saved.get(&entry.name) else {
+                continue;
+            };
+            let cell = clamp_cell(saved_cell, rows, max_columns);
+            let cell = if occupied.insert(cell) {
+                cell
+            } else {
+                let free = push_to_nearest_free(&occupied, cell, rows, max_columns)
+                    .unwrap_or(cell);
+                occupied.insert(free);
+                free
+            };
+            cells[index] = Some(cell);
+        }
+        let unpositioned: Vec<String> = self
+            .entries
+            .iter()
+            .zip(&cells)
+            .filter(|(_, cell)| cell.is_none())
+            .map(|(entry, _)| entry.name.clone())
+            .collect();
+        let mut appended = append_cells(&occupied, &unpositioned, rows, max_columns)
+            .into_iter()
+            .map(|(_, cell)| cell);
+        self.cells = cells
+            .into_iter()
+            .map(|cell| {
+                cell.or_else(|| appended.next())
+                    .unwrap_or(Cell { column: 0, row: 0 })
+            })
+            .collect();
+        self.cells_key = Some(key);
+    }
+
+    /// The cell the inline new-folder editor occupies: the next append slot,
+    /// after every positioned icon.
+    fn new_folder_cell(&self, window: &Window) -> Cell {
+        let grid = self.grid(window);
+        let occupied: HashSet<Cell> = self.cells.iter().copied().collect();
+        append_cells(&occupied, &[String::new()], grid.rows(), grid.max_columns())
+            .first()
+            .map(|(_, cell)| *cell)
+            .unwrap_or(Cell { column: 0, row: 0 })
     }
 
     fn select_range(&mut self, index: usize) {
@@ -1325,13 +1337,16 @@ impl DesktopView {
         {
             return;
         }
+        self.ensure_cells(window);
         let current = self
             .entries
             .iter()
             .position(|entry| Some(&entry.path) == self.selected.as_ref());
-        let grid = self.grid(window);
+        let (dc, dr) = direction.delta();
         let index = current
-            .map(|current| grid.neighbor(current, self.entries.len(), direction))
+            .map(|current| {
+                nearest_in_direction(&self.cells, self.cells[current], dc, dr).unwrap_or(current)
+            })
             .unwrap_or(0);
         if extend {
             self.select_range(index);
@@ -1340,12 +1355,13 @@ impl DesktopView {
             self.selection_anchor = self.selected.clone();
             self.selected_many = [self.entries[index].path.clone()].into();
         }
-        let bounds = grid.cell(index);
+        let grid = self.grid(window);
+        let bounds = grid.cell(self.cells[index]);
         let mut offset = self.scroll.offset();
         if bounds.top() + offset.y < px(0.) {
             offset.y = -bounds.top();
-        } else if bounds.bottom() + offset.y > px(grid.height) {
-            offset.y = px(grid.height) - bounds.bottom();
+        } else if bounds.bottom() + offset.y > px(grid.height()) {
+            offset.y = px(grid.height()) - bounds.bottom();
         }
         self.scroll.set_offset(offset);
         self.close_menu(cx);
@@ -1353,19 +1369,20 @@ impl DesktopView {
     }
 
     fn update_marquee(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        self.ensure_cells(window);
         let grid = self.grid(window);
         let offset = self.scroll.offset();
         let Some(marquee) = self.marquee.as_mut() else {
             return;
         };
         marquee.end = grid.local_position(position, offset);
-        marquee.end.x = marquee.end.x.clamp(px(0.), px(grid.width));
-        marquee.end.y = marquee.end.y.clamp(px(0.), px(grid.content_height()));
+        marquee.end.x = marquee.end.x.clamp(px(0.), px(grid.width()));
+        marquee.end.y = marquee.end.y.clamp(px(0.), px(grid.height()));
         let bounds = marquee.bounds();
         self.selected_many = marquee.base.clone();
         if marquee.visible() {
             for (index, entry) in self.entries.iter().enumerate() {
-                if bounds.intersects(&grid.tile(index)) {
+                if bounds.intersects(&grid.tile(self.cells[index])) {
                     self.selected_many.insert(entry.path.clone());
                 }
             }
@@ -1414,23 +1431,23 @@ impl DesktopView {
             })
     }
 
-    /// Where a drop at `position` would land: a folder target first, then an
-    /// insertion slot for items dragged out of this desktop. `None, None`
-    /// means the drop lands on the desktop background from another app.
+    /// Where a drop at `position` would land: a folder target first, then the
+    /// grid cell for items dragged out of this desktop. `None, None` means the
+    /// drop lands on the desktop background from another app.
     fn drag_drop_plan(
-        &self,
+        &mut self,
         position: Point<Pixels>,
         window: &Window,
         paths: &[PathBuf],
-    ) -> (Option<PathBuf>, Option<usize>) {
+    ) -> (Option<PathBuf>, Option<Cell>) {
+        self.ensure_cells(window);
         let grid = self.grid(window);
         let local = grid.local_position(position, self.scroll.offset());
         for (index, entry) in self.entries.iter().enumerate() {
             if entry.kind != EntryKind::Directory || paths.iter().any(|path| path == &entry.path) {
                 continue;
             }
-            let tile = grid.tile(index + usize::from(self.new_folder));
-            if tile.contains(&local) {
+            if grid.tile(self.cells[index]).contains(&local) {
                 return (Some(entry.path.clone()), None);
             }
         }
@@ -1438,67 +1455,113 @@ impl DesktopView {
             && paths
                 .iter()
                 .all(|path| path.parent() == self.directory.as_deref());
-        if !internal {
+        if !internal || !grid.contains(local) {
             return (None, None);
         }
-        let inside = f32::from(local.x) >= 0.
-            && f32::from(local.y) >= 0.
-            && f32::from(local.x) <= grid.width
-            && f32::from(local.y) <= grid.content_height();
-        if !inside {
-            return (None, None);
-        }
-        let offset = usize::from(self.new_folder);
-        let slot = grid.drop_index(local, self.entries.len() + offset);
-        (
-            None,
-            Some(slot.saturating_sub(offset).min(self.entries.len())),
-        )
+        (None, Some(grid.cell_at(local)))
     }
 
-    /// Reorder the grid after an internal drop. The worker persists the new
-    /// order so it survives the next scan and restart.
-    fn reorder_drop(&mut self, paths: &[PathBuf], slot: usize, cx: &mut Context<Self>) {
-        let dragged: HashSet<PathBuf> = paths.iter().cloned().collect();
-        let before = self.entries[..slot.min(self.entries.len())]
-            .iter()
-            .filter(|entry| !dragged.contains(&entry.path))
-            .count();
-        let mut reordered: Vec<DesktopEntry> = self
-            .entries
-            .iter()
-            .filter(|entry| !dragged.contains(&entry.path))
-            .cloned()
-            .collect();
-        let moving: Vec<DesktopEntry> = self
+    /// Place an internal drop on `target`. The dragged icons keep their relative
+    /// cells; icons already in the destination cells are pushed to the nearest
+    /// free cell, and the resulting layout is persisted.
+    fn place_drop(
+        &mut self,
+        paths: &[PathBuf],
+        primary: Option<&Path>,
+        target: Cell,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_cells(window);
+        let grid = self.grid(window);
+        let dragged: HashSet<&PathBuf> = paths.iter().collect();
+        let mut moving: Vec<String> = self
             .entries
             .iter()
             .filter(|entry| dragged.contains(&entry.path))
-            .cloned()
+            .map(|entry| entry.name.clone())
             .collect();
-        for (insert, entry) in (before.min(reordered.len())..).zip(moving) {
-            reordered.insert(insert, entry);
-        }
-        if reordered
-            .iter()
-            .map(|entry| &entry.path)
-            .eq(self.entries.iter().map(|entry| &entry.path))
-        {
+        if moving.is_empty() {
             return;
         }
-        let order: Vec<String> = reordered.iter().map(|entry| entry.name.clone()).collect();
-        self.entries = reordered;
-        let placements = order.into_iter().enumerate().map(|(index, name)| (name, Cell { column: index / 100, row: index % 100 })).collect();
+        // The icon under the pointer is the anchor; place_group keeps the
+        // rest of the group at their offsets from it.
+        if let Some(primary) = primary {
+            if let Some(anchor) = self
+                .entries
+                .iter()
+                .find(|entry| entry.path == primary && dragged.contains(&entry.path))
+                .map(|entry| entry.name.clone())
+            {
+                moving.retain(|name| name != &anchor);
+                moving.insert(0, anchor);
+            }
+        }
+        let current: Vec<(String, Cell)> = self
+            .entries
+            .iter()
+            .zip(&self.cells)
+            .map(|(entry, cell)| (entry.name.clone(), *cell))
+            .collect();
+        let placed = place_group(
+            &current,
+            &moving,
+            target,
+            grid.rows(),
+            grid.max_columns(),
+        );
+        let by_name: HashMap<&str, Cell> = placed
+            .iter()
+            .map(|(name, cell)| (name.as_str(), *cell))
+            .collect();
+        let next: Vec<Cell> = self
+            .entries
+            .iter()
+            .map(|entry| {
+                by_name
+                    .get(entry.name.as_str())
+                    .copied()
+                    .unwrap_or(Cell { column: 0, row: 0 })
+            })
+            .collect();
+        if next == self.cells {
+            return;
+        }
+        self.cells = next;
+        // Mirror the new layout into `positions` immediately so a later
+        // `ensure_cells` (before the worker echoes the snapshot) keeps it.
+        self.positions = DesktopPositions {
+            placements: self
+                .entries
+                .iter()
+                .zip(&self.cells)
+                .map(|(entry, cell)| (entry.name.clone(), *cell))
+                .collect(),
+            legacy_order: Vec::new(),
+        };
+        let placements = self
+            .entries
+            .iter()
+            .zip(&self.cells)
+            .map(|(entry, cell)| (entry.name.clone(), *cell))
+            .collect();
         self.enqueue(Work::SetPlacements(placements), cx);
+        cx.notify();
     }
 
     /// A compositor file drop, either from another application or from this
     /// desktop's own native drag returning.
-    fn drop_paths(&mut self, paths: &[PathBuf], window: &Window, cx: &mut Context<Self>) {
+    fn drop_paths(
+        &mut self,
+        paths: &[PathBuf],
+        primary: Option<&Path>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let target_folder = self.drop_target.clone();
-        let slot = self.drop_slot;
+        let drop_cell = self.drop_cell;
         self.drop_target = None;
-        self.drop_slot = None;
+        self.drop_cell = None;
         if self.preview || paths.is_empty() {
             cx.notify();
             return;
@@ -1508,9 +1571,9 @@ impl DesktopView {
             return;
         };
         let position = window.mouse_position();
-        let (folder, planned_slot) = self.drag_drop_plan(position, window, paths);
+        let (folder, planned_cell) = self.drag_drop_plan(position, window, paths);
         let folder = folder.or(target_folder);
-        let slot = planned_slot.or(slot);
+        let cell = planned_cell.or(drop_cell);
         let internal = paths
             .iter()
             .all(|path| path.parent() == Some(directory.as_path()));
@@ -1523,8 +1586,8 @@ impl DesktopView {
                     },
                     cx,
                 );
-            } else if let Some(slot) = slot {
-                self.reorder_drop(paths, slot, cx);
+            } else if let Some(cell) = cell {
+                self.place_drop(paths, primary, cell, window, cx);
             }
         } else {
             self.enqueue(
@@ -1538,10 +1601,14 @@ impl DesktopView {
         cx.notify();
     }
 
-    /// Reset the icon order to the default directory-first alphabetical grid.
+    /// Forget the directory's custom cells so the next layout compacts back to
+    /// the default directory-first alphabetical grid.
     pub fn auto_arrange(&mut self, cx: &mut Context<Self>) {
         self.close_menu(cx);
+        self.positions = DesktopPositions::default();
+        self.cells_key = None;
         self.enqueue(Work::AutoArrange, cx);
+        cx.notify();
     }
 
     /// The desktop window has no compositor frost region of its own; the
@@ -1729,7 +1796,7 @@ impl Render for DesktopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
             self.drop_target = None;
-            self.drop_slot = None;
+            self.drop_cell = None;
         }
         let viewport = window.viewport_size();
         let width = f32::from(viewport.width);
@@ -1807,7 +1874,7 @@ impl Render for DesktopView {
                     this.close_menu(cx);
                     this.rename = None;
                     this.new_folder = false;
-                    this.marquee = grid.contains(event.position).then_some(MarqueeSelection {
+                    this.marquee = grid.contains(start).then_some(MarqueeSelection {
                         start,
                         end: start,
                         base,
@@ -1843,17 +1910,17 @@ impl Render for DesktopView {
             .on_drag_move::<gpui::ExternalPaths>(cx.listener(
                 |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, window, cx| {
                     let paths = event.drag(cx).paths().to_vec();
-                    let (target, slot) = this.drag_drop_plan(event.event.position, window, &paths);
-                    if this.drop_target != target || this.drop_slot != slot {
+                    let (target, cell) = this.drag_drop_plan(event.event.position, window, &paths);
+                    if this.drop_target != target || this.drop_cell != cell {
                         this.drop_target = target;
-                        this.drop_slot = slot;
+                        this.drop_cell = cell;
                         cx.notify();
                     }
                 },
             ))
             .on_drop::<gpui::ExternalPaths>(cx.listener(
                 |this, paths: &gpui::ExternalPaths, window, cx| {
-                    this.drop_paths(paths.paths(), window, cx);
+                    this.drop_paths(paths.paths(), None, window, cx);
                 },
             ))
             // A drag that started on this window keeps its in-process
@@ -1862,17 +1929,17 @@ impl Render for DesktopView {
             .on_drag_move::<DesktopDrag>(cx.listener(
                 |this, event: &gpui::DragMoveEvent<DesktopDrag>, window, cx| {
                     let paths = this.drag_paths(&event.drag(cx).path);
-                    let (target, slot) = this.drag_drop_plan(event.event.position, window, &paths);
-                    if this.drop_target != target || this.drop_slot != slot {
+                    let (target, cell) = this.drag_drop_plan(event.event.position, window, &paths);
+                    if this.drop_target != target || this.drop_cell != cell {
                         this.drop_target = target;
-                        this.drop_slot = slot;
+                        this.drop_cell = cell;
                         cx.notify();
                     }
                 },
             ))
             .on_drop::<DesktopDrag>(cx.listener(|this, drag: &DesktopDrag, window, cx| {
                 let paths = this.drag_paths(&drag.path);
-                this.drop_paths(&paths, window, cx);
+                this.drop_paths(&paths, Some(&drag.path), window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -1898,11 +1965,12 @@ impl Render for DesktopView {
                     .bg(rgba(0x5d668328)),
             );
         }
+        self.ensure_cells(window);
         let layout = self.grid(window);
         if self.labels.len() > MAX_ENTRIES * 2 {
             self.labels.clear();
         }
-        let slot_offset = usize::from(self.new_folder);
+        let new_folder_cell = self.new_folder.then(|| self.new_folder_cell(window));
         let drag_view = cx.entity();
         let mut content = div().relative().w_full().h(px(layout.content_height()));
         if let Some(marquee) = self.marquee.as_ref().filter(|marquee| marquee.visible()) {
@@ -1919,8 +1987,8 @@ impl Render for DesktopView {
                     .bg(rgba(0x3689e933)),
             );
         }
-        if self.new_folder {
-            let bounds = layout.tile(0);
+        if let Some(cell) = new_folder_cell {
+            let bounds = layout.tile(cell);
             content = content.child(
                 div()
                     .absolute()
@@ -1937,8 +2005,8 @@ impl Render for DesktopView {
                     .child(self.edit_field(self.input.read(cx).focused(window))),
             );
         }
-        if let Some(slot) = self.drop_slot {
-            let cell = layout.cell(slot + slot_offset);
+        if let Some(drop) = self.drop_cell {
+            let cell = layout.cell(drop);
             content = content.child(
                 div()
                     .absolute()
@@ -1958,7 +2026,7 @@ impl Render for DesktopView {
             let drag_view = drag_view.clone();
             let selected = self.selected_many.contains(&path);
             let editing = self.rename.as_ref() == Some(&path);
-            let bounds = layout.tile(index + slot_offset);
+            let bounds = layout.tile(self.cells[index]);
             let label_width = (f32::from(bounds.size.width).min(DESKTOP_LABEL_WIDTH) - 6.).max(1.);
             let label = self
                 .labels
@@ -2150,10 +2218,10 @@ impl Render for DesktopView {
             div()
                 .id("desktop-grid")
                 .absolute()
-                .left(layout.origin.x)
-                .top(layout.origin.y)
-                .w(px(layout.width))
-                .h(px(layout.height))
+                .left(layout.origin().x)
+                .top(layout.origin().y)
+                .w(px(layout.width()))
+                .h(px(layout.height()))
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .child(content),
@@ -2958,7 +3026,7 @@ fn worker(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
-        let (mut entries, scan_error) = match scan(&directory) {
+        let (entries, scan_error) = match scan(&directory) {
             Ok(entries) => (entries, None),
             Err(error) => (vec![], Some(format!("无法读取桌面文件夹：{error}"))),
         };
@@ -2988,6 +3056,7 @@ mod tests {
     use ::core::prelude::v1::test;
 
     use super::*;
+    use crate::desktop_layout::{cell_of_rank, rank};
     fn env(root: &Path) -> HashMap<String, String> {
         [
             ("HOME".into(), root.to_string_lossy().into_owned()),
@@ -3070,14 +3139,14 @@ mod tests {
     }
 
     #[test]
-    fn dropped_cells_map_to_column_major_slots() {
-        let grid = DesktopGrid::new(size(px(480.), px(360.)), [0.; 4], 4);
-        let top_right = point(px(grid.width - 1.), px(0.));
-        assert_eq!(grid.drop_index(top_right, 4), 0);
-        let second_row = point(px(grid.width - 1.), px(DESKTOP_CELL_HEIGHT + 1.));
-        assert_eq!(grid.drop_index(second_row, 4), 1);
+    fn dropped_points_map_to_column_major_cells() {
+        let grid = DesktopGeometry::new(size(px(480.), px(360.)), [0.; 4]);
+        let top_right = point(px(grid.width() - 1.), px(0.));
+        assert_eq!(grid.cell_at(top_right), Cell { column: 0, row: 0 });
+        let second_row = point(px(grid.width() - 1.), px(DESKTOP_CELL_HEIGHT + 1.));
+        assert_eq!(grid.cell_at(second_row), Cell { column: 0, row: 1 });
         let left = point(px(0.), px(0.));
-        assert_eq!(grid.drop_index(left, 4), 4);
+        assert_eq!(grid.cell_at(left), Cell { column: 3, row: 0 });
     }
 
     #[gpui::test]
@@ -3118,7 +3187,7 @@ mod tests {
         let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
         let empty = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
-            grid.origin + point(px(2.), px(grid.content_height() - 8.))
+            grid.origin() + point(px(2.), px(grid.content_height() - 8.))
         });
         visual.simulate_event(gpui::FileDropEvent::Entered {
             position: empty,
@@ -3144,16 +3213,13 @@ mod tests {
         let file = directory.join("note.txt");
         fs::write(&file, b"note").unwrap();
         let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
-        let position = visual.update(|window, cx| {
-            let grid = view.read(cx).grid(window);
-            let index = view
-                .read(cx)
-                .entries
+        let index = view.read_with(visual, |view, _| {
+            view.entries
                 .iter()
                 .position(|entry| entry.path == folder)
-                .unwrap();
-            grid.origin + grid.tile(index).center()
+                .unwrap()
         });
+        let position = tile_center(&view, visual, index);
         visual.simulate_event(gpui::FileDropEvent::Entered {
             position,
             paths: gpui::ExternalPaths::new([file.clone()]),
@@ -3178,10 +3244,7 @@ mod tests {
         }
         let second = directory.join("second.txt");
         let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
-        let first_cell = visual.update(|window, cx| {
-            let grid = view.read(cx).grid(window);
-            grid.origin + grid.tile(0).center()
-        });
+        let first_cell = tile_center(&view, visual, 0);
         visual.simulate_event(gpui::FileDropEvent::Entered {
             position: first_cell,
             paths: gpui::ExternalPaths::new([second]),
@@ -3191,13 +3254,199 @@ mod tests {
             position: first_cell,
         });
         visual.run_until_parked();
-        assert!(matches!(
-            work.try_recv(),
-            Ok(Work::SetPlacements(order))
-                if order.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>() == ["second.txt", "first.txt"]
-        ));
+        let Ok(Work::SetPlacements(placements)) = work.try_recv() else {
+            panic!("dropping an icon on an occupied cell persists the new layout");
+        };
+        let cells: HashMap<&str, Cell> = placements
+            .iter()
+            .map(|(name, cell)| (name.as_str(), *cell))
+            .collect();
+        assert_eq!(cells["second.txt"], Cell { column: 0, row: 0 });
+        assert_eq!(cells["first.txt"], Cell { column: 0, row: 1 });
         view.read_with(visual, |view, _| {
-            assert_eq!(view.entries[0].name, "second.txt");
+            assert_eq!(view.entries[0].name, "first.txt", "entries keep the default order");
+            assert_eq!(view.cells[1], Cell { column: 0, row: 0 });
+        });
+    }
+
+    #[gpui::test]
+    fn saved_cells_keep_gaps_and_new_files_append_after_the_last_icon(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(directory.join(name), name).unwrap();
+        }
+        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
+        view.update(visual, |view, _| {
+            view.positions = DesktopPositions {
+                placements: HashMap::from([
+                    ("a.txt".into(), Cell { column: 1, row: 0 }),
+                    ("c.txt".into(), Cell { column: 0, row: 2 }),
+                ]),
+                legacy_order: Vec::new(),
+            };
+            view.cells_key = None;
+        });
+        let (cells, rows) = visual.update(|window, cx| {
+            view.update(cx, |view, _| view.ensure_cells(window));
+            view.read_with(cx, |view, _| {
+                (view.cells.clone(), view.grid(window).rows())
+            })
+        });
+        assert_eq!(cells[0], Cell { column: 1, row: 0 }, "saved cells are kept");
+        assert_eq!(cells[2], Cell { column: 0, row: 2 }, "gaps are allowed");
+        let last = rank(cells[0], rows).max(rank(cells[2], rows));
+        assert!(
+            rank(cells[1], rows) > last,
+            "an unsaved file appends after the last positioned icon, not into a gap"
+        );
+        assert_ne!(cells[1], Cell { column: 0, row: 0 });
+    }
+
+    #[gpui::test]
+    fn a_v1_order_compacts_into_cells(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(directory.join(name), name).unwrap();
+        }
+        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
+        view.update(visual, |view, _| {
+            view.positions = DesktopPositions {
+                placements: HashMap::new(),
+                legacy_order: vec!["c.txt".into(), "a.txt".into(), "b.txt".into()],
+            };
+            view.cells_key = None;
+        });
+        let (cells, rows) = visual.update(|window, cx| {
+            view.update(cx, |view, _| view.ensure_cells(window));
+            view.read_with(cx, |view, _| (view.cells.clone(), view.grid(window).rows()))
+        });
+        assert_eq!(cells[2], cell_of_rank(0, rows), "the v1 order is compacted");
+        assert_eq!(cells[0], cell_of_rank(1, rows));
+        assert_eq!(cells[1], cell_of_rank(2, rows));
+    }
+
+    #[gpui::test]
+    fn dragging_onto_a_free_cell_snaps_the_icon_there(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(directory.join(name), name).unwrap();
+        }
+        let third = directory.join("c.txt");
+        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        let free = visual.update(|window, cx| {
+            view.update(cx, |view, _| view.ensure_cells(window));
+            let grid = view.read(cx).grid(window);
+            grid.origin() + grid.tile(Cell { column: 1, row: 0 }).center()
+        });
+        visual.simulate_event(gpui::FileDropEvent::Entered {
+            position: free,
+            paths: gpui::ExternalPaths::new([third]),
+        });
+        visual.run_until_parked();
+        visual.simulate_event(gpui::FileDropEvent::Submit { position: free });
+        visual.run_until_parked();
+        let Ok(Work::SetPlacements(placements)) = work.try_recv() else {
+            panic!("dropping on a free cell persists the new layout");
+        };
+        let cells: HashMap<&str, Cell> = placements
+            .iter()
+            .map(|(name, cell)| (name.as_str(), *cell))
+            .collect();
+        assert_eq!(cells["c.txt"], Cell { column: 1, row: 0 });
+        assert_eq!(cells["a.txt"], Cell { column: 0, row: 0 });
+        assert_eq!(cells["b.txt"], Cell { column: 0, row: 1 });
+    }
+
+    #[gpui::test]
+    fn dragging_a_selection_keeps_the_groups_relative_cells(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+            fs::write(directory.join(name), name).unwrap();
+        }
+        let paths: Vec<PathBuf> = ["a.txt", "b.txt"]
+            .iter()
+            .map(|name| directory.join(name))
+            .collect();
+        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        let before = visual.update(|window, cx| {
+            view.update(cx, |view, _| view.ensure_cells(window));
+            view.read_with(cx, |view, _| view.cells.clone())
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.selected_many = paths.iter().cloned().collect();
+                view.place_drop(&paths, None, Cell { column: 1, row: 1 }, window, cx);
+            });
+        });
+        let Ok(Work::SetPlacements(placements)) = work.try_recv() else {
+            panic!("moving a group persists the new layout");
+        };
+        let cells: HashMap<&str, Cell> = placements
+            .iter()
+            .map(|(name, cell)| (name.as_str(), *cell))
+            .collect();
+        assert_eq!(cells["a.txt"], Cell { column: 1, row: 1 });
+        assert_eq!(cells["b.txt"], Cell { column: 1, row: 2 }, "offsets are kept");
+        assert_eq!(cells["c.txt"], before[2], "others stay put");
+        assert_eq!(cells["d.txt"], before[3]);
+    }
+
+    #[gpui::test]
+    fn auto_arrange_clears_the_saved_cells(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("a.txt"), b"a").unwrap();
+        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        view.update(visual, |view, cx| {
+            view.positions = DesktopPositions {
+                placements: HashMap::from([("a.txt".into(), Cell { column: 2, row: 1 })]),
+                legacy_order: Vec::new(),
+            };
+            view.auto_arrange(cx);
+        });
+        assert!(matches!(work.try_recv(), Ok(Work::AutoArrange)));
+        view.read_with(visual, |view, _| {
+            assert!(view.positions.placements.is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn arrow_navigation_skips_empty_cells(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        for name in ["a.txt", "b.txt"] {
+            fs::write(directory.join(name), name).unwrap();
+        }
+        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
+        view.update(visual, |view, _| {
+            view.positions = DesktopPositions {
+                placements: HashMap::from([
+                    ("a.txt".into(), Cell { column: 0, row: 0 }),
+                    ("b.txt".into(), Cell { column: 2, row: 1 }),
+                ]),
+                legacy_order: Vec::new(),
+            };
+            view.cells_key = None;
+            view.selected = Some(directory.join("a.txt"));
+            view.selection_anchor = view.selected.clone();
+        });
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.step(SelectionDirection::Left, false, window, cx)
+            });
+        });
+        view.read_with(visual, |view, _| {
+            assert_eq!(view.selected, Some(directory.join("b.txt")));
         });
     }
 
@@ -3277,21 +3526,29 @@ mod tests {
             (size(px(1280.), px(720.)), [28., 0., 84., 0.]),
             (size(px(900.), px(600.)), [28., 0., 0., 84.]),
         ] {
-            let grid = DesktopGrid::new(viewport, edges, 40);
-            let first = grid.cell(0);
+            let grid = DesktopGeometry::new(viewport, edges);
+            let first = grid.cell(Cell { column: 0, row: 0 });
             assert_eq!(first.top(), px(0.));
-            assert_eq!(first.right(), px(grid.width));
-            assert_eq!(grid.cell(1).left(), first.left());
-            assert_eq!(grid.cell(1).top(), px(DESKTOP_CELL_HEIGHT));
-            assert!(grid.cell(grid.rows).left() < first.left());
-            assert_eq!(grid.cell(grid.rows).top(), px(0.));
-            assert_eq!(grid.origin, point(px(edges[2] + 16.), px(edges[0] + 16.)));
+            assert_eq!(first.right(), px(grid.width()));
             assert_eq!(
-                grid.origin.x + px(grid.width),
+                grid.cell(Cell { column: 0, row: 1 }).left(),
+                first.left()
+            );
+            assert_eq!(
+                grid.cell(Cell { column: 0, row: 1 }).top(),
+                px(DESKTOP_CELL_HEIGHT)
+            );
+            assert!(
+                grid.cell(Cell { column: 1, row: 0 }).left() < first.left()
+            );
+            assert_eq!(grid.cell(Cell { column: 1, row: 0 }).top(), px(0.));
+            assert_eq!(grid.origin(), point(px(edges[2] + 16.), px(edges[0] + 16.)));
+            assert_eq!(
+                grid.origin().x + px(grid.width()),
                 viewport.width - px(edges[3] + 16.)
             );
             assert_eq!(
-                grid.origin.y + px(grid.height),
+                grid.origin().y + px(grid.height()),
                 viewport.height - px(edges[1] + 16.)
             );
         }
@@ -3299,32 +3556,38 @@ mod tests {
 
     #[test]
     fn arrows_follow_geometric_neighbors_without_wrapping_between_columns() {
-        let grid = DesktopGrid::new(size(px(700.), px(480.)), [0.; 4], 14);
-        assert_eq!(grid.rows, 4);
-        assert_eq!(grid.neighbor(0, 14, SelectionDirection::Down), 1);
-        assert_eq!(grid.neighbor(3, 14, SelectionDirection::Down), 3);
-        assert_eq!(grid.neighbor(0, 14, SelectionDirection::Up), 0);
-        assert_eq!(grid.neighbor(1, 14, SelectionDirection::Left), 5);
-        assert_eq!(grid.neighbor(5, 14, SelectionDirection::Right), 1);
-        assert_eq!(grid.neighbor(11, 14, SelectionDirection::Left), 13);
-        assert_eq!(grid.neighbor(13, 14, SelectionDirection::Left), 13);
-        assert_eq!(grid.neighbor(13, 14, SelectionDirection::Right), 9);
+        let grid = DesktopGeometry::new(size(px(700.), px(480.)), [0.; 4]);
+        assert_eq!(grid.rows(), 4);
+        let cells: Vec<Cell> = (0..14).map(|index| cell_of_rank(index, 4)).collect();
+        let step = |index: usize, direction: SelectionDirection| {
+            let (dc, dr) = direction.delta();
+            nearest_in_direction(&cells, cells[index], dc, dr)
+        };
+        assert_eq!(step(0, SelectionDirection::Down), Some(1));
+        assert_eq!(step(3, SelectionDirection::Down), None);
+        assert_eq!(step(0, SelectionDirection::Up), None);
+        assert_eq!(step(1, SelectionDirection::Left), Some(5));
+        assert_eq!(step(5, SelectionDirection::Right), Some(1));
+        assert_eq!(step(11, SelectionDirection::Left), Some(13));
+        assert_eq!(step(13, SelectionDirection::Left), None);
+        assert_eq!(step(13, SelectionDirection::Right), Some(9));
     }
 
     #[test]
-    fn full_desktop_keeps_all_entries_reachable_and_marquee_tracks_scroll_and_output_origin() {
-        let grid = DesktopGrid::new(size(px(480.), px(360.)), [28., 78., 0., 0.], MAX_ENTRIES);
-        for index in 0..MAX_ENTRIES {
-            let bounds = grid.tile(index);
+    fn desktop_tiles_fill_the_grid_and_marquee_tracks_scroll_and_output_origin() {
+        let grid = DesktopGeometry::new(size(px(480.), px(360.)), [28., 78., 0., 0.]);
+        let capacity = grid.rows() * grid.max_columns();
+        for index in 0..capacity {
+            let bounds = grid.tile(cell_of_rank(index, grid.rows()));
             assert!(bounds.left() >= px(0.));
-            assert!(bounds.right() <= px(grid.width));
+            assert!(bounds.right() <= px(grid.width()));
             assert!(bounds.bottom() <= px(grid.content_height()));
         }
-        let bounds = grid.tile(130);
+        let bounds = grid.tile(cell_of_rank(3, grid.rows()));
         let offset = point(px(0.), -bounds.top());
-        let screen_point = grid.origin + bounds.origin + offset + point(px(4.), px(4.));
-        assert!(grid.contains(screen_point));
+        let screen_point = grid.origin() + bounds.origin + offset + point(px(4.), px(4.));
         let local = grid.local_position(screen_point, offset);
+        assert!(grid.contains(local));
         assert!(bounds.contains(&local));
         let marquee = MarqueeSelection {
             start: bounds.origin,
@@ -3333,7 +3596,7 @@ mod tests {
         };
         assert!(marquee.visible());
         assert!(marquee.bounds().intersects(&bounds));
-        assert!(!marquee.bounds().intersects(&grid.tile(129)));
+        assert!(!marquee.bounds().intersects(&grid.tile(cell_of_rank(2, grid.rows()))));
     }
 
     #[test]
@@ -3410,6 +3673,26 @@ mod tests {
             .any(|(label, value)| label == "文件大小" && value.starts_with("16 字节")));
         assert!(inspect_paths(&directory, &[root.path().join("outside")]).is_err());
         assert_eq!(fs::read_to_string(file).unwrap(), "你好，Clarion");
+    }
+
+    /// Screen-space center of the tile holding `index`, after deriving cells
+    /// for the current grid.
+    fn tile_center(
+        view: &Entity<DesktopView>,
+        visual: &mut VisualTestContext,
+        index: usize,
+    ) -> Point<Pixels> {
+        visual.update(|window, cx| {
+            let cell = view.update(cx, |view, _| {
+                view.ensure_cells(window);
+                view.cells
+                    .get(index)
+                    .copied()
+                    .unwrap_or(Cell { column: 0, row: 0 })
+            });
+            let grid = view.read(cx).grid(window);
+            grid.origin() + grid.tile(cell).center()
+        })
     }
 
     fn desktop_fixture<'a>(
@@ -3498,7 +3781,9 @@ mod tests {
                 reserved_edges: [0.; 4],
                 appearance: Default::default(),
                 drop_target: None,
-                drop_slot: None,
+                drop_cell: None,
+                cells: Vec::new(),
+                cells_key: None,
             }
         });
         (view, visual, received_actions, received_work)
@@ -3514,7 +3799,10 @@ mod tests {
         let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
         let tile = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
-            Bounds::new(grid.origin + grid.tile(0).origin, grid.tile(0).size)
+            Bounds::new(
+                grid.origin() + grid.tile(Cell { column: 0, row: 0 }).origin,
+                grid.tile(Cell { column: 0, row: 0 }).size,
+            )
         });
 
         visual.simulate_click(tile.center(), Modifiers::default());
@@ -3821,7 +4109,10 @@ mod tests {
         let (view, visual, actions, _work) = desktop_fixture_with_catalog(cx, &directory, catalog);
         let tile = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
-            Bounds::new(grid.origin + grid.tile(0).origin, grid.tile(0).size)
+            Bounds::new(
+                grid.origin() + grid.tile(Cell { column: 0, row: 0 }).origin,
+                grid.tile(Cell { column: 0, row: 0 }).size,
+            )
         });
         visual.simulate_click(tile.center(), Modifiers::default());
         visual.simulate_mouse_down(tile.center(), MouseButton::Right, Modifiers::default());
@@ -4010,14 +4301,22 @@ mod tests {
                 reserved_edges: [0.; 4],
                 appearance: Default::default(),
                 drop_target: None,
-                drop_slot: None,
+                drop_cell: None,
+                cells: Vec::new(),
+                cells_key: None,
             }
         });
         let (first_bounds, second_bounds) = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
             (
-                Bounds::new(grid.origin + grid.tile(0).origin, grid.tile(0).size),
-                Bounds::new(grid.origin + grid.tile(1).origin, grid.tile(1).size),
+                Bounds::new(
+                    grid.origin() + grid.tile(Cell { column: 0, row: 0 }).origin,
+                    grid.tile(Cell { column: 0, row: 0 }).size,
+                ),
+                Bounds::new(
+                    grid.origin() + grid.tile(Cell { column: 0, row: 1 }).origin,
+                    grid.tile(Cell { column: 0, row: 1 }).size,
+                ),
             )
         });
         visual.simulate_click(first_bounds.center(), Modifiers::default());
