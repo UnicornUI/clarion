@@ -209,11 +209,13 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   （重名递增），Enter 后 worker 用 `create_new` 写最小骨架（脚本带 shebang、`.sh`/`.py` 为
   0755，其余 0644），同名不覆盖而是加 ` (2)`。新增格式只需在 `NewFileKind` 加一项、补
   标签/模板，并在 `new_item_id` 里加 id。
-  重命名/新建的名字输入是贴着格子的**气泡卡片**（`editor_popup`）：默认在格子下方、箭头
-  向上指向图标，底部放不下时翻到上方、箭头向下，横向夹在网格内；卡片在图标之后绘制，
-  所以会盖住邻居图标。打开时焦点必须落在**桌面窗口**的输入框里——从右键菜单触发时
-  action 拿到的是菜单窗口，`focus_editor` 会把聚焦排到菜单移除之后；否则输入框拿不到
-  键盘输入（键盘快捷键路径直接聚焦）。
+  重命名/新建的名字输入是**独立的 Exclusive overlay**（`desktop_editor.rs`，namespace
+  `clarion-desktop-editor`）：桌面本身是 `KeyboardInteractivity::OnDemand` 的 Bottom
+  layer，拿不到键盘焦点，所以输入框必须像右键菜单一样放在自己的 overlay 窗口里。卡片
+  320×56、圆角 16，箭头指向**图标本身**（不是含标签的格子），默认在图标下方、靠近输出
+  底部时翻到上方，横向夹在输出内；`on_key_down` 必须对 Enter/Escape 调
+  `stop_propagation()`，否则模拟/真实 IME 会把 `\n` 写进单行输入框。桌面实体仍持有
+  `rename`/`new_entry` 状态，overlay 只负责输入与焦点，提交/取消回到 `activate`/`cancel`。
   壁纸已移到 `wallpaper_surface.rs`，DesktopView 只绘制图标并保持透明。桌面「更换壁纸…」
   不再调用系统 portal 选择器，而是通过 `OpenSettingsPane("appearance")` 打开设置应用的外观页
   （壁纸库、历史与过渡都在那里）。
