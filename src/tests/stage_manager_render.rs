@@ -592,8 +592,8 @@ fn a_workspace_switch_only_flies_the_focused_window() {
         (card.alpha, icons.alpha)
     };
     assert!(
-        card_alpha > 0.99 && icon_alpha > 0.99,
-        "the outgoing card slides in right after the switch: {card_alpha} {icon_alpha}"
+        card_alpha <= 0.01 && icon_alpha <= 0.01,
+        "the outgoing card stays hidden until the landing tail: {card_alpha} {icon_alpha}"
     );
 
     f.clarion_complete_animations();
@@ -666,16 +666,17 @@ fn the_outgoing_workspace_card_slides_in_from_the_right() {
     assert!(f.clarion().stage_manager_click(&output, center));
     let fade_ms = f.clarion().stage_manager_ui.tuning().window_fade_ms;
     let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
+    let landing_ms = f.clarion().stage_manager_ui.tuning().landing_ms;
     f.clarion()
         .clock
         .set_unadjusted(swap_started + std::time::Duration::from_millis(fade_ms + 10));
     f.clarion().advance_animations();
 
-    // The card the outgoing workspace becomes slides in from the right right
-    // after the switch (the end of the window fade), over a short settle.
-    f.clarion()
-        .clock
-        .set_unadjusted(swap_started + std::time::Duration::from_millis(fade_ms + 20));
+    // The card the outgoing workspace becomes slides in from the right over
+    // the landing tail, synchronized with the incoming window arriving.
+    f.clarion().clock.set_unadjusted(
+        swap_started + std::time::Duration::from_millis(fly_ms - landing_ms / 2),
+    );
     let (early_x, early_alpha) = {
         let clarion = f.clarion();
         let plan = clarion.stage_manager_ui.plan(
@@ -714,8 +715,8 @@ fn the_outgoing_workspace_card_slides_in_from_the_right() {
         (card.clone(), card.geometry.loc.x, icons.alpha)
     };
     assert!(
-        early_alpha > 0. && early_alpha < 0.2,
-        "the card fades in over the settle: {early_alpha}"
+        early_alpha > 0.05 && early_alpha < 0.95,
+        "the card is mid-slide in the landing tail: {early_alpha}"
     );
     assert!(
         early_x > final_x + 1. && early_x - final_x <= crate::ui::stage_manager::WORKSPACE_CARD_SETTLE_SLIDE + 1.,
@@ -1432,6 +1433,158 @@ fn a_card_draws_the_live_window() {
     let offset = (center.y.round() as usize * 1280 + center.x.round() as usize) * 4;
     assert!(image[offset] > 200 && image[offset + 1] < 50 && image[offset + 2] < 50,
         "the live card samples its window: {:?}", &image[offset..offset + 4]);
+}
+
+#[test]
+fn a_client_rounded_window_keeps_the_card_corner_radius() {
+    use clarion_config::appearance::Color;
+
+    // A client that rounds its own buffer corners bakes transparency into it.
+    // Scaled down into a card that radius would nearly vanish; the card draws a
+    // rounded plate-coloured backing so the visible corner keeps the card
+    // radius instead of shrinking with the window.
+    let mut f = setup_workspace_rail_with(|config| {
+        config.layout.background_color =
+            Color::from_rgba8_unpremul(255, 0, 255, 255);
+    });
+    let output = f.clarion_output(1);
+    let previous_windows: Vec<_> = f
+        .clarion()
+        .layout
+        .windows()
+        .map(|(_, mapped)| mapped.core_id())
+        .collect();
+    let client = f.add_client();
+    let window = f.client(client).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.double_roundtrip(client);
+    let mut bytes = Vec::new();
+    // Opaque red inside a rounded rect of radius 24, transparent outside.
+    let radius = 24.;
+    for y in 0..64 {
+        for x in 0..64 {
+            let fx = x as f64 + 0.5;
+            let fy = y as f64 + 0.5;
+            let cx = fx.clamp(radius, 64. - radius);
+            let cy = fy.clamp(radius, 64. - radius);
+            let inside = (fx - cx).hypot(fy - cy) <= radius;
+            bytes.extend(if inside { 0xffff0000_u32 } else { 0 }.to_ne_bytes());
+        }
+    }
+    let shm = f.client(client).state.shm.clone().unwrap();
+    let window = f.client(client).window(&surface);
+    window.attach_shm_pixels(&shm, 64, 64, &bytes);
+    window.set_size(64, 64);
+    window.ack_last_and_commit();
+    f.double_roundtrip(client);
+    let (core_id, mapped) = f
+        .clarion()
+        .layout
+        .windows()
+        .find(|(_, mapped)| {
+            let server = mapped.toplevel().wl_surface();
+            server.id().protocol_id() == surface.id().protocol_id()
+                && !previous_windows.contains(&mapped.core_id())
+        })
+        .map(|(_, mapped)| (mapped.core_id(), mapped.window.clone()))
+        .expect("shm window mapped");
+    let target = f
+        .clarion()
+        .layout
+        .stage_manager_workspaces(&output)
+        .into_iter()
+        .find(|workspace| !workspace.active)
+        .unwrap();
+    let index = f
+        .clarion()
+        .layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .idx_of_ws(target.id)
+        .unwrap();
+    let active_index = {
+        let monitor = f.clarion().layout.monitor_for_output(&output).unwrap();
+        monitor.idx_of_ws(monitor.active_workspace_ref().id()).unwrap()
+    };
+    let existing: Vec<_> = f
+        .clarion()
+        .layout
+        .windows()
+        .filter(|(_, mapped)| target.members.contains(&mapped.core_id()))
+        .map(|(_, mapped)| mapped.window.clone())
+        .collect();
+    for old in existing {
+        f.clarion()
+            .layout
+            .move_to_workspace(Some(&old), active_index, crate::layout::ActivateWindow::No);
+    }
+    f.clarion()
+        .layout
+        .move_to_workspace(Some(&mapped), index, crate::layout::ActivateWindow::No);
+    f.clarion().update_render_elements(None);
+    f.clarion_complete_animations();
+    f.clarion()
+        .stage_manager_pointer_moved(&output, Point::from((1., 120.)));
+    f.clarion().stage_manager_ui.update_config(true);
+    {
+        let clarion = f.clarion();
+        let _ = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+    }
+    let now = f.clarion().clock.now_unadjusted();
+    f.clarion().clock.set_unadjusted(now + std::time::Duration::from_secs(2));
+    f.clarion().advance_animations();
+    let (corner, background) = {
+        let clarion = f.clarion();
+        let tuning = clarion.stage_manager_ui.tuning();
+        let cards = clarion
+            .stage_manager_ui
+            .plan(&output, &clarion.layout, clarion.config.borrow().animations.off)
+            .cards;
+        let card = cards
+            .iter()
+            .find(|card| card.front == Some(core_id))
+            .unwrap_or_else(|| panic!("shm {core_id} not focused; cards: {cards:?}"));
+        let content = crate::ui::stage_manager::card_window_rect(
+            card.slot_size,
+            Size::from((64., 64.)),
+            card.members.len(),
+        )
+        .unwrap();
+        let scale_x = card.geometry.size.w / card.slot_size.w;
+        let scale_y = card.geometry.size.h / card.slot_size.h;
+        let local = smithay::utils::Rectangle::<f64, Logical>::new(
+            Point::from((content.loc.x * scale_x, content.loc.y * scale_y)),
+            smithay::utils::Size::from((content.size.w * scale_x, content.size.h * scale_y)),
+        );
+        let cos = card.angle.cos();
+        let skew = card.angle.sin() * tuning.shear;
+        let corner = card.geometry.loc
+            + Point::from((
+                (local.loc.x + 8.) * cos,
+                local.loc.y + 8. + (local.loc.x + 8.) * skew,
+            ));
+        // A point to the left of the card, on the wallpaper.
+        let background = Point::from((2., corner.y));
+        (corner, background)
+    };
+    let image = super::stage_render::pixels(&mut f, crate::render_helpers::RenderTarget::Output);
+    let pixel = |point: Point<f64, Logical>| {
+        let offset = (point.y.round() as usize * 1280 + point.x.round() as usize) * 4;
+        image[offset..offset + 4].to_vec()
+    };
+    let corner_px = pixel(corner);
+    let background_px = pixel(background);
+    assert_eq!(background_px[0..3], [255, 0, 255], "magenta wallpaper");
+    assert_eq!(corner_px[3], 255, "the card corner is opaque: {corner_px:?}");
+    assert!(
+        corner_px[0] < 60 && corner_px[2] < 60,
+        "the rounded backing fills the client corner: {corner_px:?} (background {background_px:?})"
+    );
 }
 
 #[test]

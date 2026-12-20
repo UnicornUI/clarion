@@ -107,9 +107,8 @@ const WORKSPACE_LANDING_HANDOFF: f64 = 0.985;
 const WORKSPACE_LANDING_SNAP: f64 = 8.0;
 
 /// Short right-to-left settle of the card that the outgoing workspace becomes
-/// during a workspace swap. It starts where the switch happens (the end of the
-/// outgoing window fade) and slides the card in from the right.
-const WORKSPACE_CARD_SETTLE_MS: u64 = 200;
+/// during a workspace swap. It runs over the landing tail, synchronized with
+/// the incoming window arriving, and slides the card in from the right.
 pub(crate) const WORKSPACE_CARD_SETTLE_SLIDE: f64 = 40.;
 
 /// Share of the outgoing flight over which the icon row fades in while it
@@ -1689,16 +1688,15 @@ impl StageManagerUi {
                     } else {
                         // Incoming: this card is the old workspace, which does
                         // not receive a flight. It slides in from the right over
-                        // a short settle that starts where the deferred switch
-                        // happens, so the workspace visibly moves into the rail
-                        // instead of just fading at the end.
+                        // the landing tail, synchronized with the incoming
+                        // window arriving, so the workspace visibly moves into
+                        // the rail as it opens instead of fading in early.
                         let linear_t = swap.linear_progress();
                         let fly_ms = self.tuning.fly_ms.max(1) as f64;
-                        let fade_share =
-                            (self.tuning.window_fade_ms as f64 / fly_ms).clamp(0.01, 1.);
                         let settle_share =
-                            (WORKSPACE_CARD_SETTLE_MS as f64 / fly_ms).clamp(0.01, 1.);
-                        let settle = ((linear_t - fade_share) / settle_share).clamp(0., 1.);
+                            (self.tuning.landing_ms as f64 / fly_ms).clamp(0.01, 1.);
+                        let settle = ((linear_t - (1. - settle_share)) / settle_share)
+                            .clamp(0., 1.);
                         let eased = settle * settle * (3. - 2. * settle);
                         card.geometry.loc.x += WORKSPACE_CARD_SETTLE_SLIDE * (1. - eased);
                         card.alpha = eased as f32;

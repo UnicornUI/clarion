@@ -87,7 +87,7 @@ impl Default for StageRailTuning {
             base_max: 176.,
             viewport_fraction: 0.70,
             scroll_fraction: 0.75,
-            radius: 12.,
+            radius: 16.,
             resting_angle: -0.62,
             shear: 0.22,
             hover_turn: 0.45,

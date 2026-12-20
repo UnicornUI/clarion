@@ -79,7 +79,7 @@ clarion_render_elements! {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum QuadKind { Window, FrontPlate, Plate(usize), Drop, Placeholder }
+pub(super) enum QuadKind { Window, Backing, FrontPlate, Plate(usize), Drop, Placeholder }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum PartKind { FrontPlate, Plate, Drop, Placeholder, Solid }
@@ -567,11 +567,32 @@ impl StageManagerUi {
                         } else {
                             T::texture_size(&texture)
                         };
+                        let backing_vertices = vertices.clone();
                         let id = self.quad_id(card.core_id, QuadKind::Window, card.front, card.privacy);
                         push(StageRailRenderElement::Mesh(
                             mesh(id, source.commit, texture, used, area, vertices, alpha, Kind::Unspecified)
                                 .with_corner_radius(self.tuning.radius as f32, rect.size)
                         ));
+                        // Clients that round their own window corners bake the
+                        // transparency into the buffer; scaled down into a card
+                        // that radius nearly vanishes. A rounded backing of the
+                        // card's plate colour sits behind the window, so the
+                        // visible corner keeps the card radius for the whole
+                        // flight instead of shrinking with the window.
+                        if let Some((backing, backing_used)) = self.part_texture(
+                            renderer,
+                            PartKind::Solid,
+                            Size::from((1., 1.)),
+                            scale,
+                            0.,
+                            Some([36, 28, 25, 255]),
+                        ) {
+                            let id = self.quad_id(card.core_id, QuadKind::Backing, card.front, card.privacy);
+                            push(StageRailRenderElement::Mesh(
+                                mesh(id, CommitCounter::default(), backing, backing_used, area, backing_vertices, alpha, Kind::Unspecified)
+                                    .with_corner_radius(self.tuning.radius as f32, rect.size)
+                            ));
+                        }
                         window_drawn = true;
                     }
                 }
