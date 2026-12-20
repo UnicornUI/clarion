@@ -190,6 +190,16 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   同时 `Host::focus_app_named` 把已在运行的同名应用 `FocusWindow` 到前台——通知点击发生在
   shell 表面，应用自己发起的激活拿不到合法 serial，所以恢复+聚焦必须由 shell 做。
 - `clarion-shell/src/desktop.rs`：桌面图标网格、右键菜单、重命名/新建/移入废纸篓；
+  几何与放置规则在 `desktop_layout.rs`（纯逻辑、可单测，不依赖 GPUI）：112×112 格子，
+  **行数只由输出高度决定**（不再随文件数增长，否则新增文件会让所有格子移位），列优先、
+  从右往左，**允许空格、不自动压实**。每个文件按名字保存自己的格子到
+  `~/.config/clarion/desktop-positions.json`（v2：`{version:2,directories:{dir:{name:[column,row]}}}`；
+  v1 的纯名字数组在加载时按当前网格压实成格子，首次写入升级为 v2）。没有坐标的新文件
+  追加在已定位图标之后，不回头填中间空隙；只有移动/自动整理才写盘。拖拽吸附到目标格子，
+  目标格已被占用时把原图标挤到最近的空格（从目标格按扫描顺序找第一个空格；多选整组保持
+  相对格子、指针下的图标是锚点）；拖到文件夹图标上仍是移入文件夹。右键「自动整理」清空
+  该目录的坐标、恢复目录优先 + 字母序。方向键按格子找该方向上最近的图标（主轴距离优先、
+  次轴次之），框选/命中/新建文件夹都用同一套格子。
   壁纸已移到 `wallpaper_surface.rs`，DesktopView 只绘制图标并保持透明。桌面「更换壁纸…」
   不再调用系统 portal 选择器，而是通过 `OpenSettingsPane("appearance")` 打开设置应用的外观页
   （壁纸库、历史与过渡都在那里）。
@@ -209,10 +219,10 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   仍是直接打开这个选择器的普通命令。
   选择器标题栏的左右按钮中心都落在对应外圆角的 45° 对角线上，并共享同一条水平中心线；
   设置应用的“选择应用打开”标题栏遵循同一规则。
-  图标可拖动重排（多选整组拖动），顺序存在 `~/.config/clarion/desktop-positions.json`，
-  右键「自动整理」恢复默认排序；拖到文件夹上会移入该文件夹。文件拖拽走原生 DnD：
-  可拖到其它应用，从外部拖入则复制到桌面或指针下的文件夹。桌面位置文件刻意不在
-  桌面目录内，旧的 `desktop-layout.json` 永不改写。
+  文件拖拽走原生 DnD：可拖到其它应用，从外部拖入则复制到桌面或指针下的文件夹；桌面内部
+  拖拽只改格子、不改 `entries` 的默认排序。桌面位置文件刻意不在桌面目录内，旧的
+  `desktop-layout.json` 永不改写。已知限制：格子放满后挤出的图标会重叠（不滚动、不分页），
+  位置按目录共享、不按显示器分别保存。
   快速查看（`super-y` 与右键「快速查看」）交给 GNOME Sushi（`backend::Command::PreviewFile`
   启动 `org.gnome.NautilusPreviewer.desktop`），shell 不再画自己的大预览面板；打开或预览
   失败通过 `notify-send` 走系统通知，只有通知本身不可用才回退到 shell 的错误横幅。

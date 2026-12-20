@@ -1,6 +1,6 @@
 # 桌面图标网格自由落位 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use `- [ ]`.
+> **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use `- [x]`.
 
 **Goal:** 桌面图标从“只保存顺序、自动压实”改为按文件保存网格坐标的**网格自由落位**：允许空格、拖拽吸附、被占用时把原图标挤到最近空格、新文件追加在末尾；保留文件夹移入、自动整理、框选、多选拖动、方向键导航。
 
@@ -72,11 +72,11 @@ pub(crate) fn from_legacy_order(
 - `place_group`：`moving` 以第一个为锚，锚落到 `target`；组内保持 `(Δcolumn,Δrow)`；整组夹取；被占用的原图标逐个 `push_to_nearest_free`。
 - `from_legacy_order`：按列表顺序压实成 rank 0..n 的格子。
 
-- [ ] **Step 1: 写失败测试**（行数只由视口决定、tile/cell 对称、append 末尾不填空、push 跳过占用、组拖动保持偏移并夹取、v1 迁移、满格行为）
-- [ ] **Step 2: 运行确认失败**（模块不存在）
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 跑测试通过**
-- [ ] **Step 5: 提交** `feat(shell): add the desktop free-grid layout model`
+- [x] **Step 1: 写失败测试**（行数只由视口决定、tile/cell 对称、append 末尾不填空、push 跳过占用、组拖动保持偏移并夹取、v1 迁移、满格行为）
+- [x] **Step 2: 运行确认失败**（模块不存在）
+- [x] **Step 3: 实现**
+- [x] **Step 4: 跑测试通过**
+- [x] **Step 5: 提交** `feat(shell): add the desktop free-grid layout model`
 
 ---
 
@@ -101,11 +101,11 @@ fn save_desktop_positions(environment, directory, cells: &[(String, Cell)]) -> R
 - 保存空列表删除该目录条目；保留其它顶层字段；原子写、0600。
 - 读取损坏 JSON → 空，不 panic。
 
-- [ ] **Step 1: 失败测试**（v1 解析、v2 解析、round-trip、保留未知键、空删除）
-- [ ] **Step 2: 确认失败**
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 通过 + `cargo test --locked -p clarion-shell`**
-- [ ] **Step 5: 提交** `feat(shell): persist desktop icon cells in desktop-positions.json v2`
+- [x] **Step 1: 失败测试**（v1 解析、v2 解析、round-trip、保留未知键、空删除）
+- [x] **Step 2: 确认失败**
+- [x] **Step 3: 实现**
+- [x] **Step 4: 通过 + `cargo test --locked -p clarion-shell`**
+- [x] **Step 5: 提交** `feat(shell): persist desktop icon cells in desktop-positions.json v2`
 
 ---
 
@@ -124,11 +124,11 @@ fn save_desktop_positions(environment, directory, cells: &[(String, Cell)]) -> R
 - 渲染/命中/框选/拖拽/新建文件夹全部改为 `geometry.tile(self.cells[i])`；`drop_slot: Option<Cell>`，高亮 `geometry.cell(cell)`。
 - 方向键：在 `cells` 上按几何找该方向最近的图标（主轴距离优先、次轴次之）。
 
-- [ ] **Step 1: 失败测试**（新文件在末尾、v1 迁移后渲染顺序、框选/命中按格子、方向键最近）
-- [ ] **Step 2: 确认失败**
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 通过 + shell 全量**
-- [ ] **Step 5: 提交** `feat(shell): place desktop icons by cell`
+- [x] **Step 1: 失败测试**（新文件在末尾、v1 迁移后渲染顺序、框选/命中按格子、方向键最近）
+- [x] **Step 2: 确认失败**
+- [x] **Step 3: 实现**
+- [x] **Step 4: 通过 + shell 全量**
+- [x] **Step 5: 提交** `feat(shell): place desktop icons by cell`
 
 ---
 
@@ -149,11 +149,11 @@ fn save_desktop_positions(environment, directory, cells: &[(String, Cell)]) -> R
 - 拖到文件夹图标：维持 `MoveInto`。
 - `auto_arrange`：清空 placements（下次渲染由 `append_cells` 压实）。
 
-- [ ] **Step 1: 失败测试**（拖到空格吸附；拖到已占格挤出原图标；多选整组偏移；自动整理清空）
-- [ ] **Step 2: 确认失败**
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 通过 + shell 全量**
-- [ ] **Step 5: 提交** `feat(shell): snap desktop drags to free cells and push occupants aside`
+- [x] **Step 1: 失败测试**（拖到空格吸附；拖到已占格挤出原图标；多选整组偏移；自动整理清空）
+- [x] **Step 2: 确认失败**
+- [x] **Step 3: 实现**
+- [x] **Step 4: 通过 + shell 全量**
+- [x] **Step 5: 提交** `feat(shell): snap desktop drags to free cells and push occupants aside`
 
 ---
 
@@ -163,10 +163,10 @@ fn save_desktop_positions(environment, directory, cells: &[(String, Cell)]) -> R
 - Modify: `AGENTS.md`（桌面段落：位置模型、v2 文件、挤出规则、新文件末尾、自动整理）
 - Test: 全量
 
-- [ ] **Step 1:** `cargo test --locked -p clarion-shell` 全绿（记录 passed/ignored）
-- [ ] **Step 2:** `cargo build --locked --release -p clarion-shell` 通过
-- [ ] **Step 3:** 更新 AGENTS 桌面段落；引用 spec 路径
-- [ ] **Step 4:** 提交 `docs: record the desktop free-grid placement`
+- [x] **Step 1:** `cargo test --locked -p clarion-shell` 全绿（记录 passed/ignored）
+- [x] **Step 2:** `cargo build --locked --release -p clarion-shell` 通过
+- [x] **Step 3:** 更新 AGENTS 桌面段落；引用 spec 路径
+- [x] **Step 4:** 提交 `docs: record the desktop free-grid placement`
 
 ---
 
