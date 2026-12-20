@@ -1857,6 +1857,26 @@ impl StageManagerUi {
                 if flight.incoming {
                     continue;
                 }
+                if !cards
+                    .iter()
+                    .any(|card| card.workspace == flight.workspace)
+                {
+                    // Before the deferred switch the source workspace is still
+                    // active, so it has no rail card yet. Its icon row already
+                    // rides the flying window, exactly as it will once the card
+                    // appears, instead of popping in at the switch.
+                    if !state.swap_members.is_empty() {
+                        let appear =
+                            (linear_t / WORKSPACE_ICON_APPEAR_SHARE).clamp(0., 1.);
+                        let alpha = (appear * appear * (3. - 2. * appear)) as f32;
+                        icon_cards.push(StageRailIconCard {
+                            members: state.swap_members.clone(),
+                            geometry,
+                            angle,
+                            alpha,
+                        });
+                    }
+                }
                 // A grouped workspace trails its plates behind the focused
                 // window: they share the flight pose, start exactly behind the
                 // window, smear out along the motion as ghosts and settle onto
