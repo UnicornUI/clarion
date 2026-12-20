@@ -666,7 +666,6 @@ fn the_outgoing_workspace_card_slides_in_from_the_right() {
     assert!(f.clarion().stage_manager_click(&output, center));
     let fade_ms = f.clarion().stage_manager_ui.tuning().window_fade_ms;
     let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
-    let landing_ms = f.clarion().stage_manager_ui.tuning().landing_ms;
     f.clarion()
         .clock
         .set_unadjusted(swap_started + std::time::Duration::from_millis(fade_ms + 10));
@@ -675,7 +674,11 @@ fn the_outgoing_workspace_card_slides_in_from_the_right() {
     // The card the outgoing workspace becomes slides in from the right over
     // the landing tail, synchronized with the incoming window arriving.
     f.clarion().clock.set_unadjusted(
-        swap_started + std::time::Duration::from_millis(fly_ms - landing_ms / 2),
+        swap_started
+            + std::time::Duration::from_millis(
+                (fly_ms as f64 * (1. - crate::ui::stage_manager::WORKSPACE_CARD_SETTLE_SHARE / 2.))
+                    as u64,
+            ),
     );
     let (early_x, early_alpha) = {
         let clarion = f.clarion();

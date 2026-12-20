@@ -107,9 +107,11 @@ const WORKSPACE_LANDING_HANDOFF: f64 = 0.985;
 const WORKSPACE_LANDING_SNAP: f64 = 8.0;
 
 /// Short right-to-left settle of the card that the outgoing workspace becomes
-/// during a workspace swap. It runs over the landing tail, synchronized with
-/// the incoming window arriving, and slides the card in from the right.
-pub(crate) const WORKSPACE_CARD_SETTLE_SLIDE: f64 = 40.;
+/// during a workspace swap. It runs over the last share of the flight,
+/// synchronized with the incoming window arriving, and slides the card in from
+/// the right with an ease-out so it decelerates into its slot.
+pub(crate) const WORKSPACE_CARD_SETTLE_SHARE: f64 = 0.3;
+pub(crate) const WORKSPACE_CARD_SETTLE_SLIDE: f64 = 28.;
 
 /// Share of the outgoing flight over which the icon row fades in while it
 /// rides the window. By the time the window becomes the card the row is
@@ -1692,12 +1694,10 @@ impl StageManagerUi {
                         // window arriving, so the workspace visibly moves into
                         // the rail as it opens instead of fading in early.
                         let linear_t = swap.linear_progress();
-                        let fly_ms = self.tuning.fly_ms.max(1) as f64;
-                        let settle_share =
-                            (self.tuning.landing_ms as f64 / fly_ms).clamp(0.01, 1.);
+                        let settle_share = WORKSPACE_CARD_SETTLE_SHARE.clamp(0.01, 1.);
                         let settle = ((linear_t - (1. - settle_share)) / settle_share)
                             .clamp(0., 1.);
-                        let eased = settle * settle * (3. - 2. * settle);
+                        let eased = 1. - (1. - settle).powi(3);
                         card.geometry.loc.x += WORKSPACE_CARD_SETTLE_SLIDE * (1. - eased);
                         card.alpha = eased as f32;
                     }
