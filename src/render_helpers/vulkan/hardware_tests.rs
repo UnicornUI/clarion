@@ -1063,6 +1063,7 @@ fn frame_packs_interleaved_meshes_and_reuses_draw_bindings() {
         let vertex = |x, y| pipeline::MeshGpuVertex {
             position: [x, y],
             uv: [0.5, 0.5],
+            local: [x, y],
         };
         vec![
             vertex(x0, -1.),
@@ -9550,6 +9551,7 @@ fn native_particle_batches_match_gles_with_perspective_and_meshes() {
         .map(|position| MeshVertex {
             position,
             uv: position,
+            local: position,
         })
         .to_vec();
     let texture = native

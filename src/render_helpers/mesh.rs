@@ -23,6 +23,7 @@ use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 const EMPTY_VERTEX: MeshVertex = MeshVertex {
     position: [0.; 2],
     uv: [0.; 2],
+    local: [0.; 2],
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -37,8 +38,8 @@ fn push_vertex(output: &mut Vec<f32>, vertex: MeshVertex) {
         vertex.position[1],
         vertex.uv[0],
         vertex.uv[1],
-        vertex.position[0],
-        vertex.position[1],
+        vertex.local[0],
+        vertex.local[1],
     ]);
 }
 
@@ -54,6 +55,10 @@ fn intersection(from: MeshVertex, to: MeshVertex, axis: usize, boundary: f32) ->
         position: [
             from.position[0] + (to.position[0] - from.position[0]) * t,
             from.position[1] + (to.position[1] - from.position[1]) * t,
+        ],
+        local: [
+            from.local[0] + (to.local[0] - from.local[0]) * t,
+            from.local[1] + (to.local[1] - from.local[1]) * t,
         ],
         uv: [
             from.uv[0] + (to.uv[0] - from.uv[0]) * t,
@@ -185,6 +190,7 @@ fn push_gpu_vertex(output: &mut Vec<MeshGpuVertex>, vertex: MeshVertex) {
     output.push(MeshGpuVertex {
         position: vertex.position,
         uv: vertex.uv,
+        local: vertex.local,
     });
 }
 
@@ -759,6 +765,7 @@ mod tests {
                 MeshVertex {
                     position,
                     uv: [position[1] * 0.5, position[0] * 0.25],
+                    local: position,
                 }
             });
             optimized.clear();
@@ -772,14 +779,17 @@ mod tests {
             MeshVertex {
                 position: [0., 0.],
                 uv: [0.2, 0.9],
+                local: [0.2, 0.9],
             },
             MeshVertex {
                 position: [0., 1.],
                 uv: [0.7, 0.1],
+                local: [0.7, 0.1],
             },
             MeshVertex {
                 position: [1., 1.],
                 uv: [0.3, 0.8],
+                local: [0.3, 0.8],
             },
         ];
         optimized.clear();
@@ -818,14 +828,17 @@ mod tests {
             MeshVertex {
                 position: [0., 0.],
                 uv: [0., 0.],
+                local: [0., 0.],
             },
             MeshVertex {
                 position: [0., 1.],
                 uv: [0., 1.],
+                local: [0., 1.],
             },
             MeshVertex {
                 position: [1., 1.],
                 uv: [1., 1.],
+                local: [1., 1.],
             },
         ];
         let mut output = Vec::new();
@@ -855,26 +868,32 @@ mod tests {
             MeshVertex {
                 position: [0., 0.],
                 uv: [0., 0.],
+                local: [0., 0.],
             },
             MeshVertex {
                 position: [0., 1.],
                 uv: [0., 1.],
+                local: [0., 1.],
             },
             MeshVertex {
                 position: [1., 1.],
                 uv: [1., 1.],
+                local: [1., 1.],
             },
             MeshVertex {
                 position: [0., 0.],
                 uv: [0., 0.],
+                local: [0., 0.],
             },
             MeshVertex {
                 position: [1., 1.],
                 uv: [1., 1.],
+                local: [1., 1.],
             },
             MeshVertex {
                 position: [1., 0.],
                 uv: [1., 0.],
+                local: [1., 0.],
             },
         ];
         let source = ClipRect {

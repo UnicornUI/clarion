@@ -65,6 +65,7 @@ fn card_mesh_in(
         .map(|index| MeshVertex {
             position: normalize(quad[*index]),
             uv: uvs[*index],
+            local: uvs[*index],
         })
         .collect();
     Some((

@@ -205,6 +205,7 @@ impl WobbleForecast {
                     vertices.push(MeshVertex {
                         position: normalize(point),
                         uv,
+                        local: uv,
                     });
                 }
             }

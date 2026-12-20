@@ -427,6 +427,8 @@ const _: () =
 pub struct MeshGpuVertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
+    /// Quad-local coordinate for the rounded-corner mask.
+    pub local: [f32; 2],
 }
 
 const QUAD_VERT_SPV: &[u8] = include_bytes!("shaders/quad.vert.spv");
@@ -964,6 +966,11 @@ impl VulkanPipelineManager {
                 .binding(0)
                 .format(vk::Format::R32G32_SFLOAT)
                 .offset(8),
+            vk::VertexInputAttributeDescription::default()
+                .location(2)
+                .binding(0)
+                .format(vk::Format::R32G32_SFLOAT)
+                .offset(16),
         ];
         Self::build_triangle_pipeline(
             device,

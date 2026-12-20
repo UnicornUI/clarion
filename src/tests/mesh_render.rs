@@ -16,7 +16,7 @@ fn render_solid_mesh_quad(width: i32, height: i32, radius: f32) -> (Vec<u8>, usi
             .import_memory(&[0, 0, 255, 255], Fourcc::Argb8888, (1, 1).into(), false)
             .unwrap();
         let vertices: Vec<_> = [[0., 0.], [0., 1.], [1., 1.], [0., 0.], [1., 1.], [1., 0.]]
-            .map(|position| MeshVertex { position, uv: position })
+            .map(|position| MeshVertex { position, uv: position, local: position })
             .to_vec();
         let plane = (f64::from(width), f64::from(height)).into();
         let mesh = MeshRenderElement::new(
@@ -122,7 +122,7 @@ fn render_native_solid_mesh_quad(
                 .import_memory(&[0, 0, 255, 255], Fourcc::Argb8888, (1, 1).into(), false)
                 .unwrap();
             let vertices: Vec<_> = [[0., 0.], [0., 1.], [1., 1.], [0., 0.], [1., 1.], [1., 0.]]
-                .map(|position| MeshVertex { position, uv: position })
+                .map(|position| MeshVertex { position, uv: position, local: position })
                 .to_vec();
             let plane = (f64::from(width), f64::from(height)).into();
             let mesh = MeshRenderElement::new_vulkan(

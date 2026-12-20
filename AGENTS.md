@@ -372,7 +372,8 @@ workspace 卡片为空时绘制一个可点击的纯色占位，不把空 worksp
 台前调度 rail 的槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
 宽 workspace 的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
 卡片窗口内容来自 live toplevel 纹理；plate/占位/拖放 part 按静止尺寸缓存，hover/flight 只缩放
-四边形，圆角是 `tuning.radius`（16px）的 mesh 遮罩。每个窗口四边形先画一层同圆角、plate 色的
+四边形，圆角是 `tuning.radius`（16px）的 mesh 遮罩；遮罩用 `MeshVertex::local`（quad-local 0..1）
+而不是投影包围盒归一化的 `position`，否则旋转/倾斜的卡片上圆角会错位变小。每个窗口四边形先画一层同圆角、plate 色的
 暗色 backing，再画窗口：客户端自带的圆角透明区在缩略图缩小时会消失，backing 让可见圆角始终等于
 卡片半径，flight 全程不缩。`StageRailCard::slot_size` 是光栅参考尺寸：workspace 卡用静止槽位，
 flight/return 用当前 pose，ghost plate 用 `layout.card`；四边形按 `geometry/slot_size` 缩放。

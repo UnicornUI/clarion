@@ -43,6 +43,10 @@ pub enum Effect {
 pub struct MeshVertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
+    /// Position within the source quad (0..1 on each axis). The rounded-corner
+    /// mask uses this instead of `position`, which is normalized over the
+    /// projected bounding box and therefore shifts the mask on sheared quads.
+    pub local: [f32; 2],
 }
 
 pub fn smoothstep(t: f64) -> f64 {
@@ -176,6 +180,7 @@ fn genie_vertices(source: Rect, target: Rect, p: f64, edge: Edge) -> (Rect, Vec<
             MeshVertex {
                 position: position.map(|v| v as f32),
                 uv: uv.map(|v| v as f32),
+                local: uv.map(|v| v as f32),
             }
         })
     };
@@ -231,6 +236,7 @@ fn rectangle_vertices(area: Rect) -> (Rect, Vec<MeshVertex>) {
     let vertex = |position| MeshVertex {
         position,
         uv: position,
+        local: position,
     };
     (
         area,

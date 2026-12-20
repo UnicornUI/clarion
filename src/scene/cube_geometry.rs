@@ -78,6 +78,7 @@ pub fn face_mesh(
             vertices.push(MeshVertex {
                 position: normalize(point),
                 uv,
+                local: uv,
             });
         }
     }
