@@ -25,6 +25,7 @@ use image::ImageReader;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::desktop_menu::{DesktopMenuView, MenuColors};
+use crate::desktop_new_file::NewFileKind;
 use crate::desktop_layout::{
     append_cells, clamp_cell, from_legacy_order, nearest_in_direction, place_group,
     push_to_nearest_free, Cell, DesktopGeometry,
@@ -188,6 +189,10 @@ enum Work {
         name: String,
     },
     Trash(Vec<PathBuf>),
+    CreateFile {
+        name: String,
+        kind: NewFileKind,
+    },
     SetPlacements(Vec<(String, Cell)>),
     AutoArrange,
     MoveInto {
@@ -214,6 +219,14 @@ enum Update {
         generation: u64,
         result: std::result::Result<Inspector, String>,
     },
+}
+
+/// The inline "new item" editor is shared by folders and the menu's file
+/// formats. The chosen kind only decides the icon and the worker command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewEntry {
+    Folder,
+    File(NewFileKind),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -372,7 +385,7 @@ pub struct DesktopView {
     selection_anchor: Option<PathBuf>,
     marquee: Option<MarqueeSelection>,
     labels: HashMap<(String, u32), Vec<String>>,
-    new_folder: bool,
+    new_entry: Option<NewEntry>,
     inspector: Option<Inspector>,
     inspection_generation: u64,
     menu: Option<Point<Pixels>>,
@@ -598,7 +611,7 @@ impl DesktopView {
             selection_anchor: None,
             marquee: None,
             labels: HashMap::new(),
-            new_folder: false,
+            new_entry: None,
             inspector: None,
             inspection_generation: 0,
             menu: None,
@@ -901,7 +914,11 @@ impl DesktopView {
     }
 
     pub(crate) fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.rename.is_some() || self.new_folder || self.inspector.is_some() {
+        if self.busy
+            || self.rename.is_some()
+            || self.new_entry.is_some()
+            || self.inspector.is_some()
+        {
             return;
         }
         if self.preview {
@@ -934,17 +951,31 @@ impl DesktopView {
         if self.inspector.is_some() {
             return;
         }
-        if self.new_folder {
+        if let Some(entry) = self.new_entry {
             if self.input.read(cx).has_preedit() {
                 return;
             }
-            if let Err(error) = validate_name(&self.rename_name) {
+            let name = self.rename_name.clone();
+            if let Err(error) = validate_name(&name) {
                 self.send_notice(error.to_string(), cx);
                 return;
             }
-            self.new_folder = false;
+            if let NewEntry::File(kind) = entry {
+                if kind.stem(&name).is_empty() {
+                    self.send_notice("文件名不能为空", cx);
+                    return;
+                }
+            }
+            self.new_entry = None;
             window.focus(&self.focus, cx);
-            self.enqueue(Work::CreateFolder(self.rename_name.clone()), cx);
+            match entry {
+                NewEntry::Folder => {
+                    self.enqueue(Work::CreateFolder(name), cx);
+                }
+                NewEntry::File(kind) => {
+                    self.enqueue(Work::CreateFile { name, kind }, cx);
+                }
+            }
         } else if let Some(path) = self.rename.clone() {
             if self
                 .input
@@ -1124,7 +1155,7 @@ impl DesktopView {
     }
 
     pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
-        if self.rename.is_some() || self.new_folder || self.inspector.is_some() {
+        if self.rename.is_some() || self.new_entry.is_some() || self.inspector.is_some() {
             return;
         }
         self.selected_many = self
@@ -1141,7 +1172,7 @@ impl DesktopView {
     /// Inspect one path that is not on the desktop: the Dock folder menu knows
     /// its target, so it never has to touch the desktop grid selection.
     pub(crate) fn inspect_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.rename.is_some() || self.new_folder {
+        if self.rename.is_some() || self.new_entry.is_some() {
             return;
         }
         self.inspection_generation = self.inspection_generation.wrapping_add(1);
@@ -1156,7 +1187,7 @@ impl DesktopView {
     }
 
     pub(crate) fn inspect(&mut self, quick_look: bool, cx: &mut Context<Self>) {
-        if self.rename.is_some() || self.new_folder {
+        if self.rename.is_some() || self.new_entry.is_some() {
             return;
         }
         let paths = self.selection();
@@ -1188,7 +1219,11 @@ impl DesktopView {
     }
 
     pub(crate) fn begin_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.rename.is_some() || self.new_folder || self.inspector.is_some() {
+        if self.busy
+            || self.rename.is_some()
+            || self.new_entry.is_some()
+            || self.inspector.is_some()
+        {
             return;
         }
         if self.preview || self.directory.is_none() {
@@ -1196,7 +1231,44 @@ impl DesktopView {
             return;
         }
         self.rename_name = available_folder_name(&self.entries);
-        self.new_folder = true;
+        self.new_entry = Some(NewEntry::Folder);
+        self.close_menu(cx);
+        self.selected = None;
+        self.selection_anchor = None;
+        self.selected_many.clear();
+        self.input
+            .update(cx, |input, cx| input.set_text(&self.rename_name, true, cx));
+        window.activate_window();
+        window.focus(&self.input.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Start the inline editor for one of the context menu's file formats. The
+    /// extension is fixed by `kind`, so only the stem is editable.
+    pub(crate) fn begin_new_file(
+        &mut self,
+        kind: NewFileKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy
+            || self.rename.is_some()
+            || self.new_entry.is_some()
+            || self.inspector.is_some()
+        {
+            return;
+        }
+        if self.preview || self.directory.is_none() {
+            self.send_notice("预览模式不会创建文件", cx);
+            return;
+        }
+        let names: Vec<String> = self
+            .entries
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
+        self.rename_name = kind.available_name(&names);
+        self.new_entry = Some(NewEntry::File(kind));
         self.close_menu(cx);
         self.selected = None;
         self.selection_anchor = None;
@@ -1209,7 +1281,11 @@ impl DesktopView {
     }
 
     pub(crate) fn trash(&mut self, cx: &mut Context<Self>) {
-        if self.rename.is_none() && !self.new_folder && self.inspector.is_none() && !self.busy {
+        if self.rename.is_none()
+            && self.new_entry.is_none()
+            && self.inspector.is_none()
+            && !self.busy
+        {
             let paths = self.selection();
             if !paths.is_empty() {
                 self.close_menu(cx);
@@ -1222,7 +1298,7 @@ impl DesktopView {
         self.close_menu(cx);
         self.marquee = None;
         self.rename = None;
-        self.new_folder = false;
+        self.new_entry = None;
         self.inspector = None;
         self.inspection_generation = self.inspection_generation.wrapping_add(1);
         window.focus(&self.focus, cx);
@@ -1296,9 +1372,9 @@ impl DesktopView {
         self.cells_key = Some(key);
     }
 
-    /// The cell the inline new-folder editor occupies: the next append slot,
+    /// The cell the inline new-item editor occupies: the next append slot,
     /// after every positioned icon.
-    fn new_folder_cell(&self, window: &Window) -> Cell {
+    fn new_entry_cell(&self, window: &Window) -> Cell {
         let grid = self.grid(window);
         let occupied: HashSet<Cell> = self.cells.iter().copied().collect();
         append_cells(&occupied, &[String::new()], grid.rows(), grid.max_columns())
@@ -1331,7 +1407,7 @@ impl DesktopView {
         cx: &mut Context<Self>,
     ) {
         if self.rename.is_some()
-            || self.new_folder
+            || self.new_entry.is_some()
             || self.inspector.is_some()
             || self.entries.is_empty()
         {
@@ -1873,7 +1949,7 @@ impl Render for DesktopView {
                     this.selected_many = base.clone();
                     this.close_menu(cx);
                     this.rename = None;
-                    this.new_folder = false;
+                    this.new_entry = None;
                     this.marquee = grid.contains(start).then_some(MarqueeSelection {
                         start,
                         end: start,
@@ -1949,7 +2025,7 @@ impl Render for DesktopView {
                     this.selected_many.clear();
                     this.marquee = None;
                     this.rename = None;
-                    this.new_folder = false;
+                    this.new_entry = None;
                     window.focus(&this.focus, cx);
                     this.open_menu(event.position, window, cx);
                 }),
@@ -1970,7 +2046,7 @@ impl Render for DesktopView {
         if self.labels.len() > MAX_ENTRIES * 2 {
             self.labels.clear();
         }
-        let new_folder_cell = self.new_folder.then(|| self.new_folder_cell(window));
+        let new_entry_cell = self.new_entry.map(|_| self.new_entry_cell(window));
         let drag_view = cx.entity();
         let mut content = div().relative().w_full().h(px(layout.content_height()));
         if let Some(marquee) = self.marquee.as_ref().filter(|marquee| marquee.visible()) {
@@ -1987,8 +2063,12 @@ impl Render for DesktopView {
                     .bg(rgba(0x3689e933)),
             );
         }
-        if let Some(cell) = new_folder_cell {
+        if let Some((entry, cell)) = self.new_entry.zip(new_entry_cell) {
             let bounds = layout.tile(cell);
+            let icon = match entry {
+                NewEntry::Folder => Self::file_icon(None, true, &[]),
+                NewEntry::File(kind) => Self::file_icon(Some(&kind.preview_path()), false, &[]),
+            };
             content = content.child(
                 div()
                     .absolute()
@@ -2001,7 +2081,7 @@ impl Render for DesktopView {
                     .items_center()
                     .gap(px(3.))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(Self::file_icon(None, true, &[]))
+                    .child(icon)
                     .child(self.edit_field(self.input.read(cx).focused(window))),
             );
         }
@@ -2075,7 +2155,7 @@ impl Render for DesktopView {
                         if this.rename.as_ref() != Some(&path) {
                             this.rename = None;
                         }
-                        this.new_folder = false;
+                        this.new_entry = None;
                         if event.modifiers.platform || event.modifiers.control {
                             if !this.selected_many.remove(&path) {
                                 this.selected_many.insert(path.clone());
@@ -2119,7 +2199,7 @@ impl Render for DesktopView {
                         cx.stop_propagation();
                         window.focus(&this.focus, cx);
                         this.rename = None;
-                        this.new_folder = false;
+                        this.new_entry = None;
                         this.marquee = None;
                         this.selected = Some(context_path.clone());
                         this.selection_anchor = Some(context_path.clone());
@@ -2366,6 +2446,40 @@ fn create_folder(directory: &Path, name: &str) -> Result<PathBuf> {
     let path = directory.join(name);
     fs::create_dir(&path).context("创建文件夹失败，现有同名项目不会被覆盖")?;
     Ok(path)
+}
+
+/// Create one of the context menu's text formats. The extension comes from the
+/// chosen kind, existing files are never overwritten (a ` (2)` suffix is used
+/// instead), and scripts are made executable.
+fn create_file(directory: &Path, name: &str, kind: NewFileKind) -> Result<PathBuf> {
+    let stem = kind.stem(name);
+    validate_name(&stem)?;
+    let mode = if kind.executable() { 0o755 } else { 0o644 };
+    for index in 1..=MAX_ENTRIES {
+        let file_name = if index == 1 {
+            kind.file_name(&stem)
+        } else {
+            kind.numbered_file_name(&stem, index)
+        };
+        let path = directory.join(file_name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(kind.template(&stem).as_bytes())
+                    .context("写入新文件失败")?;
+                file.set_permissions(fs::Permissions::from_mode(mode))?;
+                file.sync_all()?;
+                return Ok(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error).context("创建文件失败"),
+        }
+    }
+    anyhow::bail!("同名文件过多")
 }
 
 fn trash_entries(
@@ -3009,6 +3123,11 @@ fn worker(
                         Work::CreateFolder(name) => create_folder(&directory, &name).map(|path| {
                             let _ = updates.send_blocking(Update::Created(path));
                         }),
+                        Work::CreateFile { name, kind } => {
+                            create_file(&directory, &name, kind).map(|path| {
+                                let _ = updates.send_blocking(Update::Created(path));
+                            })
+                        }
                         Work::Inspect { generation, paths } => {
                             let result = inspect_paths(&directory, &paths)
                                 .map_err(|error| format!("{error:#}"));
@@ -3451,6 +3570,119 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_new_markdown_command_creates_the_file_through_the_inline_field(
+        cx: &mut TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("未命名.md"), b"x").unwrap();
+        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.begin_new_file(NewFileKind::Markdown, window, cx)
+            });
+        });
+        view.read_with(visual, |view, _| {
+            assert_eq!(
+                view.new_entry,
+                Some(NewEntry::File(NewFileKind::Markdown))
+            );
+            assert_eq!(
+                view.rename_name, "未命名 2",
+                "the default stem skips names already on the desktop"
+            );
+        });
+
+        // Only the stem is editable; a typed extension must not be duplicated.
+        view.update(visual, |view, cx| {
+            view.input
+                .update(cx, |input, cx| input.set_text("笔记.md", true, cx));
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| view.activate(window, cx));
+        });
+        assert!(matches!(
+            work.try_recv(),
+            Ok(Work::CreateFile { name, kind })
+                if name == "笔记.md" && kind == NewFileKind::Markdown
+        ));
+        assert!(view.read_with(visual, |view, _| view.new_entry.is_none()));
+
+        // Escape leaves no pending creation behind.
+        visual.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.begin_new_file(NewFileKind::Python, window, cx)
+            });
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        assert!(view.read_with(visual, |view, _| view.new_entry.is_none()));
+    }
+
+    #[gpui::test]
+    fn the_new_group_lists_every_text_format_and_starts_the_chosen_one(
+        cx: &mut TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
+        let position = visual.update(|window, cx| {
+            let grid = view.read(cx).grid(window);
+            grid.origin() + point(px(12.), px(12.))
+        });
+        visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        let handle = view
+            .read_with(visual, |view, _| view.menu_window)
+            .expect("the desktop records its menu surface");
+        let mut menu = VisualTestContext::from_window(*handle, &visual.cx);
+        menu.run_until_parked();
+        let card = menu
+            .debug_bounds("desktop-context-menu")
+            .expect("the context menu is painted");
+        assert_eq!(
+            f32::from(card.size.height),
+            crate::desktop_menu::context_menu_height(false, false, false, false),
+            "the card height matches every painted row and separator"
+        );
+        for id in [
+            "desktop-new-folder",
+            "desktop-new-text",
+            "desktop-new-markdown",
+            "desktop-new-json",
+            "desktop-new-shell",
+            "desktop-new-html",
+            "desktop-new-css",
+            "desktop-new-python",
+        ] {
+            assert!(
+                menu.debug_bounds(id).is_some(),
+                "the new-item group paints {id}"
+            );
+        }
+        let last = menu
+            .debug_bounds("desktop-settings")
+            .expect("the last row is inside the card");
+        assert!(
+            last.bottom() <= card.bottom(),
+            "the card grows to fit the whole menu: {last:?} vs {card:?}"
+        );
+
+        let html = menu
+            .debug_bounds("desktop-new-html")
+            .expect("the HTML row is painted");
+        menu.simulate_click(html.center(), Modifiers::default());
+        visual.run_until_parked();
+        view.read_with(visual, |view, _| {
+            assert_eq!(view.new_entry, Some(NewEntry::File(NewFileKind::Html)));
+            assert_eq!(view.rename_name, "未命名");
+        });
+    }
+
+    #[gpui::test]
     fn copy_cut_and_paste_desktop_entries(cx: &mut TestAppContext) {
         set_desktop_clipboard(None);
         let root = tempfile::tempdir().unwrap();
@@ -3646,6 +3878,43 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
+    fn new_files_use_the_format_extension_template_and_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Desktop");
+        fs::create_dir(&directory).unwrap();
+        let note = create_file(&directory, "笔记", NewFileKind::Markdown).unwrap();
+        assert_eq!(note.file_name().unwrap(), "笔记.md");
+        assert_eq!(fs::read_to_string(&note).unwrap(), "# 笔记\n\n");
+        assert_eq!(
+            fs::metadata(&note).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+
+        let script = create_file(&directory, "run.py", NewFileKind::Python).unwrap();
+        assert_eq!(script.file_name().unwrap(), "run.py", "one extension only");
+        assert!(fs::read_to_string(&script)
+            .unwrap()
+            .starts_with("#!/usr/bin/env python3\n"));
+        assert_eq!(
+            fs::metadata(&script).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+
+        let second = create_file(&directory, "笔记.md", NewFileKind::Markdown).unwrap();
+        assert_eq!(second.file_name().unwrap(), "笔记 (2).md");
+        assert_eq!(
+            fs::read_to_string(&note).unwrap(),
+            "# 笔记\n\n",
+            "existing files are never overwritten"
+        );
+        assert!(create_file(&directory, ".md", NewFileKind::Markdown).is_err());
+        assert!(create_file(&directory, "   ", NewFileKind::Text).is_err());
+        assert!(create_file(&directory, "a/b", NewFileKind::Text).is_err());
+    }
+
+    #[::core::prelude::v1::test]
     fn info_is_read_only_and_does_not_follow_links_or_scan_directory_contents() {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("Desktop");
@@ -3762,7 +4031,7 @@ mod tests {
                 selection_anchor: None,
                 marquee: None,
                 labels: HashMap::new(),
-                new_folder: false,
+                new_entry: None,
                 inspector: None,
                 inspection_generation: 0,
                 menu: None,
@@ -3894,6 +4163,7 @@ mod tests {
             "desktop-menu-separator-0",
             "desktop-menu-separator-1",
             "desktop-menu-separator-2",
+            "desktop-menu-separator-new",
             "desktop-menu-separator-3",
         ] {
             assert!(
@@ -3909,6 +4179,13 @@ mod tests {
             "desktop-menu-icon-desktop-rename",
             "desktop-menu-icon-desktop-trash",
             "desktop-menu-icon-desktop-new-folder",
+            "desktop-menu-icon-desktop-new-text",
+            "desktop-menu-icon-desktop-new-markdown",
+            "desktop-menu-icon-desktop-new-json",
+            "desktop-menu-icon-desktop-new-shell",
+            "desktop-menu-icon-desktop-new-html",
+            "desktop-menu-icon-desktop-new-css",
+            "desktop-menu-icon-desktop-new-python",
             "desktop-menu-icon-desktop-refresh",
             "desktop-menu-icon-desktop-open-directory",
             "desktop-menu-icon-desktop-wallpaper",
@@ -3919,6 +4196,13 @@ mod tests {
                 "the context menu row must carry the {id} prefix"
             );
         }
+        let last = menu
+            .debug_bounds("desktop-settings")
+            .expect("the selected-state menu paints its last row");
+        assert!(
+            last.bottom() <= card.bottom(),
+            "the selected-state card fits every row: {last:?} vs {card:?}"
+        );
         assert_eq!(
             menu_entity.read_with(&menu, |menu, _| menu.glass.clone()),
             Some(vec![card]),
@@ -3947,7 +4231,7 @@ mod tests {
         menu.simulate_click(new_folder.center(), Modifiers::default());
         visual.run_until_parked();
         assert!(
-            view.read_with(visual, |view, _| view.new_folder),
+            view.read_with(visual, |view, _| view.new_entry == Some(NewEntry::Folder)),
             "the menu action starts the inline new-folder field"
         );
         assert!(
@@ -4282,7 +4566,7 @@ mod tests {
                 selection_anchor: None,
                 marquee: None,
                 labels: HashMap::new(),
-                new_folder: false,
+                new_entry: None,
                 inspector: None,
                 inspection_generation: 0,
                 menu: None,
@@ -4410,7 +4694,7 @@ mod tests {
         assert!(matches!(received_work.try_recv(), Ok(Work::Trash(paths)) if paths.len() == 2));
         view.update(visual, |view, _| view.busy = false);
         visual.simulate_keystrokes("super-shift-n");
-        assert!(view.read_with(visual, |view, _| view.new_folder));
+        assert!(view.read_with(visual, |view, _| view.new_entry.is_some()));
         visual.update(|window, cx| {
             let input = view.read(cx).input.clone();
             input.update(cx, |input, cx| {
@@ -4418,7 +4702,7 @@ mod tests {
             });
         });
         visual.simulate_keystrokes("enter");
-        assert!(view.read_with(visual, |view, _| view.new_folder));
+        assert!(view.read_with(visual, |view, _| view.new_entry.is_some()));
         assert!(
             received_work.try_recv().is_err(),
             "IME confirmation must not create a folder"

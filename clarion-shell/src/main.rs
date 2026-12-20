@@ -7,6 +7,7 @@ mod desktop;
 mod desktop_layout;
 mod desktop_icons;
 mod desktop_menu;
+mod desktop_new_file;
 mod dock_folder;
 mod dock_motion;
 mod file_icons;

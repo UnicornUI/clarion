@@ -13,6 +13,7 @@ use gpui::*;
 
 use crate::app::OpenWithApp;
 use crate::desktop::{DesktopAction, DesktopView};
+use crate::desktop_new_file::NewFileKind;
 use crate::preferences::SurfaceAppearance;
 
 /// The compact fixed card. Every row and divider is a known size, so the frost
@@ -51,9 +52,14 @@ pub(crate) fn context_menu_height(
         // Show in Files.
         (8 + usize::from(can_paste), 3)
     } else if selected {
-        (14 + usize::from(image) + usize::from(can_paste), 4)
+        (
+            21 + usize::from(image) + usize::from(can_paste),
+            5,
+        )
     } else {
-        (6 + usize::from(can_paste), 1 + usize::from(can_paste))
+        // Paste, auto arrange, the new-item group (folder + seven formats),
+        // refresh, open directory, wallpaper, settings.
+        (13 + usize::from(can_paste), 2 + usize::from(can_paste))
     };
     DESKTOP_MENU_PADDING_Y * 2.
         + rows as f32 * DESKTOP_MENU_ROW_H
@@ -713,6 +719,7 @@ impl DesktopMenuView {
                 None,
                 |desktop, _, cx| desktop.auto_arrange(cx),
             ))
+            .child(self.separator("desktop-menu-separator-new"))
             .child(self.command_row(
                 cx,
                 "desktop-new-folder",
@@ -720,7 +727,27 @@ impl DesktopMenuView {
                 Some(("folder-new-symbolic", "menu-folder-plus.svg")),
                 None,
                 |desktop, window, cx| desktop.begin_new_folder(window, cx),
-            ))
+            ));
+        for kind in NewFileKind::ALL {
+            let id = match kind {
+                NewFileKind::Text => "desktop-new-text",
+                NewFileKind::Markdown => "desktop-new-markdown",
+                NewFileKind::Json => "desktop-new-json",
+                NewFileKind::Shell => "desktop-new-shell",
+                NewFileKind::Html => "desktop-new-html",
+                NewFileKind::Css => "desktop-new-css",
+                NewFileKind::Python => "desktop-new-python",
+            };
+            menu = menu.child(self.command_row(
+                cx,
+                id,
+                kind.label(),
+                Some(("text-x-generic-symbolic", "generic-document.svg")),
+                None,
+                move |desktop, window, cx| desktop.begin_new_file(kind, window, cx),
+            ));
+        }
+        menu = menu
             .child(self.command_row(
                 cx,
                 "desktop-refresh",
