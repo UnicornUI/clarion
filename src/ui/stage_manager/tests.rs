@@ -205,11 +205,18 @@ fn size(w: f64, h: f64) -> Size<f64, Logical> {
 }
 
 #[test]
-fn terminal_pose_snaps_only_within_two_and_a_half_pixels() {
+fn terminal_pose_snaps_only_within_the_landing_window() {
     let target = Rectangle::new(Point::from((100., 200.)), size(80., 60.));
     let close = Rectangle::new(Point::from((101., 199.)), size(81., 59.));
     assert_eq!(snap_terminal_pose(close, 0.1, target, -0.4), (target, -0.4));
-    let far = Rectangle::new(Point::from((105., 200.)), size(80., 60.));
+    // The window must cover the slowest plausible frame step near the end, so
+    // the last visible flight frame is always the card's own quad.
+    let just_outside = Rectangle::new(Point::from((108.5, 200.)), size(80., 60.));
+    assert_eq!(
+        snap_terminal_pose(just_outside, 0.1, target, -0.4),
+        (just_outside, 0.1)
+    );
+    let far = Rectangle::new(Point::from((120., 200.)), size(80., 60.));
     assert_eq!(snap_terminal_pose(far, 0.1, target, -0.4), (far, 0.1));
 }
 

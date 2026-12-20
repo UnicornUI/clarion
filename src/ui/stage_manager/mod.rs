@@ -104,7 +104,13 @@ const WORKSPACE_LANDING_HANDOFF: f64 = 0.985;
 /// When all remaining pose errors are sub-perceptual, draw at the endpoint
 /// exactly so the live quad hands off without a pixel discontinuity. This
 /// changes neither the flight duration nor its curve.
-const WORKSPACE_LANDING_SNAP: f64 = 3.0;
+const WORKSPACE_LANDING_SNAP: f64 = 8.0;
+
+/// Short right-to-left settle of the card that the outgoing workspace becomes
+/// during a workspace swap. It starts where the switch happens (the end of the
+/// outgoing window fade) and slides the card in from the right.
+const WORKSPACE_CARD_SETTLE_MS: u64 = 200;
+pub(crate) const WORKSPACE_CARD_SETTLE_SLIDE: f64 = 40.;
 
 /// Share of the outgoing flight over which the icon row fades in while it
 /// rides the window. By the time the window becomes the card the row is
@@ -602,6 +608,10 @@ struct OutputState {
     /// Cards from the rail as it looked before the active workspace changed.
     /// They drive the rail reflow while `workspace_swap` is running.
     reflow_cards: Vec<StageRailCard>,
+    /// Members of the workspace that is being collected while it is still the
+    /// active one (before the deferred switch). The trailing plates use them
+    /// to appear from the flight's first frame instead of at the switch.
+    swap_members: Vec<u64>,
     /// Newly appearing workspace cards (for example after a drag drops the
     /// last window out of a workspace). Each animation fades and slides the
     /// card in from above the rail.
@@ -635,6 +645,7 @@ impl OutputState {
             workspace_swap_source: None,
             workspace_swap_origin: None,
             reflow_cards: Vec::new(),
+            swap_members: Vec::new(),
             card_entries: HashMap::new(),
 
             scroll: 0.,
@@ -1049,6 +1060,7 @@ impl StageManagerUi {
         outgoing_angle: f64,
         incoming_card: Rectangle<f64, Logical>,
         incoming_angle: f64,
+        outgoing_members: Vec<u64>,
         source: u64,
         previous_cards: &[StageRailCard],
         origin: Option<u64>,
@@ -1095,6 +1107,7 @@ impl StageManagerUi {
         }
         state.workspace_swap_source = Some(source);
         state.workspace_swap_origin = origin;
+        state.swap_members = outgoing_members;
         state.workspace_swap = Some(Animation::ease(
             self.clock.clone(),
             0.,
@@ -1211,6 +1224,58 @@ impl StageManagerUi {
     /// The rect of a card currently shown in the rail.
     pub fn card_rect(&self, output: &Output, core_id: u64) -> Option<Rectangle<f64, Logical>> {
         self.card_pose(output, core_id).map(|(rect, _)| rect)
+    }
+
+    /// The pose the active workspace's card will take once `target` becomes the
+    /// active workspace. A collect flight uses it to start before the deferred
+    /// layout switch, so the flight is not delayed by the outgoing windows
+    /// fading. Pure: it does not advance reveal/scroll or write any state.
+    pub(crate) fn preview_switch_card(
+        &self,
+        output: &Output,
+        layout: &Layout<Mapped>,
+        target: u64,
+    ) -> Option<(Rectangle<f64, Logical>, f64)> {
+        let monitor = layout.monitor_for_output(output)?;
+        let area = monitor.working_area();
+        let source = monitor.active_workspace_ref().id().get();
+        if source == target {
+            return None;
+        }
+        let (reveal, scroll) = {
+            let outputs = self.outputs.borrow();
+            let state = outputs.get(output)?;
+            (state.reveal, state.scroll)
+        };
+        self.switch_card_slot(area, layout, output, target, source, reveal, scroll)
+    }
+
+    /// Pure part of [`Self::preview_switch_card`], usable while the caller
+    /// already holds the output state.
+    fn switch_card_slot(
+        &self,
+        area: Rectangle<f64, Logical>,
+        layout: &Layout<Mapped>,
+        output: &Output,
+        target: u64,
+        source: u64,
+        reveal: f64,
+        scroll: f64,
+    ) -> Option<(Rectangle<f64, Logical>, f64)> {
+        // After the switch every workspace except the target is in the rail,
+        // including the source that is active right now.
+        let windows: Vec<(u64, Size<f64, Logical>)> = layout
+            .stage_manager_workspaces(output)
+            .into_iter()
+            .filter(|workspace| workspace.id.get() != target)
+            .map(|workspace| (workspace.id.get(), workspace.size))
+            .collect();
+        let geometry = rail_geometry(area, reveal, &windows, scroll, &self.tuning);
+        let (_, rect, _) = geometry
+            .cards
+            .into_iter()
+            .find(|(id, _, _)| *id == source)?;
+        Some((rect, self.tuning.resting_angle))
     }
 
     /// The projected mesh bounds of one card. The slot only covers the window
@@ -1623,14 +1688,20 @@ impl StageManagerUi {
                         card.alpha = if landed { 1. } else { 0. };
                     } else {
                         // Incoming: this card is the old workspace, which does
-                        // not receive a flight. Keep the previous landing fade.
-                        let tail = (self.tuning.landing_ms as f64
-                            / self.tuning.fly_ms.max(1) as f64)
-                            .clamp(0.01, 1.);
+                        // not receive a flight. It slides in from the right over
+                        // a short settle that starts where the deferred switch
+                        // happens, so the workspace visibly moves into the rail
+                        // instead of just fading at the end.
                         let linear_t = swap.linear_progress();
-                        let landing_t = ((linear_t - (1. - tail)) / tail).clamp(0., 1.);
-                        card.alpha =
-                            (landing_t * landing_t * (3. - 2. * landing_t)) as f32;
+                        let fly_ms = self.tuning.fly_ms.max(1) as f64;
+                        let fade_share =
+                            (self.tuning.window_fade_ms as f64 / fly_ms).clamp(0.01, 1.);
+                        let settle_share =
+                            (WORKSPACE_CARD_SETTLE_MS as f64 / fly_ms).clamp(0.01, 1.);
+                        let settle = ((linear_t - fade_share) / settle_share).clamp(0., 1.);
+                        let eased = settle * settle * (3. - 2. * settle);
+                        card.geometry.loc.x += WORKSPACE_CARD_SETTLE_SLIDE * (1. - eased);
+                        card.alpha = eased as f32;
                     }
                     card.interactive = false;
                     reflowed.push(card);
@@ -1790,23 +1861,46 @@ impl StageManagerUi {
                 // window: they share the flight pose, start exactly behind the
                 // window, smear out along the motion as ghosts and settle onto
                 // the card's own plate offsets right before the handoff.
-                let Some(card) = cards
+                let (slot, members) = match cards
                     .iter()
                     .find(|card| card.workspace == flight.workspace)
-                    .cloned()
-                else {
-                    continue;
+                {
+                    Some(card) => (card.slot_size, card.members.clone()),
+                    None => {
+                        // The source is still active before the deferred
+                        // switch. The trailing plates must already be there so
+                        // they do not pop in at the switch; use the slot the
+                        // source's card will take and the workspace's members.
+                        let Some(origin) = state.workspace_swap_origin else {
+                            continue;
+                        };
+                        let Some(monitor) = layout.monitor_for_output(output) else {
+                            continue;
+                        };
+                        let source = monitor.active_workspace_ref().id().get();
+                        let Some((slot, _)) = self.switch_card_slot(
+                            monitor.working_area(),
+                            layout,
+                            output,
+                            origin,
+                            source,
+                            state.reveal,
+                            state.scroll,
+                        ) else {
+                            continue;
+                        };
+                        (slot.size, state.swap_members.clone())
+                    }
                 };
-                if card.members.len() < 2 {
+                if members.len() < 2 {
                     continue;
                 }
-                let slot = card.slot_size;
                 let Some(layout) =
-                    stack_layout(slot, flight.from.size, card.members.len())
+                    stack_layout(slot, flight.from.size, members.len())
                 else {
                     continue;
                 };
-                let content = card_window_rect(slot, flight.from.size, card.members.len())
+                let content = card_window_rect(slot, flight.from.size, members.len())
                     .unwrap_or_else(|| card_content_rect(Rectangle::from_size(slot), flight.from.size));
                 let scale = (geometry.size.w / content.size.w).clamp(0.01, 100.);
                 let settle = ((linear_t - (WORKSPACE_PLATE_SETTLE_END - WORKSPACE_PLATE_SETTLE))

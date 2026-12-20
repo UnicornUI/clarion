@@ -592,12 +592,8 @@ fn a_workspace_switch_only_flies_the_focused_window() {
         (card.alpha, icons.alpha)
     };
     assert!(
-        card_alpha <= 0.01,
-        "the rail card stays hidden in the early flight"
-    );
-    assert!(
-        icon_alpha <= 0.01,
-        "the rail icons stay hidden in the early flight"
+        card_alpha > 0.99 && icon_alpha > 0.99,
+        "the outgoing card slides in right after the switch: {card_alpha} {icon_alpha}"
     );
 
     f.clarion_complete_animations();
@@ -628,7 +624,7 @@ fn a_workspace_switch_only_flies_the_focused_window() {
 }
 
 #[test]
-fn the_rail_card_forms_during_the_flight_tail() {
+fn the_outgoing_workspace_card_slides_in_from_the_right() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
     let target = f
@@ -670,17 +666,17 @@ fn the_rail_card_forms_during_the_flight_tail() {
     assert!(f.clarion().stage_manager_click(&output, center));
     let fade_ms = f.clarion().stage_manager_ui.tuning().window_fade_ms;
     let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
-    let landing_ms = f.clarion().stage_manager_ui.tuning().landing_ms;
     f.clarion()
         .clock
         .set_unadjusted(swap_started + std::time::Duration::from_millis(fade_ms + 10));
     f.clarion().advance_animations();
 
-    // Before the landing tail the receiving card is hidden.
+    // The card the outgoing workspace becomes slides in from the right right
+    // after the switch (the end of the window fade), over a short settle.
     f.clarion()
         .clock
-        .set_unadjusted(swap_started + std::time::Duration::from_millis(fly_ms / 2));
-    let (early_alpha, early_icon_alpha) = {
+        .set_unadjusted(swap_started + std::time::Duration::from_millis(fade_ms + 20));
+    let (early_x, early_alpha) = {
         let clarion = f.clarion();
         let plan = clarion.stage_manager_ui.plan(
             &output,
@@ -691,38 +687,9 @@ fn the_rail_card_forms_during_the_flight_tail() {
             .cards
             .iter()
             .find(|card| card.workspace == Some(source.get()))
-            .expect("the source card is still hidden in the rail");
-        let icons = plan
-            .icon_cards
-            .iter()
-            .find(|icons| icons.members == card.members)
-            .expect("the source card keeps its icon row");
-        (card.alpha, icons.alpha)
+            .expect("the outgoing workspace card appears right after the switch");
+        (card.geometry.loc.x, card.alpha)
     };
-    assert!(early_alpha <= 0.01);
-    assert!(early_icon_alpha <= 0.01);
-
-    // Midway through the landing tail the card has started sliding in.
-    f.clarion()
-        .clock
-        .set_unadjusted(swap_started + std::time::Duration::from_millis(fly_ms - landing_ms / 2));
-    let tail = {
-        let clarion = f.clarion();
-        let plan = clarion.stage_manager_ui.plan(
-            &output,
-            &clarion.layout,
-            clarion.config.borrow().animations.off,
-        );
-        let card = plan
-            .cards
-            .iter()
-            .find(|card| card.workspace == Some(source.get()))
-            .expect("the source card is forming in the flight tail");
-        card.clone()
-    };
-    assert!(tail.alpha > 0. && tail.alpha < 1.);
-
-    // At the handoff the card and its icon row are already complete.
     f.clarion()
         .clock
         .set_unadjusted(swap_started + std::time::Duration::from_millis(fly_ms + 1));
@@ -746,16 +713,21 @@ fn the_rail_card_forms_during_the_flight_tail() {
             .expect("the formed card keeps its icon row");
         (card.clone(), card.geometry.loc.x, icons.alpha)
     };
+    assert!(
+        early_alpha > 0. && early_alpha < 0.2,
+        "the card fades in over the settle: {early_alpha}"
+    );
+    assert!(
+        early_x > final_x + 1. && early_x - final_x <= crate::ui::stage_manager::WORKSPACE_CARD_SETTLE_SLIDE + 1.,
+        "the card starts to the right of its slot and slides in: {early_x} vs {final_x}"
+    );
     assert!(done.alpha > 0.99, "the card lands fully opaque");
     assert!(icon_alpha > 0.99, "the icon row lands fully visible");
-    // The card no longer has its own slide: it stays in its slot while the
-    // window flight is the only moving element.
     assert!(
-        (tail.geometry.loc.x - final_x).abs() < 0.01,
-        "the card stays in its slot: tail x={} final x={}",
-        tail.geometry.loc.x,
-        final_x
+        (done.geometry.loc.x - final_x).abs() < 0.01,
+        "the card settles in its slot"
     );
+
 }
 
 #[test]
@@ -848,7 +820,56 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     assert!(f.clarion().stage_manager_click(&output, center));
     assert!(
         f.clarion().stage_pending_swap.is_some(),
-        "the non-focused outgoing windows fade first"
+        "the non-focused outgoing windows fade while the flight runs"
+    );
+    // The collect starts on the click, while the other windows fade; before
+    // the switch the plates already sit exactly behind the flying window.
+    let (start_plate, start_front, start_plate_alpha) = {
+        let clarion = f.clarion();
+        let plan = clarion.stage_manager_ui.plan(
+            &output,
+            &clarion.layout,
+            clarion.config.borrow().animations.off,
+        );
+        let plate = plan
+            .cards
+            .iter()
+            .find(|card| card.plate)
+            .expect("the stack trails the flight from the first frame")
+            .clone();
+        let front = plan
+            .cards
+            .iter()
+            .find(|card| card.workspace.is_none() && !card.plate)
+            .expect("the focused window flies")
+            .clone();
+        assert_eq!(front.members, vec![source_focus]);
+        assert!(
+            (front.geometry.loc.x - source_focus_rect.loc.x).abs() <= 1.
+                && (front.geometry.size.w - source_focus_rect.size.w).abs() <= 1.,
+            "the flight starts on the window rect: {:?} vs {:?}",
+            front.geometry,
+            source_focus_rect
+        );
+        let alpha = plate.alpha;
+        (plate, front, alpha)
+    };
+    assert!(
+        (start_plate.geometry.loc.x - start_front.geometry.loc.x).abs() <= 1.
+            && (start_plate.geometry.loc.y - start_front.geometry.loc.y).abs() <= 1.
+            && (start_plate.geometry.size.w - start_front.geometry.size.w).abs() <= 1.
+            && (start_plate.geometry.size.h - start_front.geometry.size.h).abs() <= 1.,
+        "the plates start hidden behind the window: {:?} vs {:?}",
+        start_plate.geometry,
+        start_front.geometry
+    );
+    assert!(
+        start_plate_alpha < 0.9,
+        "the trailing plates are fainter than the card's own plate"
+    );
+    assert!(
+        start_plate.slot_size.w <= start_front.slot_size.w,
+        "plate textures are card-sized, never window-sized"
     );
     let fade_ms = f.clarion().stage_manager_ui.tuning().window_fade_ms;
     let now = f.clarion().clock.now_unadjusted();
@@ -909,51 +930,10 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     assert_eq!(flights.len(), 1, "only the outgoing focused window flies");
     assert_eq!(flights[0].members.first(), Some(&source_focus));
 
-    // The plates are part of the flight from the first frame, exactly behind
-    // the window, so the stack never appears out of nowhere.
-    let (start_plate, start_front, start_plate_alpha) = {
-        let clarion = f.clarion();
-        let plan = clarion.stage_manager_ui.plan(
-            &output,
-            &clarion.layout,
-            clarion.config.borrow().animations.off,
-        );
-        let plate = plan
-            .cards
-            .iter()
-            .find(|card| card.plate)
-            .expect("the stack trails the flight from the first frame")
-            .clone();
-        let front = plan
-            .cards
-            .iter()
-            .find(|card| card.workspace.is_none() && !card.plate)
-            .expect("the focused window flies")
-            .clone();
-        (plate.clone(), front, plate.alpha)
-    };
-    assert!(
-        (start_plate.geometry.loc.x - start_front.geometry.loc.x).abs() <= 1.
-            && (start_plate.geometry.loc.y - start_front.geometry.loc.y).abs() <= 1.
-            && (start_plate.geometry.size.w - start_front.geometry.size.w).abs() <= 1.
-            && (start_plate.geometry.size.h - start_front.geometry.size.h).abs() <= 1.,
-        "the plates start hidden behind the window: {:?} vs {:?}",
-        start_plate.geometry,
-        start_front.geometry
-    );
-    assert!(
-        start_plate_alpha < 0.9,
-        "the trailing plates are fainter than the card's own plate"
-    );
-    assert!(
-        start_plate.slot_size.w <= start_front.slot_size.w,
-        "plate textures are card-sized, never window-sized"
-    );
-
-
     // Before the handoff the receiving card stays invisible: the flying
     // window is the only copy of the content on screen.
     let fly_ms = f.clarion().stage_manager_ui.tuning().fly_ms;
+    let landing_ms = f.clarion().stage_manager_ui.tuning().landing_ms;
     f.clarion().clock.set_unadjusted(
         now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms / 5),
     );
@@ -1036,7 +1016,7 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     // Close to the landing the ghosts have settled onto the card's own plate
     // offsets, so the handoff swaps identical quads.
     f.clarion().clock.set_unadjusted(
-        now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms * 95 / 100),
+        now + std::time::Duration::from_millis(fly_ms * 96 / 100),
     );
     let (plate, plate_alpha, plate_behind_front) = {
         let clarion = f.clarion();
@@ -1196,7 +1176,6 @@ fn opening_an_empty_workspace_only_flies_the_outgoing_window() {
     );
 
     // The icon row finishes its fade after the landing.
-    let landing_ms = f.clarion().stage_manager_ui.tuning().landing_ms;
     f.clarion().clock.set_unadjusted(
         now + std::time::Duration::from_millis(fade_ms + 10 + fly_ms + landing_ms + 1),
     );
@@ -2267,7 +2246,7 @@ fn clicking_the_restoring_card_turns_the_flight_around() {
 }
 
 #[test]
-fn clicking_the_pending_card_cancels_the_pre_fade() {
+fn clicking_the_card_during_the_collect_turns_the_flight_back() {
     let mut f = setup_workspace_rail();
     let output = f.clarion_output(1);
     let source = f
@@ -2337,9 +2316,27 @@ fn clicking_the_pending_card_cancels_the_pre_fade() {
         "the non-focused windows fade before the collect"
     );
 
-    // Clicking the same card while the fade runs cancels the pending switch.
+    // Clicking the clicked card while the fade runs turns the collect around:
+    // the pending switch is cancelled and the window flies back to where it
+    // came from, without switching workspaces.
     assert!(f.clarion().stage_manager_click(&output, target_center));
     assert!(f.clarion().stage_pending_swap.is_none());
+    assert!(
+        f.clarion().workspace_swap_output.is_some(),
+        "the collect turns into a return flight"
+    );
+    assert_eq!(
+        f.clarion()
+            .layout
+            .monitor_for_output(&output)
+            .unwrap()
+            .active_workspace_ref()
+            .id(),
+        source,
+        "the workspace does not switch when the collect is reversed"
+    );
+    f.clarion_complete_animations();
+    f.clarion().update_render_elements(None);
     assert!(f.clarion().workspace_swap_output.is_none());
     assert_eq!(
         f.clarion()

@@ -5563,11 +5563,19 @@ impl Clarion {
                     .map(|monitor| monitor.active_workspace_ref().id());
                 if current == Some(pending.source) {
                     if pending.started {
-                        self.finish_incoming_stage_switch(
-                            &pending.output,
-                            pending.target,
-                            pending.incoming_focused,
-                        );
+                        if pending.mode == StageSwapMode::Outgoing {
+                            self.finish_outgoing_stage_switch(
+                                &pending.output,
+                                pending.target,
+                                pending.source,
+                            );
+                        } else {
+                            self.finish_incoming_stage_switch(
+                                &pending.output,
+                                pending.target,
+                                pending.incoming_focused,
+                            );
+                        }
                     } else {
                         let output = pending.output.clone();
                         if !self.begin_stage_workspace_flight(
@@ -5874,6 +5882,48 @@ impl Clarion {
                     let Some(source) = source else {
                         return true;
                     };
+                    // Start the collect before the switch so it does not wait
+                    // for the rest of the workspace to fade. The flight targets
+                    // the slot the source's card will occupy after the switch;
+                    // the switch itself stays at the end of the fade so the
+                    // other windows can fade out behind the flight.
+                    let focused = self
+                        .layout
+                        .stage_manager_focused_window_rect(output, source);
+                    if let Some((focused_id, focused_rect)) = focused {
+                        if self.begin_outgoing_stage_flight(
+                            output,
+                            target,
+                            incoming_card,
+                            incoming_angle,
+                            source,
+                            (focused_id, focused_rect),
+                        ) {
+                            self.stage_pending_swap = Some(PendingStageSwap {
+                                output: output.clone(),
+                                source,
+                                target,
+                                mode,
+                                // A reverse click returns the window to where
+                                // it came from, not to the clicked card.
+                                incoming_card: focused_rect,
+                                incoming_angle: 0.,
+                                windows: fade_windows,
+                                fade: Animation::ease(
+                                    self.clock.clone(),
+                                    1.,
+                                    0.,
+                                    0.,
+                                    fade_ms,
+                                    Curve::MACOS_EASE_OUT,
+                                ),
+                                started: true,
+                                incoming_focused: None,
+                            });
+                            self.queue_redraw_all();
+                            return true;
+                        }
+                    }
                     self.stage_pending_swap = Some(PendingStageSwap {
                         output: output.clone(),
                         source,
@@ -5929,9 +5979,18 @@ impl Clarion {
             if pending.started {
                 // The restore is already flying; fold it back into the card
                 // instead of switching the workspace when the fade completes.
+                // A collect reverse returns to the source workspace, so the
+                // return flight carries the source's members (the icon row and
+                // the settled card use them). Incoming reverses keep the
+                // target's members.
+                let workspace = if pending.mode == StageSwapMode::Outgoing {
+                    pending.source
+                } else {
+                    pending.target
+                };
                 let members: Vec<u64> = self
                     .layout
-                    .stage_manager_workspace_rects(output, pending.target)
+                    .stage_manager_workspace_rects(output, workspace)
                     .into_iter()
                     .map(|(id, _)| id)
                     .collect();
@@ -6044,6 +6103,7 @@ impl Clarion {
             incoming_angle,
             incoming_card,
             incoming_angle,
+            Vec::new(),
             source.get(),
             &previous_cards,
             Some(target.get()),
@@ -6053,6 +6113,104 @@ impl Clarion {
         self.layout.update_render_elements(None);
         self.queue_redraw_all();
         true
+    }
+
+    /// Start the outgoing collect while the source workspace is still active.
+    /// The flight targets the slot the source's card will take after the
+    /// deferred switch, so it starts on the click instead of after the fade.
+    fn begin_outgoing_stage_flight(
+        &mut self,
+        output: &Output,
+        target: WorkspaceId,
+        incoming_card: Rectangle<f64, Logical>,
+        incoming_angle: f64,
+        source: WorkspaceId,
+        focused: (u64, Rectangle<f64, Logical>),
+    ) -> bool {
+        let Some((slot, angle)) = self.stage_manager_ui.preview_switch_card(
+            output,
+            &self.layout,
+            target.get(),
+        ) else {
+            return false;
+        };
+        let members = self
+            .layout
+            .stage_manager_workspaces(output)
+            .into_iter()
+            .find(|workspace| workspace.id == source)
+            .map(|workspace| workspace.members)
+            .unwrap_or_default();
+        let content = crate::ui::stage_manager::card_window_rect(
+            slot.size,
+            focused.1.size,
+            members.len(),
+        )
+        .map(|local| Rectangle::new(slot.loc + local.loc, local.size))
+        .unwrap_or(slot);
+        let outgoing_card = crate::ui::stage_manager::projected_content_rect(
+            slot,
+            content,
+            angle,
+            self.stage_manager_ui.tuning().shear,
+        );
+        let previous_cards = self.stage_manager_ui.snapshot_cards(output);
+        if !self.stage_manager_ui.begin_workspace_swap(
+            output,
+            &[(focused.0, focused.1)],
+            &[],
+            outgoing_card,
+            angle,
+            incoming_card,
+            incoming_angle,
+            members,
+            source.get(),
+            &previous_cards,
+            Some(target.get()),
+        ) {
+            return false;
+        }
+        // The flight replaces the focused window; the others stay visible for
+        // the fade that runs while it flies.
+        self.layout.set_stage_hidden(output, &[focused.0]);
+        self.layout.update_render_elements(None);
+        self.queue_redraw_all();
+        true
+    }
+
+    /// Complete the deferred layout switch of an outgoing collect whose flight
+    /// already started. The source's windows stay hidden until the flight
+    /// lands, exactly like the instant-switch path.
+    fn finish_outgoing_stage_switch(
+        &mut self,
+        output: &Output,
+        target: WorkspaceId,
+        source: WorkspaceId,
+    ) {
+        let hidden: Vec<u64> = self
+            .layout
+            .stage_manager_workspace_rects(output, source)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        if !self
+            .layout
+            .switch_workspace_on_output_instant(output, target)
+        {
+            self.stage_manager_ui.cancel_workspace_swap(output);
+            self.layout.set_stage_fades(output, &[]);
+            self.layout.clear_stage_hidden(output);
+            self.workspace_swap_output = None;
+            self.workspace_swap_incoming_others.clear();
+            self.queue_redraw_all();
+            return;
+        }
+        self.layout.set_stage_fades(output, &[]);
+        self.layout.set_stage_hidden(output, &hidden);
+        self.workspace_swap_incoming_others.clear();
+        self.workspace_swap_output = Some(output.clone());
+        self.layout.update_render_elements(None);
+        self.queue_redraw_all();
     }
 
     /// Complete the deferred layout switch for an incoming flight whose
@@ -6173,6 +6331,7 @@ impl Clarion {
             outgoing_angle,
             incoming_card,
             incoming_angle,
+            outgoing_all.iter().map(|(id, _)| *id).collect(),
             source.get(),
             &previous_cards,
             None,
