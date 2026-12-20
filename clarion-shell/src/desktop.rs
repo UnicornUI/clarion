@@ -3648,6 +3648,39 @@ mod tests {
             crate::desktop_menu::context_menu_height(false, false, false, false),
             "the card height matches every painted row and separator"
         );
+        assert!(
+            menu.debug_bounds("desktop-new").is_some(),
+            "the primary card carries one new-item parent row"
+        );
+        assert!(
+            menu.debug_bounds("desktop-context-submenu").is_none(),
+            "the format list stays closed until the parent row is hovered"
+        );
+        let last = menu
+            .debug_bounds("desktop-settings")
+            .expect("the last row is inside the card");
+        assert!(
+            last.bottom() <= card.bottom(),
+            "the card grows to fit the whole menu: {last:?} vs {card:?}"
+        );
+
+        let parent = menu
+            .debug_bounds("desktop-new")
+            .expect("the new-item row is painted");
+        menu.simulate_mouse_move(parent.center(), None, Modifiers::default());
+        menu.run_until_parked();
+        let flyout = menu
+            .debug_bounds("desktop-context-submenu")
+            .expect("hovering the new row reveals the format list");
+        assert_eq!(
+            f32::from(flyout.size.height),
+            crate::desktop_menu::new_item_menu_height(),
+            "the flyout fits the folder row, a rule and every format"
+        );
+        assert!(
+            (f32::from(flyout.origin.y) - f32::from(parent.origin.y)).abs() <= 2.,
+            "the flyout starts on the parent row: {flyout:?} vs {parent:?}"
+        );
         for id in [
             "desktop-new-folder",
             "desktop-new-text",
@@ -3660,16 +3693,9 @@ mod tests {
         ] {
             assert!(
                 menu.debug_bounds(id).is_some(),
-                "the new-item group paints {id}"
+                "the new-item flyout paints {id}"
             );
         }
-        let last = menu
-            .debug_bounds("desktop-settings")
-            .expect("the last row is inside the card");
-        assert!(
-            last.bottom() <= card.bottom(),
-            "the card grows to fit the whole menu: {last:?} vs {card:?}"
-        );
 
         let html = menu
             .debug_bounds("desktop-new-html")
@@ -4178,14 +4204,7 @@ mod tests {
             "desktop-menu-icon-desktop-quick-look",
             "desktop-menu-icon-desktop-rename",
             "desktop-menu-icon-desktop-trash",
-            "desktop-menu-icon-desktop-new-folder",
-            "desktop-menu-icon-desktop-new-text",
-            "desktop-menu-icon-desktop-new-markdown",
-            "desktop-menu-icon-desktop-new-json",
-            "desktop-menu-icon-desktop-new-shell",
-            "desktop-menu-icon-desktop-new-html",
-            "desktop-menu-icon-desktop-new-css",
-            "desktop-menu-icon-desktop-new-python",
+            "desktop-menu-icon-desktop-new",
             "desktop-menu-icon-desktop-refresh",
             "desktop-menu-icon-desktop-open-directory",
             "desktop-menu-icon-desktop-wallpaper",
@@ -4225,9 +4244,14 @@ mod tests {
 
         // The inline editor lives in the desktop window, so a menu action has
         // to hand focus back there and take its own surface down.
+        let new_group = menu
+            .debug_bounds("desktop-new")
+            .expect("the single new-item row is painted");
+        menu.simulate_mouse_move(new_group.center(), None, Modifiers::default());
+        menu.run_until_parked();
         let new_folder = menu
             .debug_bounds("desktop-new-folder")
-            .expect("the new-folder row is painted");
+            .expect("the new-folder row is in the flyout");
         menu.simulate_click(new_folder.center(), Modifiers::default());
         visual.run_until_parked();
         assert!(

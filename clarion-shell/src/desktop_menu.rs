@@ -53,13 +53,13 @@ pub(crate) fn context_menu_height(
         (8 + usize::from(can_paste), 3)
     } else if selected {
         (
-            21 + usize::from(image) + usize::from(can_paste),
+            14 + usize::from(image) + usize::from(can_paste),
             5,
         )
     } else {
-        // Paste, auto arrange, the new-item group (folder + seven formats),
-        // refresh, open directory, wallpaper, settings.
-        (13 + usize::from(can_paste), 2 + usize::from(can_paste))
+        // Paste, auto arrange, the new-item parent, refresh, open directory,
+        // wallpaper, settings. The formats live in the flyout.
+        (6 + usize::from(can_paste), 2 + usize::from(can_paste))
     };
     DESKTOP_MENU_PADDING_Y * 2.
         + rows as f32 * DESKTOP_MENU_ROW_H
@@ -75,6 +75,35 @@ pub(crate) fn open_with_menu_height(apps: usize) -> f32 {
         + (apps as f32 + 1.) * DESKTOP_MENU_ROW_H
         + DESKTOP_MENU_SEPARATOR_H
         + 2.
+}
+
+/// The new-item flyout: new folder, a rule, then one row per text format.
+pub(crate) fn new_item_menu_height() -> f32 {
+    DESKTOP_MENU_PADDING_Y * 2.
+        + (1. + NewFileKind::ALL.len() as f32) * DESKTOP_MENU_ROW_H
+        + DESKTOP_MENU_SEPARATOR_H
+        + 2.
+}
+
+/// Card-local top of the "新建" parent row. Mirrors the row order in
+/// [`DesktopMenuView::card_contents`], which is why the menu height and this
+/// offset share the same fixed arithmetic.
+fn new_item_row_top(selected: bool, image: bool, entry: bool, can_paste: bool) -> f32 {
+    let (rows, separators) = if entry {
+        return DESKTOP_SUBMENU_TOP;
+    } else if selected {
+        (
+            10 + usize::from(image) + usize::from(can_paste),
+            4,
+        )
+    } else {
+        // The paste rule (when the clipboard has content), auto arrange and
+        // the rule that introduces the new-item row.
+        (1 + usize::from(can_paste), 1 + usize::from(can_paste))
+    };
+    DESKTOP_MENU_PADDING_Y
+        + rows as f32 * DESKTOP_MENU_ROW_H
+        + separators as f32 * DESKTOP_MENU_SEPARATOR_H
 }
 
 /// Rectangle masks for every painted card, in surface-local pixels. The
@@ -159,6 +188,14 @@ impl MenuColors {
     }
 }
 
+/// Which flyout is open beside the primary card. At most one is open at a
+/// time; hovering another row closes it, like a native menu bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Submenu {
+    OpenWith,
+    NewItem,
+}
+
 pub(crate) struct DesktopMenuView {
     desktop: WindowHandle<DesktopView>,
     position: Point<Pixels>,
@@ -177,8 +214,8 @@ pub(crate) struct DesktopMenuView {
     /// `Some` when the menu was opened for one file outside the desktop
     /// directory (a Dock folder entry): only the file rows are offered.
     target: Option<PathBuf>,
-    /// Whether the Open With flyout is painted beside the primary card.
-    submenu: bool,
+    /// The flyout currently painted beside the primary card.
+    submenu: Option<Submenu>,
     focus: FocusHandle,
     /// The surface regions currently frost-requested from the compositor.
     pub(crate) glass: Option<Vec<Bounds<Pixels>>>,
@@ -216,7 +253,7 @@ impl DesktopMenuView {
             apps,
             selected,
             target,
-            submenu: false,
+            submenu: None,
             focus: cx.focus_handle(),
             glass: None,
         }
@@ -274,11 +311,14 @@ impl DesktopMenuView {
     /// card and flips to the left when the output edge is too close; the
     /// vertical anchor starts at the Open With row and is pushed up only as
     /// far as the screen requires.
-    fn submenu_card(&self) -> Bounds<Pixels> {
+    fn submenu_card(&self, kind: Submenu) -> Bounds<Pixels> {
         let card = self.card();
         let [top, bottom, left, right] = self.reserved;
-        let height =
-            open_with_menu_height(self.apps.len()).min((self.height - top - bottom - 16.).max(80.));
+        let height = match kind {
+            Submenu::OpenWith => open_with_menu_height(self.apps.len()),
+            Submenu::NewItem => new_item_menu_height(),
+        }
+        .min((self.height - top - bottom - 16.).max(80.));
         let mut x = f32::from(card.right()) + DESKTOP_SUBMENU_GAP;
         if x + DESKTOP_MENU_WIDTH > self.width - right - 8. {
             x = f32::from(card.left()) - DESKTOP_MENU_WIDTH - DESKTOP_SUBMENU_GAP;
@@ -288,7 +328,16 @@ impl DesktopMenuView {
             (self.width - right - DESKTOP_MENU_WIDTH - 8.).max(left + 8.),
         );
         let max_bottom = self.height - bottom - 8.;
-        let mut y = f32::from(card.origin.y) + DESKTOP_SUBMENU_TOP;
+        let row_top = match kind {
+            Submenu::OpenWith => DESKTOP_SUBMENU_TOP,
+            Submenu::NewItem => new_item_row_top(
+                self.has_selection,
+                self.has_image,
+                self.target.is_some(),
+                self.can_paste,
+            ),
+        };
+        let mut y = f32::from(card.origin.y) + row_top;
         if y + height > max_bottom {
             y = (max_bottom - height).max(top + 8.);
         }
@@ -351,8 +400,8 @@ impl DesktopMenuView {
                 // Moving onto a sibling row leaves the submenu behind, like a
                 // native menu bar. Crossing from the parent row into the
                 // flyout never touches another row, so it stays open.
-                if *hovered && this.submenu {
-                    this.submenu = false;
+                if *hovered && this.submenu.is_some() {
+                    this.submenu = None;
                     cx.notify();
                 }
             }))
@@ -432,25 +481,22 @@ impl DesktopMenuView {
         self.command_row(cx, id, label, Some(icon), None, action)
     }
 
-    /// The Open With parent row. With no matching apps it stays a plain
-    /// command; otherwise it grows a chevron and reveals the flyout on hover
-    /// or click.
-    fn open_with_row(&self, cx: &mut Context<Self>, path: PathBuf) -> AnyElement {
-        let icon = ("software-store-symbolic", "menu-open.svg");
-        if self.apps.is_empty() {
-            return self.row(
-                cx,
-                "desktop-open-with",
-                "打开方式",
-                icon,
-                move |desktop, _, cx| desktop.send(DesktopAction::OpenWith(path.clone()), cx),
-            );
-        }
+    /// A parent row that opens `kind` beside the card. The Open With row falls
+    /// back to a plain command when no application matches; the new-item row
+    /// always owns a flyout.
+    fn submenu_parent_row(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        label: &'static str,
+        icon: (&'static str, &'static str),
+        kind: Submenu,
+    ) -> AnyElement {
         let hover = self.colors().hover();
         let chevron = self.colors().text().opacity(0.55);
         div()
-            .id("desktop-open-with")
-            .debug_selector(|| "desktop-open-with".into())
+            .id(id)
+            .debug_selector(move || id.to_owned())
             .h(px(DESKTOP_MENU_ROW_H))
             .mx(px(DESKTOP_MENU_ROW_MARGIN))
             .px(px(DESKTOP_MENU_ROW_PADDING))
@@ -462,21 +508,21 @@ impl DesktopMenuView {
             .line_height(px(16.))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .on_hover(cx.listener(|this, hovered, _, cx| {
-                if *hovered && !this.submenu {
-                    this.submenu = true;
+            .on_hover(cx.listener(move |this, hovered, _, cx| {
+                if *hovered && this.submenu != Some(kind) {
+                    this.submenu = Some(kind);
                     cx.notify();
                 }
             }))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if !this.submenu {
-                    this.submenu = true;
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.submenu != Some(kind) {
+                    this.submenu = Some(kind);
                     cx.notify();
                 }
             }))
             .child(
                 div()
-                    .debug_selector(|| "desktop-menu-icon-desktop-open-with".into())
+                    .debug_selector(move || format!("desktop-menu-icon-{id}"))
                     .size(px(DESKTOP_MENU_ICON))
                     .flex_shrink_0()
                     .flex()
@@ -491,11 +537,11 @@ impl DesktopMenuView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child("打开方式"),
+                    .child(label),
             )
             .child(
                 div()
-                    .debug_selector(|| "desktop-menu-submenu-chevron".into())
+                    .debug_selector(move || format!("desktop-menu-submenu-chevron-{id}"))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -504,6 +550,40 @@ impl DesktopMenuView {
                     .child(self.icon_at("go-next-symbolic", "chevron-right.svg", 12.)),
             )
             .into_any_element()
+    }
+
+    /// The Open With parent row. With no matching apps it stays a plain
+    /// command; otherwise it grows a chevron and reveals the flyout on hover
+    /// or click.
+    fn open_with_row(&self, cx: &mut Context<Self>, path: PathBuf) -> AnyElement {
+        let icon = ("software-store-symbolic", "menu-open.svg");
+        if self.apps.is_empty() {
+            return self.row(
+                cx,
+                "desktop-open-with",
+                "打开方式",
+                icon,
+                move |desktop, _, cx| desktop.send(DesktopAction::OpenWith(path.clone()), cx),
+            );
+        }
+        self.submenu_parent_row(
+            cx,
+            "desktop-open-with",
+            "打开方式",
+            icon,
+            Submenu::OpenWith,
+        )
+    }
+
+    /// The single "新建" row; folders and text formats live in its flyout.
+    fn new_item_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        self.submenu_parent_row(
+            cx,
+            "desktop-new",
+            "新建",
+            ("folder-new-symbolic", "menu-folder-plus.svg"),
+            Submenu::NewItem,
+        )
     }
 
     /// The file rows offered for a Dock folder entry. The desktop's own
@@ -720,33 +800,7 @@ impl DesktopMenuView {
                 |desktop, _, cx| desktop.auto_arrange(cx),
             ))
             .child(self.separator("desktop-menu-separator-new"))
-            .child(self.command_row(
-                cx,
-                "desktop-new-folder",
-                "新建文件夹…",
-                Some(("folder-new-symbolic", "menu-folder-plus.svg")),
-                None,
-                |desktop, window, cx| desktop.begin_new_folder(window, cx),
-            ));
-        for kind in NewFileKind::ALL {
-            let id = match kind {
-                NewFileKind::Text => "desktop-new-text",
-                NewFileKind::Markdown => "desktop-new-markdown",
-                NewFileKind::Json => "desktop-new-json",
-                NewFileKind::Shell => "desktop-new-shell",
-                NewFileKind::Html => "desktop-new-html",
-                NewFileKind::Css => "desktop-new-css",
-                NewFileKind::Python => "desktop-new-python",
-            };
-            menu = menu.child(self.command_row(
-                cx,
-                id,
-                kind.label(),
-                Some(("text-x-generic-symbolic", "generic-document.svg")),
-                None,
-                move |desktop, window, cx| desktop.begin_new_file(kind, window, cx),
-            ));
-        }
+            .child(self.new_item_row(cx));
         menu = menu
             .child(self.command_row(
                 cx,
@@ -849,7 +903,7 @@ impl DesktopMenuView {
             .into_any_element()
     }
 
-    fn submenu_contents(&self, path: PathBuf) -> AnyElement {
+    fn submenu_contents(&self, kind: Submenu, path: PathBuf) -> AnyElement {
         let mut menu = div()
             .id("desktop-submenu-content")
             .w_full()
@@ -859,25 +913,60 @@ impl DesktopMenuView {
             .py(px(DESKTOP_MENU_PADDING_Y))
             .flex()
             .flex_col();
-        for (index, app) in self.apps.iter().enumerate() {
-            menu = menu.child(self.submenu_app_row(index, app, path.clone()));
+        match kind {
+            Submenu::OpenWith => {
+                for (index, app) in self.apps.iter().enumerate() {
+                    menu = menu.child(self.submenu_app_row(index, app, path.clone()));
+                }
+                let other = path;
+                menu.child(self.separator("desktop-menu-submenu-separator"))
+                    .child(
+                        self.command_row_body(
+                            "desktop-open-with-other",
+                            "其他应用…",
+                            Some(("application-x-executable-symbolic", "menu-open.svg")),
+                            None,
+                            move |desktop, _, cx| {
+                                desktop.send(DesktopAction::OpenWith(other.clone()), cx)
+                            },
+                        )
+                        .into_any_element(),
+                    )
+                    .into_any_element()
+            }
+            Submenu::NewItem => {
+                menu = menu
+                    .child(
+                        self.command_row_body(
+                            "desktop-new-folder",
+                            "新建文件夹…",
+                            Some(("folder-new-symbolic", "menu-folder-plus.svg")),
+                            None,
+                            |desktop, window, cx| desktop.begin_new_folder(window, cx),
+                        )
+                        .into_any_element(),
+                    )
+                    .child(self.separator("desktop-menu-new-separator"));
+                for kind in NewFileKind::ALL {
+                    menu = menu.child(
+                        self.command_row_body(
+                            new_item_id(kind),
+                            kind.label(),
+                            Some(("text-x-generic-symbolic", "generic-document.svg")),
+                            None,
+                            move |desktop, window, cx| {
+                                desktop.begin_new_file(kind, window, cx)
+                            },
+                        )
+                        .into_any_element(),
+                    );
+                }
+                menu.into_any_element()
+            }
         }
-        let other = path;
-        menu.child(self.separator("desktop-menu-submenu-separator"))
-            .child(
-                self.command_row_body(
-                    "desktop-open-with-other",
-                    "其他应用…",
-                    Some(("application-x-executable-symbolic", "menu-open.svg")),
-                    None,
-                    move |desktop, _, cx| desktop.send(DesktopAction::OpenWith(other.clone()), cx),
-                )
-                .into_any_element(),
-            )
-            .into_any_element()
     }
 
-    fn submenu_surface(&self, card: Bounds<Pixels>) -> AnyElement {
+    fn submenu_surface(&self, card: Bounds<Pixels>, kind: Submenu) -> AnyElement {
         let colors = self.colors();
         let path = self.open_with_path().unwrap_or_default();
         div()
@@ -903,17 +992,33 @@ impl DesktopMenuView {
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(self.submenu_contents(path))
+            .child(self.submenu_contents(kind, path))
             .into_any_element()
+    }
+}
+
+/// Stable debug selector for one format row inside the new-item flyout.
+fn new_item_id(kind: NewFileKind) -> &'static str {
+    match kind {
+        NewFileKind::Text => "desktop-new-text",
+        NewFileKind::Markdown => "desktop-new-markdown",
+        NewFileKind::Json => "desktop-new-json",
+        NewFileKind::Shell => "desktop-new-shell",
+        NewFileKind::Html => "desktop-new-html",
+        NewFileKind::Css => "desktop-new-css",
+        NewFileKind::Python => "desktop-new-python",
     }
 }
 
 impl Render for DesktopMenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let card = self.card();
-        let flyout = (self.submenu && !self.apps.is_empty()).then(|| self.submenu_card());
+        let flyout = self
+            .submenu
+            .filter(|kind| *kind != Submenu::OpenWith || !self.apps.is_empty())
+            .map(|kind| (kind, self.submenu_card(kind)));
         let cards = match flyout {
-            Some(flyout) => vec![card, flyout],
+            Some((_, flyout)) => vec![card, flyout],
             None => vec![card],
         };
         let desired = (self.appearance.frost > 0.01).then(|| cards.clone());
@@ -978,8 +1083,8 @@ impl Render for DesktopMenuView {
                 if event.keystroke.key == "escape" {
                     // Escape backs out one level at a time, like a native
                     // submenu, before taking the whole menu down.
-                    if this.submenu {
-                        this.submenu = false;
+                    if this.submenu.is_some() {
+                        this.submenu = None;
                         cx.notify();
                     } else {
                         this.dismiss(cx);
@@ -988,8 +1093,8 @@ impl Render for DesktopMenuView {
             }))
             .child(backdrop)
             .child(menu);
-        if let (Some(flyout), true) = (flyout, self.submenu) {
-            layer = layer.child(self.submenu_surface(flyout));
+        if let Some((kind, flyout)) = flyout {
+            layer = layer.child(self.submenu_surface(flyout, kind));
         }
         layer.into_any_element()
     }
