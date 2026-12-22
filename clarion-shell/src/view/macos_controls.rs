@@ -1836,7 +1836,7 @@ mod tests {
         let view = controls.root(cx).unwrap();
         // The production slider receives a real Host action with a numeric
         // result, without enabling a host audio/backlight tool in this test.
-        let (harness, visual) = cx.add_window_view(|window, cx| {
+        let (harness, mut visual) = cx.add_window_view(|window, cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
             cx.observe(&host, |_, _, cx| cx.notify()).detach();
@@ -1846,13 +1846,13 @@ mod tests {
                 focus,
             }
         });
-        activate(visual, 320., 160.);
+        activate(&mut visual, 320., 160.);
         let bounds = visual
             .debug_bounds("slider-keyboard-regression")
             .expect("actual capsule track");
         visual.simulate_click(bounds.center(), Modifiers::default());
         visual.run_until_parked();
-        host.read_with(visual, |host, _| {
+        host.read_with(&visual, |host, _| {
             assert!((host.prefs.bar_height - 35.).abs() < 0.001)
         });
         let focused = visual.update(|window, cx| {
@@ -1860,7 +1860,7 @@ mod tests {
                 .focused(cx)
                 .expect("track click must focus the slider")
         });
-        let root_focus = harness.read_with(visual, |harness, _| harness.focus.clone());
+        let root_focus = harness.read_with(&visual, |harness, _| harness.focus.clone());
         assert_ne!(
             focused, root_focus,
             "canvas stop_propagation must not leave focus on the ancestor"
@@ -1868,7 +1868,7 @@ mod tests {
         for (key, expected) in [("right", 36.3), ("up", 37.6), ("left", 36.3), ("down", 35.)] {
             visual.simulate_keystrokes(key);
             visual.run_until_parked();
-            host.read_with(visual, |host, _| {
+            host.read_with(&visual, |host, _| {
                 assert!(
                     (host.prefs.bar_height - expected).abs() < 0.001,
                     "{key} did not reach the focused capsule"
@@ -1885,7 +1885,7 @@ mod tests {
             None,
             Modifiers::default(),
         );
-        host.read_with(visual, |host, _| {
+        host.read_with(&visual, |host, _| {
             assert!(
                 (host.prefs.bar_height - 35.).abs() < 0.001,
                 "keyboard steps must not leave a pointer drag active"

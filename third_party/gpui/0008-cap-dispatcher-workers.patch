@@ -1,18 +1,22 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 40a0a2d041808b725d15138ab40d5478de971319 Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
-Date: Thu, 10 Dec 2026 14:00:00 +0800
+Date: Tue, 22 Dec 2026 17:38:52 +0800
 Subject: [PATCH] fix(platform): cap dispatcher background workers
 
 The Linux dispatcher used every logical CPU for its background worker pool.
 On large machines that creates dozens of idle OS threads for a desktop
 shell. Keep the existing minimum of two workers and cap the pool at eight,
 which is the old standalone GPUI behavior.
+---
+ crates/gpui/src/platform/threaded_dispatcher.rs    | 5 +++--
+ crates/gpui_platform_linux/src/linux/dispatcher.rs | 5 +++--
+ 2 files changed, 6 insertions(+), 4 deletions(-)
 
 diff --git a/crates/gpui/src/platform/threaded_dispatcher.rs b/crates/gpui/src/platform/threaded_dispatcher.rs
-index 74e5f30..5d81761 100644
+index 650e55b..baa4f5a 100644
 --- a/crates/gpui/src/platform/threaded_dispatcher.rs
 +++ b/crates/gpui/src/platform/threaded_dispatcher.rs
-@@ -13,6 +13,7 @@ use crate::{
+@@ -15,6 +15,7 @@ use crate::{
  };
  
  const MIN_THREADS: usize = 2;
@@ -20,7 +24,7 @@ index 74e5f30..5d81761 100644
  
  /// A multithreaded [`PlatformDispatcher`] for tests and benchmarks.
  ///
-@@ -129,8 +130,8 @@ impl ThreadedDispatcher {
+@@ -131,8 +132,8 @@ impl ThreadedDispatcher {
          let (main_sender, main_receiver) = PriorityQueueReceiver::new();
          let idle = Arc::new(IdleTracker::default());
  
@@ -32,7 +36,7 @@ index 74e5f30..5d81761 100644
              let mut receiver: PriorityQueueReceiver<RunnableVariant> = background_receiver.clone();
              let idle = idle.clone();
 diff --git a/crates/gpui_platform_linux/src/linux/dispatcher.rs b/crates/gpui_platform_linux/src/linux/dispatcher.rs
-index 621a59a..341085e 100644
+index 69927f0..efba62b 100644
 --- a/crates/gpui_platform_linux/src/linux/dispatcher.rs
 +++ b/crates/gpui_platform_linux/src/linux/dispatcher.rs
 @@ -26,12 +26,13 @@ pub(crate) struct LinuxDispatcher {
@@ -51,3 +55,6 @@ index 621a59a..341085e 100644
  
          let mut background_threads = (0..thread_count)
              .map(|i| {
+-- 
+2.56.1
+

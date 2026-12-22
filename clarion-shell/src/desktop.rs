@@ -3318,11 +3318,11 @@ mod tests {
         for name in ["first.txt", "second.txt", "third.txt"] {
             fs::write(directory.join(name), name).unwrap();
         }
-        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, _work) = desktop_fixture(cx, &directory);
         let first = directory.join("first.txt");
         let second = directory.join("second.txt");
         let third = directory.join("third.txt");
-        view.update(visual, |view, _| {
+        view.update(&mut visual, |view, _| {
             view.selected_many = [first.clone(), second.clone()].into();
             assert_eq!(
                 view.drag_paths(&first),
@@ -3345,7 +3345,7 @@ mod tests {
         fs::write(directory.join("first.txt"), b"first").unwrap();
         let dropped = root.path().join("dropped.txt");
         fs::write(&dropped, b"outside").unwrap();
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
         let empty = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
             grid.origin() + point(px(2.), px(grid.content_height() - 8.))
@@ -3373,14 +3373,14 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         let file = directory.join("note.txt");
         fs::write(&file, b"note").unwrap();
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
-        let index = view.read_with(visual, |view, _| {
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
+        let index = view.read_with(&visual, |view, _| {
             view.entries
                 .iter()
                 .position(|entry| entry.path == folder)
                 .unwrap()
         });
-        let position = tile_center(&view, visual, index);
+        let position = tile_center(&view, &mut visual, index);
         visual.simulate_event(gpui::FileDropEvent::Entered {
             position,
             paths: gpui::ExternalPaths::new([file.clone()]),
@@ -3404,8 +3404,8 @@ mod tests {
             fs::write(directory.join(name), name).unwrap();
         }
         let second = directory.join("second.txt");
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
-        let first_cell = tile_center(&view, visual, 0);
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
+        let first_cell = tile_center(&view, &mut visual, 0);
         visual.simulate_event(gpui::FileDropEvent::Entered {
             position: first_cell,
             paths: gpui::ExternalPaths::new([second]),
@@ -3424,7 +3424,7 @@ mod tests {
             .collect();
         assert_eq!(cells["second.txt"], Cell { column: 0, row: 0 });
         assert_eq!(cells["first.txt"], Cell { column: 0, row: 1 });
-        view.read_with(visual, |view, _| {
+        view.read_with(&visual, |view, _| {
             assert_eq!(view.entries[0].name, "first.txt", "entries keep the default order");
             assert_eq!(view.cells[1], Cell { column: 0, row: 0 });
         });
@@ -3438,8 +3438,8 @@ mod tests {
         for name in ["a.txt", "b.txt", "c.txt"] {
             fs::write(directory.join(name), name).unwrap();
         }
-        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
-        view.update(visual, |view, _| {
+        let (view, mut visual, _actions, _work) = desktop_fixture(cx, &directory);
+        view.update(&mut visual, |view, _| {
             view.positions = DesktopPositions {
                 placements: HashMap::from([
                     ("a.txt".into(), Cell { column: 1, row: 0 }),
@@ -3473,8 +3473,8 @@ mod tests {
         for name in ["a.txt", "b.txt", "c.txt"] {
             fs::write(directory.join(name), name).unwrap();
         }
-        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
-        view.update(visual, |view, _| {
+        let (view, mut visual, _actions, _work) = desktop_fixture(cx, &directory);
+        view.update(&mut visual, |view, _| {
             view.positions = DesktopPositions {
                 placements: HashMap::new(),
                 legacy_order: vec!["c.txt".into(), "a.txt".into(), "b.txt".into()],
@@ -3499,7 +3499,7 @@ mod tests {
             fs::write(directory.join(name), name).unwrap();
         }
         let third = directory.join("c.txt");
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
         let free = visual.update(|window, cx| {
             view.update(cx, |view, _| view.ensure_cells(window));
             let grid = view.read(cx).grid(window);
@@ -3536,7 +3536,7 @@ mod tests {
             .iter()
             .map(|name| directory.join(name))
             .collect();
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
         let before = visual.update(|window, cx| {
             view.update(cx, |view, _| view.ensure_cells(window));
             view.read_with(cx, |view, _| view.cells.clone())
@@ -3566,8 +3566,8 @@ mod tests {
         let directory = root.path().join("Desktop");
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("a.txt"), b"a").unwrap();
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
-        view.update(visual, |view, cx| {
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
+        view.update(&mut visual, |view, cx| {
             view.positions = DesktopPositions {
                 placements: HashMap::from([("a.txt".into(), Cell { column: 2, row: 1 })]),
                 legacy_order: Vec::new(),
@@ -3575,7 +3575,7 @@ mod tests {
             view.auto_arrange(cx);
         });
         assert!(matches!(work.try_recv(), Ok(Work::AutoArrange)));
-        view.read_with(visual, |view, _| {
+        view.read_with(&visual, |view, _| {
             assert!(view.positions.placements.is_empty());
         });
     }
@@ -3588,8 +3588,8 @@ mod tests {
         for name in ["a.txt", "b.txt"] {
             fs::write(directory.join(name), name).unwrap();
         }
-        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
-        view.update(visual, |view, _| {
+        let (view, mut visual, _actions, _work) = desktop_fixture(cx, &directory);
+        view.update(&mut visual, |view, _| {
             view.positions = DesktopPositions {
                 placements: HashMap::from([
                     ("a.txt".into(), Cell { column: 0, row: 0 }),
@@ -3606,7 +3606,7 @@ mod tests {
                 view.step(SelectionDirection::Left, false, window, cx)
             });
         });
-        view.read_with(visual, |view, _| {
+        view.read_with(&visual, |view, _| {
             assert_eq!(view.selected, Some(directory.join("b.txt")));
         });
     }
@@ -3619,13 +3619,13 @@ mod tests {
         let directory = root.path().join("Desktop");
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("未命名.md"), b"x").unwrap();
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
         visual.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.begin_new_file(NewFileKind::Markdown, window, cx)
             });
         });
-        view.read_with(visual, |view, _| {
+        view.read_with(&visual, |view, _| {
             assert_eq!(
                 view.new_entry,
                 Some(NewEntry::File(NewFileKind::Markdown))
@@ -3637,7 +3637,7 @@ mod tests {
         });
 
         // Only the stem is editable; a typed extension must not be duplicated.
-        view.update(visual, |view, cx| {
+        view.update(&mut visual, |view, cx| {
             view.input
                 .update(cx, |input, cx| input.set_text("笔记.md", true, cx));
         });
@@ -3650,7 +3650,7 @@ mod tests {
             Ok(Work::CreateFile { name, kind })
                 if name == "笔记.md" && kind == NewFileKind::Markdown
         ));
-        assert!(view.read_with(visual, |view, _| view.new_entry.is_none()));
+        assert!(view.read_with(&visual, |view, _| view.new_entry.is_none()));
 
         // Escape leaves no pending creation behind.
         visual.update(|window, cx| {
@@ -3660,7 +3660,7 @@ mod tests {
         });
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
-        assert!(view.read_with(visual, |view, _| view.new_entry.is_none()));
+        assert!(view.read_with(&visual, |view, _| view.new_entry.is_none()));
     }
 
     #[gpui::test]
@@ -3669,7 +3669,7 @@ mod tests {
         let directory = root.path().join("Desktop");
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("a.txt"), b"a").unwrap();
-        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, _work) = desktop_fixture(cx, &directory);
         let position = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
             grid.origin() + point(px(12.), px(12.))
@@ -3677,7 +3677,7 @@ mod tests {
         visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
         let handle = view
-            .read_with(visual, |view, _| view.menu_window)
+            .read_with(&visual, |view, _| view.menu_window)
             .expect("the desktop records its menu surface");
         let mut menu = VisualTestContext::from_window(*handle, &visual.cx);
         menu.run_until_parked();
@@ -3694,8 +3694,8 @@ mod tests {
 
         // The desktop layer cannot take keyboard focus; the Exclusive editor
         // overlay must own it as soon as it opens.
-        let mut editor = open_editor(&view, visual);
-        let input = view.read_with(visual, |view, cx| view.input.focus_handle(cx));
+        let mut editor = open_editor(&view, &visual);
+        let input = view.read_with(&visual, |view, cx| view.input.focus_handle(cx));
         assert_eq!(
             editor.update(|window, cx| window.focused(cx)),
             Some(input),
@@ -3704,7 +3704,7 @@ mod tests {
         editor.simulate_input("报告");
         editor.run_until_parked();
         visual.run_until_parked();
-        view.read_with(visual, |view, _| {
+        view.read_with(&visual, |view, _| {
             assert_eq!(view.rename_name, "报告", "typing lands in the field at once");
             assert_eq!(
                 view.new_entry,
@@ -3749,7 +3749,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("Desktop");
         fs::create_dir(&directory).unwrap();
-        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, _work) = desktop_fixture(cx, &directory);
         let position = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
             grid.origin() + point(px(12.), px(12.))
@@ -3757,7 +3757,7 @@ mod tests {
         visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
         let handle = view
-            .read_with(visual, |view, _| view.menu_window)
+            .read_with(&visual, |view, _| view.menu_window)
             .expect("the desktop records its menu surface");
         let mut menu = VisualTestContext::from_window(*handle, &visual.cx);
         menu.run_until_parked();
@@ -3823,7 +3823,7 @@ mod tests {
             .expect("the HTML row is painted");
         menu.simulate_click(html.center(), Modifiers::default());
         visual.run_until_parked();
-        view.read_with(visual, |view, _| {
+        view.read_with(&visual, |view, _| {
             assert_eq!(view.new_entry, Some(NewEntry::File(NewFileKind::Html)));
             assert_eq!(view.rename_name, "未命名");
         });
@@ -3842,9 +3842,9 @@ mod tests {
         fs::create_dir(&target).unwrap();
         let first = directory.join("first.txt");
         let second = directory.join("second.txt");
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
 
-        view.update(visual, |view, cx| {
+        view.update(&mut visual, |view, cx| {
             view.selected = Some(first.clone());
             view.selection_anchor = Some(first.clone());
             view.selected_many = [first.clone(), second.clone()].into();
@@ -3854,7 +3854,7 @@ mod tests {
         assert_eq!(clipboard.paths, vec![first.clone(), second.clone()]);
         assert!(!clipboard.cut);
 
-        view.update(visual, |view, cx| {
+        view.update(&mut visual, |view, cx| {
             view.selected = Some(target.clone());
             view.selection_anchor = Some(target.clone());
             view.selected_many = [target.clone()].into();
@@ -3868,7 +3868,7 @@ mod tests {
 
         // Cutting into the same directory is a no-op and keeps the clipboard
         // available for a folder target.
-        view.update(visual, |view, cx| {
+        view.update(&mut visual, |view, cx| {
             view.selected = Some(first.clone());
             view.selection_anchor = Some(first.clone());
             view.selected_many = [first.clone()].into();
@@ -3881,7 +3881,7 @@ mod tests {
         assert!(work.try_recv().is_err());
         assert!(desktop_clipboard().is_some_and(|clipboard| clipboard.cut));
 
-        view.update(visual, |view, cx| {
+        view.update(&mut visual, |view, cx| {
             view.selected = Some(target.clone());
             view.selection_anchor = Some(target.clone());
             view.selected_many = [target.clone()].into();
@@ -4117,30 +4117,30 @@ mod tests {
         let handle = view
             .read_with(visual, |view, _| view.editor_window)
             .expect("the name editor overlay is open");
-        let mut editor = VisualTestContext::from_window(*handle, &visual.cx);
+        let editor = VisualTestContext::from_window(*handle, &visual.cx);
         editor.run_until_parked();
         editor
     }
 
-    fn desktop_fixture<'a>(
-        cx: &'a mut TestAppContext,
+    fn desktop_fixture(
+        cx: &mut TestAppContext,
         directory: &Path,
     ) -> (
         Entity<DesktopView>,
-        &'a mut VisualTestContext,
+        VisualTestContext,
         async_channel::Receiver<DesktopAction>,
         mpsc::Receiver<Work>,
     ) {
         desktop_fixture_with_catalog(cx, directory, Arc::new(AppCatalog::default()))
     }
 
-    fn desktop_fixture_with_catalog<'a>(
-        cx: &'a mut TestAppContext,
+    fn desktop_fixture_with_catalog(
+        cx: &mut TestAppContext,
         directory: &Path,
         catalog: Arc<AppCatalog>,
     ) -> (
         Entity<DesktopView>,
-        &'a mut VisualTestContext,
+        VisualTestContext,
         async_channel::Receiver<DesktopAction>,
         mpsc::Receiver<Work>,
     ) {
@@ -4224,7 +4224,7 @@ mod tests {
         let directory = root.path().join("Desktop");
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("first.txt"), b"keep").unwrap();
-        let (view, visual, _actions, _work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, _work) = desktop_fixture(cx, &directory);
         let tile = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
             Bounds::new(
@@ -4236,7 +4236,7 @@ mod tests {
         visual.simulate_click(tile.center(), Modifiers::default());
         visual.simulate_keystrokes("f2");
         visual.run_until_parked();
-        let mut editor = open_editor(&view, visual);
+        let mut editor = open_editor(&view, &visual);
         let rename = editor
             .debug_bounds("desktop-editor-field")
             .expect("the rename field is painted");
@@ -4256,7 +4256,7 @@ mod tests {
         visual.run_until_parked();
         visual.simulate_keystrokes("super-shift-n");
         visual.run_until_parked();
-        let mut editor = open_editor(&view, visual);
+        let mut editor = open_editor(&view, &visual);
         let new_folder = editor
             .debug_bounds("desktop-editor-field")
             .expect("the new-folder field is painted");
@@ -4281,7 +4281,7 @@ mod tests {
             "the context menu must open its own overlay surface"
         );
         let handle = view
-            .read_with(visual, |view, _| view.menu_window)
+            .read_with(&visual, |view, _| view.menu_window)
             .expect("the desktop records its menu surface");
         let menu_entity = handle
             .root(&mut visual.cx)
@@ -4371,7 +4371,7 @@ mod tests {
             Some(vec![card]),
             "the frosted mask must be the exact painted card outline"
         );
-        view.update(visual, |view, cx| {
+        view.update(&mut visual, |view, cx| {
             view.set_appearance(
                 SurfaceAppearance {
                     frost: 0.,
@@ -4399,19 +4399,19 @@ mod tests {
         menu.simulate_click(new_folder.center(), Modifiers::default());
         visual.run_until_parked();
         assert!(
-            view.read_with(visual, |view, _| view.new_entry == Some(NewEntry::Folder)),
+            view.read_with(&visual, |view, _| view.new_entry == Some(NewEntry::Folder)),
             "the menu action starts the inline new-folder field"
         );
         assert!(
-            view.read_with(visual, |view, _| view.menu_window.is_none()),
+            view.read_with(&visual, |view, _| view.menu_window.is_none()),
             "the menu surface closes once its action has run"
         );
-        let mut editor = open_editor(&view, visual);
+        let mut editor = open_editor(&view, &visual);
         assert!(
             editor.debug_bounds("desktop-editor-field").is_some(),
             "the field is painted in its own overlay"
         );
-        let input_focus = view.read_with(visual, |view, cx| view.input.focus_handle(cx));
+        let input_focus = view.read_with(&visual, |view, cx| view.input.focus_handle(cx));
         assert_eq!(
             editor.update(|window, cx| window.focused(cx)),
             Some(input_focus),
@@ -4424,7 +4424,7 @@ mod tests {
         visual.simulate_mouse_down(tile.center(), MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
         let escape = view
-            .read_with(visual, |view, _| view.menu_window)
+            .read_with(&visual, |view, _| view.menu_window)
             .expect("a fresh menu surface");
         let mut escape = VisualTestContext::from_window(*escape, &visual.cx);
         escape.simulate_keystrokes("escape");
@@ -4468,9 +4468,9 @@ mod tests {
         fs::create_dir_all(&target).unwrap();
         let source = pinned.join("notes.txt");
         fs::write(&source, b"notes").unwrap();
-        let (view, visual, _actions, work) = desktop_fixture(cx, &directory);
+        let (view, mut visual, _actions, work) = desktop_fixture(cx, &directory);
 
-        let mut menu = open_entry_menu(&view, visual, &source);
+        let mut menu = open_entry_menu(&view, &mut visual, &source);
         for id in [
             "desktop-copy",
             "desktop-cut",
@@ -4495,7 +4495,7 @@ mod tests {
         assert_eq!(clipboard.paths, vec![source.clone()]);
         assert!(!clipboard.cut);
 
-        let mut menu = open_entry_menu(&view, visual, &source);
+        let mut menu = open_entry_menu(&view, &mut visual, &source);
         let cut = menu
             .debug_bounds("desktop-cut")
             .expect("the cut row is painted");
@@ -4506,7 +4506,7 @@ mod tests {
             "cut marks the Shell clipboard"
         );
 
-        let mut menu = open_entry_menu(&view, visual, &target);
+        let mut menu = open_entry_menu(&view, &mut visual, &target);
         let paste = menu
             .debug_bounds("desktop-paste")
             .expect("paste appears once the clipboard has an entry");
@@ -4560,7 +4560,7 @@ mod tests {
         let catalog = Arc::new(AppCatalog::load(&catalog_environment).unwrap());
         assert_eq!(catalog.apps().len(), 2, "the fixture owns the catalog");
 
-        let (view, visual, actions, _work) = desktop_fixture_with_catalog(cx, &directory, catalog);
+        let (view, mut visual, actions, _work) = desktop_fixture_with_catalog(cx, &directory, catalog);
         let tile = visual.update(|window, cx| {
             let grid = view.read(cx).grid(window);
             Bounds::new(
@@ -4573,7 +4573,7 @@ mod tests {
         visual.run_until_parked();
 
         let handle = view
-            .read_with(visual, |view, _| view.menu_window)
+            .read_with(&visual, |view, _| view.menu_window)
             .expect("the desktop records its menu surface");
         let menu_entity = handle
             .root(&mut visual.cx)
@@ -4630,7 +4630,7 @@ mod tests {
             other => panic!("the app row must launch its desktop entry: {other:?}"),
         }
         assert!(
-            view.read_with(visual, |view, _| view.menu_window.is_none()),
+            view.read_with(&visual, |view, _| view.menu_window.is_none()),
             "choosing an app closes the menu surface"
         );
     }
@@ -4641,7 +4641,7 @@ mod tests {
         let directory = root.path().join("Desktop");
         fs::create_dir(&directory).unwrap();
         fs::write(directory.join("first.txt"), b"keep").unwrap();
-        let (_view, visual, actions, _work) = desktop_fixture(cx, &directory);
+        let (_view, mut visual, actions, _work) = desktop_fixture(cx, &directory);
 
         // Nothing is selected, so rename is refused. The explanation belongs to
         // the session's notification service, not a banner over the files.
@@ -4702,7 +4702,7 @@ mod tests {
             TextInput::bind_keys(cx);
             DesktopView::bind_keys(cx);
         });
-        let (view, visual) = cx.add_window_view(|window, cx| {
+        let (view, mut visual) = cx.add_window_view(|window, cx| {
             let input = cx.new(TextInput::new);
             cx.subscribe(
                 &input,
@@ -4776,22 +4776,22 @@ mod tests {
         });
         visual.simulate_click(first_bounds.center(), Modifiers::default());
         assert_eq!(
-            view.read_with(visual, |view, _| view.selected.clone()),
+            view.read_with(&visual, |view, _| view.selected.clone()),
             Some(directory.join("first.txt"))
         );
         visual.simulate_keystrokes("down");
         assert_eq!(
-            view.read_with(visual, |view, _| view.selected.clone()),
+            view.read_with(&visual, |view, _| view.selected.clone()),
             Some(directory.join("second.txt"))
         );
         visual.simulate_keystrokes("up shift-down");
         assert_eq!(
-            view.read_with(visual, |view, _| view.selected_many.len()),
+            view.read_with(&visual, |view, _| view.selected_many.len()),
             2
         );
         visual.simulate_keystrokes("shift-up");
         assert_eq!(
-            view.read_with(visual, |view, _| view.selected_many.len()),
+            view.read_with(&visual, |view, _| view.selected_many.len()),
             1
         );
         visual.simulate_mouse_down(
@@ -4800,24 +4800,24 @@ mod tests {
             Modifiers::default(),
         );
         assert_eq!(
-            view.read_with(visual, |view, _| view.selected.clone()),
+            view.read_with(&visual, |view, _| view.selected.clone()),
             Some(directory.join("second.txt"))
         );
-        assert!(view.read_with(visual, |view, _| view.menu.is_some()));
+        assert!(view.read_with(&visual, |view, _| view.menu.is_some()));
         visual.simulate_keystrokes("escape");
         let start = first_bounds.origin - point(px(2.), px(2.));
         let end = second_bounds.bottom_right() + point(px(1.), px(1.));
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
         assert_eq!(
-            view.read_with(visual, |view, _| view.selected_many.len()),
+            view.read_with(&visual, |view, _| view.selected_many.len()),
             2
         );
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        assert!(view.read_with(visual, |view, _| view.marquee.is_none()));
+        assert!(view.read_with(&visual, |view, _| view.marquee.is_none()));
         visual.simulate_keystrokes("super-a");
         assert_eq!(
-            view.read_with(visual, |view, _| view.selected_many.len()),
+            view.read_with(&visual, |view, _| view.selected_many.len()),
             2
         );
         for shortcut in ["super-o", "super-down"] {
@@ -4832,7 +4832,7 @@ mod tests {
         assert!(
             matches!(received_work.try_recv(), Ok(Work::Inspect { paths, .. }) if paths.len() == 2)
         );
-        view.update(visual, |view, _| view.busy = false);
+        view.update(&mut visual, |view, _| view.busy = false);
         visual.simulate_keystrokes("super-y");
         assert!(
             matches!(
@@ -4857,24 +4857,24 @@ mod tests {
         );
         visual.simulate_keystrokes("super-a");
         assert_eq!(
-            view.read_with(visual, |view, _| view.selected_many.len()),
+            view.read_with(&visual, |view, _| view.selected_many.len()),
             2
         );
-        view.update(visual, |view, _| view.busy = false);
+        view.update(&mut visual, |view, _| view.busy = false);
         visual.simulate_keystrokes("super-backspace");
         assert!(matches!(received_work.try_recv(), Ok(Work::Trash(paths)) if paths.len() == 2));
-        view.update(visual, |view, _| view.busy = false);
+        view.update(&mut visual, |view, _| view.busy = false);
         visual.simulate_keystrokes("super-shift-n");
-        assert!(view.read_with(visual, |view, _| view.new_entry.is_some()));
-        let mut editor = open_editor(&view, visual);
-        let input = view.read_with(visual, |view, _| view.input.clone());
+        assert!(view.read_with(&visual, |view, _| view.new_entry.is_some()));
+        let mut editor = open_editor(&view, &visual);
+        let input = view.read_with(&visual, |view, _| view.input.clone());
         editor.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.replace_and_mark_text_in_range(None, "资料", None, window, cx)
             });
         });
         editor.simulate_keystrokes("enter");
-        assert!(view.read_with(visual, |view, _| view.new_entry.is_some()));
+        assert!(view.read_with(&visual, |view, _| view.new_entry.is_some()));
         assert!(
             received_work.try_recv().is_err(),
             "IME confirmation must not create a folder"

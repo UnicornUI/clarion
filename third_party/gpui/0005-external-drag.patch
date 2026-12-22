@@ -1,6 +1,6 @@
-From 85d6ad7c4bc925c13e34f642cf23c015f206b7c1 Mon Sep 17 00:00:00 2001
+From 90c4ea081d539df6633ca6e30287eb1f562eb6ab Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
-Date: Wed, 9 Dec 2026 22:55:16 +0800
+Date: Tue, 22 Dec 2026 17:37:52 +0800
 Subject: [PATCH] feat(window): expose native file drag start
 
 Make the existing platform hooks public via Window::can_start_external_drag
@@ -8,12 +8,15 @@ and Window::start_external_drag. A view that owns a drag gesture (rather than
 letting on_drag promote it when the pointer leaves) can hand the file list to
 the platform directly. The source window receives FileDropEvent::Ended when
 the session finishes.
+---
+ crates/gpui/src/window.rs | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 80d8add..400dd40 100644
+index 9cad2fa..519bbaa 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -3402,6 +3402,24 @@ impl Window {
+@@ -3377,6 +3377,24 @@ impl Window {
          self.platform_window.start_window_move()
      }
  
@@ -35,6 +38,9 @@ index 80d8add..400dd40 100644
 +        self.platform_window.start_external_drag(payload)
 +    }
 +
-     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
+     /// Sets the width of invisible client-side decorations.
      pub fn set_client_inset(&mut self, inset: Pixels) {
          self.client_inset = Some(inset);
+-- 
+2.56.1
+

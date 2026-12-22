@@ -4,7 +4,7 @@ Clarion does **not** vendor GPUI and does **not** depend on a long-lived fork.
 The build uses upstream [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
 at a pinned revision plus the small patch set in `third_party/gpui/`.
 
-- Upstream rev: `a56be14bf9e66e598f2f78c1d5f3ba053f69e65f` (main, 2026-12-17; crates.io latest release is still v0.3.0)
+- Upstream rev: `6aa42c98805f7eddafad72376316d0c75cbb0975` (main, 2026-12-22; crates.io latest release is still v0.3.0)
 - Branch/patch base record: `third_party/gpui/BASE`
 - Patch files: `third_party/gpui/*.patch`
 - Prepared checkout: `.gpui-src/` (gitignored, produced by the script)
@@ -68,6 +68,18 @@ Repeat for each branch. The fork's `main` must stay identical to upstream. Keep
 PR branches rebased; do not develop on the fork as a downstream.
 
 ## Recent upstream changes
+
+The 2026-12-22 sync (`6aa42c98`, 85 commits since `a56be14b`) constructs `App`
+at launch and scopes application access through context traits, replaces the
+cached-entity architecture with frame records, unifies element interactivity
+listeners, and adds angle constructors for rotations. `0002-text-rotation.patch`
+was rebased onto the new glyph painter and now also sets the transformation on
+`SubpixelSprite`; `0007-file-drop-ended.patch` uses the unified
+`mouse_listeners` list; `0001`/`0003`/`0004`/`0005` only needed context updates.
+GPUI no longer routes Zed's service stack, so `gpui_http_client` dropped
+`zed-async-tar`/`xattr`; that removed the reason for the `libc 0.2.189` pin and
+the lock moved to `libc 0.2.191` (required by `parking_lot_core 0.10`). The
+deprecated `Window::show_character_palette` is now called only on macOS.
 
 The 2026-12-17 sync (`a56be14b`) made `ParsedSvg::intrinsic_size` public and
 adjusted SVG atlas geometry limits, but the public `SvgRenderer`/`img()` paths

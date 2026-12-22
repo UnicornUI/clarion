@@ -2414,7 +2414,7 @@ mod tests {
         });
         visual
             .cx
-            .background_executor
+            .background_executor()
             .advance_clock(std::time::Duration::from_millis(400));
         visual.run_until_parked();
         host.read_with(cx, |host, _| {

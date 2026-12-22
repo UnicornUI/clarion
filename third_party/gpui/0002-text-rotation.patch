@@ -1,17 +1,20 @@
-From dea754c5ff41356baa3d414f08e299b56886a591 Mon Sep 17 00:00:00 2001
+From ff767f186f8a1641e70a8b341bff9c802701537b Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
-Date: Wed, 9 Dec 2026 22:55:15 +0800
+Date: Tue, 22 Dec 2026 17:35:56 +0800
 Subject: [PATCH] feat: support glyph-only text rotation
 
 Add Window::with_text_rotation, which rotates glyphs at paint time while the
 element's layout and hitbox stay axis aligned. This is useful for labels that
 follow a curve, such as the cards in a radial fan or a rotating dial.
+---
+ crates/gpui/src/window.rs | 37 +++++++++++++++++++++++++++++++++++--
+ 1 file changed, 35 insertions(+), 2 deletions(-)
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index d76123f..f448d24 100644
+index 396034c..94f6c6c 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -1708,6 +1708,8 @@ pub struct Window {
+@@ -1288,6 +1288,8 @@ pub struct Window {
      pub(crate) root: Option<AnyView>,
      pub(crate) element_id_stack: ElementIdStack,
      text_style_stack: Vec<TextStyleRefinement>,
@@ -20,7 +23,7 @@ index d76123f..f448d24 100644
      rendered_entity_stack: Vec<EntityId>,
      element_offset_stack: Vec<Point<Pixels>>,
      element_opacity: f32,
-@@ -2774,6 +2776,7 @@ impl Window {
+@@ -2464,6 +2466,7 @@ impl Window {
              root: None,
              element_id_stack: ElementIdStack::default(),
              text_style_stack: Vec::new(),
@@ -28,11 +31,10 @@ index d76123f..f448d24 100644
              rendered_entity_stack: Vec::new(),
              element_offset_stack: Vec::new(),
              content_mask_stack: Vec::new(),
-@@ -4975,6 +4978,25 @@ impl Window {
-         );
+@@ -4705,6 +4708,24 @@ impl Window {
+         }
      }
  
-+
 +    /// Rotate text painted by `f` around `center` by `angle` radians.
 +    ///
 +    /// This rotates glyphs at paint time while the element's layout and hitbox
@@ -54,7 +56,7 @@ index d76123f..f448d24 100644
      /// Push a text style onto the stack, and call a function with that style active.
      /// Use [`Window::text_style`] to get the current, combined text style. This method
      /// should only be called as part of element drawing.
-@@ -6057,6 +6057,18 @@ impl Window {
+@@ -5552,6 +5573,18 @@ impl Window {
          glyph_id: GlyphId,
      ) -> Result<()> {
          let scale_factor = self.scale_factor;
@@ -73,21 +75,24 @@ index d76123f..f448d24 100644
          let glyph_origin = origin.scale(scale_factor);
  
          let quantized_origin = Point::new(
-@@ -5824,7 +5858,7 @@ impl Window {
+@@ -5591,7 +5624,7 @@ impl Window {
                      content_mask: state.content_mask,
                      color: state.color,
                      tile,
 -                    transformation: TransformationMatrix::unit(),
-+                transformation,
++                    transformation,
                  });
              } else {
-                 self.next_frame.scene.insert_primitive(MonochromeSprite {
-@@ -5834,7 +5868,7 @@ impl Window {
+                 self.rendered_frame.insert_primitive(MonochromeSprite {
+@@ -5601,7 +5634,7 @@ impl Window {
                      content_mask: state.content_mask,
                      color: state.color,
                      tile,
 -                    transformation: TransformationMatrix::unit(),
-+                transformation,
++                    transformation,
                  });
              }
          }
+-- 
+2.56.1
+

@@ -1,19 +1,22 @@
-From ebd9d2ae1051feb48e0d69cd1f304237b0c55547 Mon Sep 17 00:00:00 2001
+From ca702df8d8002db996ede5321175a6d74ba8bad7 Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
-Date: Wed, 9 Dec 2026 22:55:15 +0800
+Date: Tue, 22 Dec 2026 17:37:22 +0800
 Subject: [PATCH] feat(window): let WindowHandle dispatch platform events
 
 Forward a synthetic PlatformInput into a window without borrowing its root
 view. Callers use this to forward drag/pointer events between cooperating
 surfaces, where updating the root view first would conflict with an active
 update.
+---
+ crates/gpui/src/window.rs | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index f448d24..80d8add 100644
+index 94f6c6c..9cad2fa 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -8609,6 +8609,17 @@ impl<V: 'static + Render> WindowHandle<V> {
-         })?
+@@ -8470,6 +8470,17 @@ impl<V: 'static + Render> WindowHandle<V> {
+         cx.read_window(self, |root_view, cx| read_with(root_view.read(cx), cx))
      }
  
 +    /// Dispatches a platform event to this window without updating its root
@@ -27,6 +30,9 @@ index f448d24..80d8add 100644
 +        })
 +    }
 +
-     /// Read the root view out of this window.
+     /// Gets the window's root entity without starting an update.
      ///
-     /// This will fail if the window is closed or if the root view's type does not match `V`.
+     /// Returns an error if the window is closed, is already being updated,
+-- 
+2.56.1
+

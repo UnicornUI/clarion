@@ -1,19 +1,22 @@
-From b3d47c99a52e597708cdccb2f5a1fd97d3759142 Mon Sep 17 00:00:00 2001
+From 9cbc5eab15807b70a1f951c5846ce3e558203edd Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
-Date: Wed, 9 Dec 2026 22:55:16 +0800
+Date: Tue, 22 Dec 2026 17:38:28 +0800
 Subject: [PATCH] feat(elements): add on_file_drop_ended
 
 FileDropEvent::Ended is delivered to the window that started a native drag
 session. Expose it as an element listener, mirroring on_file_drop_exit, so a
 drag source learns its outbound drag finished even when the drop landed in
 another application.
+---
+ crates/gpui/src/elements/interactivity.rs | 31 +++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
 
 diff --git a/crates/gpui/src/elements/interactivity.rs b/crates/gpui/src/elements/interactivity.rs
-index 0000000..0000000 100644
+index c138b76..6d0d88c 100644
 --- a/crates/gpui/src/elements/interactivity.rs
 +++ b/crates/gpui/src/elements/interactivity.rs
-@@ -326,6 +326,26 @@ impl Interactivity {
-             }));
+@@ -365,6 +365,28 @@ impl Interactivity {
+             ));
      }
  
 +    /// Bind the given callback to [`FileDropEvent::Ended`], which the platform
@@ -28,18 +31,20 @@ index 0000000..0000000 100644
 +        &mut self,
 +        listener: impl Fn(&FileDropEvent, &mut Window, &mut App) + 'static,
 +    ) {
-+        self.file_drop_exit_listeners
-+            .push(Box::new(move |event, phase, _hitbox, window, cx| {
-+                if phase == DispatchPhase::Bubble && matches!(event, FileDropEvent::Ended) {
-+                    (listener)(event, window, cx);
-+                }
-+            }));
++        self.mouse_listeners
++            .push(ElementMouseListener::new::<FileDropEvent>(
++                move |event, phase, _hitbox, window, cx| {
++                    if phase == DispatchPhase::Bubble && matches!(event, FileDropEvent::Ended) {
++                        (listener)(event, window, cx);
++                    }
++                },
++            ));
 +    }
 +
      /// Bind the given callback to the mouse drag event of the given type. Note that this
      /// will be called for all move events, inside or outside of this element, as long as the
      /// drag was started with this element under the mouse. Useful for implementing draggable
-@@ -1043,6 +1063,15 @@ pub trait InteractiveElement: Sized {
+@@ -1098,6 +1120,15 @@ pub trait InteractiveElement: Sized {
          self
      }
  
@@ -55,3 +60,6 @@ index 0000000..0000000 100644
      /// Bind the given callback to the mouse drag event of the given type. Note that this
      /// will be called for all move events, inside or outside of this element, as long as the
      /// drag was started with this element under the mouse. Useful for implementing draggable
+-- 
+2.56.1
+

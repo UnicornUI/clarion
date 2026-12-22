@@ -32,7 +32,7 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 
 - 固定 upstream `zed-industries/gpui` 的 rev 记在 `third_party/gpui/BASE`
-  （当前 `a56be14bf9e66e598f2f78c1d5f3ba053f69e65f`，上游 main；crates.io 最新发布仍是 v0.3.0）。
+  （当前 `6aa42c98805f7eddafad72376316d0c75cbb0975`，上游 main，2026-12-22；crates.io 最新发布仍是 v0.3.0）。
 - 未合并到上游的改动以 `third_party/gpui/*.patch` 保存；`python3 scripts/prepare-gpui.py`
   把 upstream 快照（下载或 `--source`）解到 gitignored 的 `.gpui-src/` 并应用补丁。
   workspace 的 `gpui` / `gpui_platform` 是到 `.gpui-src` 的 path 依赖，所以**首次
@@ -411,10 +411,11 @@ landing tail（`landing_ms`）内从右侧 40px 滑入，与 incoming 窗口落�
 
 ## 依赖注意事项
 
-- `Cargo.lock` 把 `libc` 钉在 `0.2.189`：`libc >= 0.2.190` 移除了 Linux 的
-  `ENOATTR` 别名，而 `xattr 0.2.3`（`gpui` → `gpui_http_client` → `zed-async-tar`
-  的强制依赖，用于下载解包）仍在引用它，升级会导致整个 workspace 编译失败。
-  等 `zed-async-tar` 升级 `xattr` 后可解除。
+- `Cargo.lock` 的 `libc` 不再钉在 `0.2.189`：2026-12-22 的 GPUI 同步后，
+  `gpui_http_client` 已移除 `zed-async-tar`/`xattr`（旧钉版的原因），而新的
+  `parking_lot_core 0.10` 要求 `libc ^0.2.191`，锁现在跟随 `0.2.191`。
+  如果将来重新引入 `xattr 0.2.x`，需要再次评估 `libc >= 0.2.190` 移除 `ENOATTR`
+  导致的编译失败。
 - vendored Smithay 的 winit 后端已按上游适配 `winit 0.31.0-beta.4`（`WindowEvent`
   删除 `DragMoved`、若干枚举变 non-exhaustive）。同类依赖升级失败时，先查上游
   Smithay 对应改动并照搬，保持 fork diff 最小。

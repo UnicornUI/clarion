@@ -8646,7 +8646,7 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("index.theme"), "[Icon Theme]\n").unwrap();
         }
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment.clone(),
@@ -8661,7 +8661,7 @@ mod tests {
             .expect("the light appearance card paints");
         visual.simulate_click(light.center(), Modifiers::default());
         visual.run_until_parked();
-        app.read_with(visual, |app, _| assert_eq!(app.prefs.theme, "light"));
+        app.read_with(&visual, |app, _| assert_eq!(app.prefs.theme, "light"));
         assert_eq!(
             read_gtk_setting(&environment, "gtk-theme-name").as_deref(),
             Some("MacTahoe-Light")
@@ -8701,7 +8701,7 @@ mod tests {
         )
         .unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -8713,7 +8713,7 @@ mod tests {
         visual.run_until_parked();
         assert!(visual.debug_bounds("wallpaper-history-0").is_some());
         assert!(visual.debug_bounds("wallpaper-change").is_some());
-        app.read_with(visual, |app, _| {
+        app.read_with(&visual, |app, _| {
             assert!(app.wallpaper_thumbs.contains_key(&current));
         });
     }
@@ -8722,7 +8722,7 @@ mod tests {
     fn custom_accent_picker_commits_an_opaque_theme_color(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -8732,7 +8732,7 @@ mod tests {
             app
         });
         visual.run_until_parked();
-        let before = app.read_with(visual, |app, _| app.prefs.accent.clone());
+        let before = app.read_with(&visual, |app, _| app.prefs.accent.clone());
         let button = visual
             .debug_bounds("accent-custom")
             .expect("the accent row ends with a custom colour button");
@@ -8752,7 +8752,7 @@ mod tests {
         let done = visual.debug_bounds("color-done").unwrap();
         visual.simulate_click(done.center(), Modifiers::default());
         visual.run_until_parked();
-        app.read_with(visual, |app, _| {
+        app.read_with(&visual, |app, _| {
             assert!(app.color_picker.is_none());
             assert_ne!(app.prefs.accent, before);
             assert_eq!(app.prefs.accent.len(), 7);
@@ -8764,7 +8764,7 @@ mod tests {
     fn power_page_renders_idle_controls(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -8785,7 +8785,7 @@ mod tests {
                 "the power page paints {id}"
             );
         }
-        app.read_with(visual, |app, _| {
+        app.read_with(&visual, |app, _| {
             assert!(app.text_inputs.contains_key(&TextKey::IdleLockCommand));
         });
     }
@@ -8794,7 +8794,7 @@ mod tests {
     fn preset_editor_adds_a_visual_preset(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -8804,7 +8804,7 @@ mod tests {
             app
         });
         visual.run_until_parked();
-        let before = app.read_with(visual, |app, _| {
+        let before = app.read_with(&visual, |app, _| {
             parse_preset_sizes(&app.commons_draft.preset_column_widths)
                 .unwrap()
                 .len()
@@ -8814,7 +8814,7 @@ mod tests {
             .expect("the preset editor paints its add button");
         visual.simulate_click(add.center(), Modifiers::default());
         visual.run_until_parked();
-        let after = app.read_with(visual, |app, _| {
+        let after = app.read_with(&visual, |app, _| {
             parse_preset_sizes(&app.commons_draft.preset_column_widths)
                 .unwrap()
                 .len()
@@ -8830,7 +8830,7 @@ mod tests {
     fn color_picker_edits_a_swatch_without_text_input(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -8850,13 +8850,13 @@ mod tests {
         let sv = visual.debug_bounds("color-sv").unwrap();
         visual.simulate_click(sv.center(), Modifiers::default());
         visual.run_until_parked();
-        app.read_with(visual, |app, _| {
+        app.read_with(&visual, |app, _| {
             assert!(app.color_picker.is_some());
         });
         let done = visual.debug_bounds("color-done").unwrap();
         visual.simulate_click(done.center(), Modifiers::default());
         visual.run_until_parked();
-        app.read_with(visual, |app, _| {
+        app.read_with(&visual, |app, _| {
             assert!(app.color_picker.is_none());
             assert_ne!(
                 app.commons_draft.border_active_color,
@@ -8869,7 +8869,7 @@ mod tests {
     fn decoration_sections_preview_and_gradient_stay_in_sync(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -8891,7 +8891,7 @@ mod tests {
                 "the window style page paints {id}"
             );
         }
-        app.update(visual, |app, cx| {
+        app.update(&mut visual, |app, cx| {
             app.commons_draft.border_gradient_enabled = false;
             cx.notify();
         });
@@ -8900,7 +8900,7 @@ mod tests {
             visual.debug_bounds("dial-fx-gradient-angle").is_none(),
             "gradient controls stay collapsed while the active gradient is off"
         );
-        app.update(visual, |app, cx| {
+        app.update(&mut visual, |app, cx| {
             app.commons_draft.border_gradient_enabled = true;
             cx.notify();
         });
@@ -8915,7 +8915,7 @@ mod tests {
     ) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -8938,7 +8938,7 @@ mod tests {
         let toggle_before = visual
             .debug_bounds("fx-border")
             .expect("the border controls start below the preview");
-        app.update(visual, |app, cx| {
+        app.update(&mut visual, |app, cx| {
             app.detail_scroll.set_offset(point(px(0.), px(-48.)));
             cx.notify();
         });
@@ -8960,7 +8960,7 @@ mod tests {
         visual.simulate_mouse_move(help.center(), None, Modifiers::default());
         visual.run_until_parked();
         assert!(visual.debug_bounds("help-tooltip").is_some());
-        app.read_with(visual, |app, _| {
+        app.read_with(&visual, |app, _| {
             assert_eq!(
                 app.help_hover.map(|(id, _, _)| id),
                 Some("help-window-preview")
@@ -8975,7 +8975,7 @@ mod tests {
     fn gradient_dials_edit_angle_and_rotation(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -8993,7 +8993,7 @@ mod tests {
         visual.simulate_mouse_down(dial.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(dial.center(), MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
-        app.read_with(visual, |app, _| {
+        app.read_with(&visual, |app, _| {
             assert_eq!(app.commons_draft.border_gradient_angle, 0.);
         });
     }
@@ -9002,7 +9002,7 @@ mod tests {
     fn dock_size_segment_updates_the_preference_model(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment,
@@ -9058,7 +9058,7 @@ mod tests {
             stream.write_all(b"ok\n").unwrap();
             line
         });
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(cx, environment, ShellBridge::at(socket));
             app.select(Pane::Dock, cx);
             app
@@ -9097,7 +9097,7 @@ mod tests {
     fn traffic_light_close_is_a_live_button(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (_app, visual) = cx.add_window_view(|_window, cx| {
+        let (_app, mut visual) = cx.add_window_view(|_window, cx| {
             SettingsApp::with_environment(
                 cx,
                 environment,
@@ -9121,7 +9121,7 @@ mod tests {
     fn sidebar_search_selects_the_first_matching_pane(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             SettingsApp::with_environment(
                 cx,
                 environment,
@@ -9195,7 +9195,7 @@ mod tests {
             ),
             (Pane::Displays, vec!["display-refresh"]),
         ] {
-            let (_app, visual) = cx.add_window_view(|_window, cx| {
+            let (_app, mut visual) = cx.add_window_view(|_window, cx| {
                 let mut app = SettingsApp::with_environment(
                     cx,
                     environment.clone(),
@@ -9218,7 +9218,7 @@ mod tests {
     fn edit_chooser_title_buttons_share_the_corner_diagonals(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let environment = environment(root.path());
-        let (app, visual) = cx.add_window_view(|_window, cx| {
+        let (app, mut visual) = cx.add_window_view(|_window, cx| {
             let mut app = SettingsApp::with_environment(
                 cx,
                 environment.clone(),

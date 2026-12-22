@@ -66,12 +66,12 @@
   | patch | 上游是否已有 | 备注 |
   | --- | --- | --- |
   | `0001-glass-region.patch` | 否 | Wayland 磨砂区域独立于 input region |
-  | `0002-text-rotation.patch` | 否 | 字形旋转，布局/hitbox 保持轴对齐 |
+  | `0002-text-rotation.patch` | 否 | 字形旋转，布局/hitbox 保持轴对齐；同时覆盖 `SubpixelSprite` |
   | `0003-open-window-sync.patch` | 否（仍为 `pub(crate)`） | 同步创建窗口 |
   | `0004-window-handle-dispatch.patch` | 否 | WindowHandle 转发合成输入 |
-  | `0005-external-drag.patch` | 否（平台 hook 仍是私有） | 暴露原生文件拖拽启动 |
+  | `0005-external-drag.patch` | 否（`PlatformWindow` hook 已公开，`Window` 包装仍缺） | 暴露原生文件拖拽启动 |
   | `0006-external-paths-new.patch` | 否 | `ExternalPaths::new` |
-  | `0007-file-drop-ended.patch` | 否 | `on_file_drop_ended` |
+  | `0007-file-drop-ended.patch` | 否（监听器已统一到 `mouse_listeners`） | `on_file_drop_ended` |
   | `0008-cap-dispatcher-workers.patch` | 否 | 后台 worker 上限 8 |
 
   这张表是**本次升级时**的状态，不是永久结论；下次升级必须重新核对。
@@ -224,3 +224,63 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 - `dock_image` 桶缓存已确认保留（上游按绘制尺寸缓存，Dock 放大每帧变尺寸）；
   `icons::image` 已删除，trash 走 `dock_image`。`icons::artwork` 与 `file_icons`
   预览缓存的重复编码仍待下一次 profile 决定。
+
+## 2026-12-22 同步（`a56be14b` → `6aa42c98`）
+
+- 旧 rev `a56be14b…`；新 rev `6aa42c98805f7eddafad72376316d0c75cbb0975`（上游 main，
+  2026-12-22，85 个提交）。tarball sha256 为
+  `a0a3ab1719648d89533f41c295127b88174e1804e1829747d4729a7a56f74e3c`；`flake.nix`
+  使用同一份 SRI `sha256-oKOrFxlkjYlTP0HClRJ7iBdOGAThgpdH1HKaelb3Tjw=`。
+- 8 个补丁全部重新核对并 rebase，`python3 scripts/prepare-gpui.py --force` 可干净
+  apply；`BASE`、`flake.nix`、`AGENTS.md`、`docs/gpui-fork.md` 已同步。
+- `Cargo.lock`：GPUI 升级到 `parking_lot 0.13` / `parking_lot_core 0.10`（要求
+  `libc ^0.2.191`），同时上游移除 Zed 服务栈后 `gpui_http_client` 不再依赖
+  `zed-async-tar`/`xattr`，旧的 `libc 0.2.189` 钉版原因消失，锁升到
+  `libc 0.2.191`（新增 `lock_api 0.5`、`blocking`、`hashlink` 等）。
+- Shell/Settings 的测试适配新 API：`add_window_view` 返回 owned
+  `VisualTestContext`，Entity/WindowHandle 的 `read_with`/`update` 需要 `&`/`&mut`，
+  `background_executor` 变为方法且 `advance_clock` 走
+  `TestBackgroundExecutorExt`；`show_character_palette` 按上游 deprecation 只在
+  macOS 调用。
+
+### 三问结论
+
+**Q1：上游实现是否更优？**
+
+- `App` 在启动时构造、通过 context trait 限定访问（#920）：Clarion 的调用点本来就在
+  `Context`/`AppContext` 路径上，不需要迁移；只是测试辅助类型不能再当作 `App` 直接
+  传参。
+- frame records（#648）、`Interactivity` 字段按需分配（#798）、listener 统一
+  （#810）都是 GPUI 内部结构；Clarion 通过公开 listener 使用，没有重复实现需要删。
+- 角度构造器与 `percentage` 弃用（#846）：Clarion 没有使用 GPUI 的 `percentage`
+  旋转（只有同名的本地百分比格式化函数），无需迁移。
+- 文本绘制的 `SubpixelSprite` 现在也接受 `transformation`，`0002` 补丁已覆盖；
+  没有新的公开 API 可以替代我们的补丁。
+- 结论：**没有必须采用的新高优实现**；升级收益是内部修复与更清晰的 context 边界。
+
+**Q2：是否用了 GPUI 统一路径？**
+
+- 继续使用 `App::svg_renderer()`、`image` feature 与 `SvgRenderer`，没有第二套
+  SVG/图片解码器；缓存分层不变。
+- 8 个补丁仍全部需要，且都是通用能力：glass region、glyph rotation、同步建窗、
+  WindowHandle 事件转发、原生文件拖拽启动、`ExternalPaths::new`、
+  `on_file_drop_ended`、worker 上限。本次按上游重组更新了 `0002`（SubpixelSprite）、
+  `0007`（`mouse_listeners`）、`0001`/`0003`/`0004`/`0005`（上下文/API 位置）。
+- `show_character_palette` 只在 macOS 调用，符合上游的 deprecation 说明。
+
+**Q3：旧缓存是否仍必要？**
+
+- 上游仍按绘制尺寸缓存 SVG raster/atlas，`dock_image` 的 8px 桶仍然必要（Dock
+  放大时尺寸连续变化）；`icons::artwork`、`file_icons` 的裁切/圆角/旋转、
+  `view::image_cache` 的 snapshot 生命周期都没有上游替代。
+- 没有新增重复缓存；结论与上次一致（保留，长期优化项不变）。
+
+### 门禁
+
+- `cargo check --locked --offline --workspace`：通过，无新增警告。
+- `cargo test --locked --offline --workspace`：**2636 passed / 0 failed / 202 ignored**
+  （`clarion` lib 1299/198、`clarion-shell` 534/2、`clarion-settings` 25、
+  `clarion-settings-core` 124/1）。
+- `cargo build --locked --offline --release -p clarion-shell -p clarion-settings`：通过。
+- 未安装/未重启 Shell；实际 UI 冒烟（顶栏、Dock 放大/文件夹、Spotlight 壁纸/照片、
+  设置图标、主题切换、内存峰值）需要安装后由人工完成。

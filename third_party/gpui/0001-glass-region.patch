@@ -1,6 +1,6 @@
-From 3efff3fc87bfb4ae53902f9c6ef73644ae9181a2 Mon Sep 17 00:00:00 2001
+From 8c21838363bb911f1e9455eb607ddb535c512b3a Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
-Date: Wed, 9 Dec 2026 22:55:16 +0800
+Date: Tue, 22 Dec 2026 17:35:07 +0800
 Subject: [PATCH] feat(wayland): add an independent glass/frost region
 
 Allow a client to name the surface-local rectangles the compositor should
@@ -10,27 +10,32 @@ detached controls clickable without smearing the backdrop behind them.
 The region defaults to the existing rounded window shape, so current callers
 are unchanged. Implemented for the Wayland backend; other platforms keep the
 no-op default.
+---
+ crates/gpui/src/platform.rs                   |  4 +++
+ crates/gpui/src/window.rs                     |  9 ++++++
+ .../src/linux/wayland/window.rs               | 28 +++++++++++++++++--
+ 3 files changed, 38 insertions(+), 3 deletions(-)
 
 diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
-index 9b4db30..c15c29f 100644
+index 3c5796d..1020bf8 100644
 --- a/crates/gpui/src/platform.rs
 +++ b/crates/gpui/src/platform.rs
-@@ -1392,6 +1392,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
-     #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
-     fn set_exclusive_edge(&self, _edge: layer_shell::Anchor) {}
+@@ -1551,6 +1551,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn set_client_inset(&self, _inset: Pixels) {}
+     fn set_app_id(&mut self, _app_id: &str) {}
      fn set_input_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
 +    /// Surface-local rectangles the compositor should frost. `None` falls
 +    /// back to the whole rounded window, keeping callers that only set the
 +    /// input region unchanged.
 +    fn set_glass_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
-     fn window_decorations(&self) -> Decorations {
-         Decorations::Server
-     }
+ 
+     /// The regions of this window currently obscured or reserved by the
+     /// system. Zero on platforms without such regions.
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 2309ce8..d76123f 100644
+index 69b7c86..396034c 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -2862,6 +2862,15 @@ impl Window {
+@@ -2836,6 +2836,15 @@ impl Window {
          self.platform_window.set_input_region(region);
      }
  
@@ -46,15 +51,11 @@ index 2309ce8..d76123f 100644
      /// Returns the [`WindowBounds`] to use when reopening this window.
      ///
      /// The bounds use the same terms as [`Self::bounds`]. On Windows, maximized
-     /// and fullscreen windows report their restore frame in the logical pixels
-     /// of the display they restore to. On macOS, a zoomed window reports its
-     /// current frame as [`WindowBounds::Windowed`].
-     pub fn window_bounds(&self) -> WindowBounds {
 diff --git a/crates/gpui_platform_linux/src/linux/wayland/window.rs b/crates/gpui_platform_linux/src/linux/wayland/window.rs
-index afa1465..70ce3d7 100644
+index b1522e0..1cdbe18 100644
 --- a/crates/gpui_platform_linux/src/linux/wayland/window.rs
 +++ b/crates/gpui_platform_linux/src/linux/wayland/window.rs
-@@ -124,6 +124,8 @@ pub(super) struct WaylandWindowState {
+@@ -125,6 +125,8 @@ pub(super) struct WaylandWindowState {
      input_handler: Option<PlatformInputHandler>,
      decorations: WindowDecorations,
      background_appearance: WindowBackgroundAppearance,
@@ -63,7 +64,7 @@ index afa1465..70ce3d7 100644
      fullscreen: bool,
      maximized: bool,
      /// `Hidden` while the `xdg_toplevel` `suspended` state (xdg-shell v6) is set.
-@@ -668,6 +670,7 @@ impl WaylandWindowState {
+@@ -681,6 +683,7 @@ impl WaylandWindowState {
              input_handler: None,
              decorations: WindowDecorations::Client,
              background_appearance: WindowBackgroundAppearance::Opaque,
@@ -71,7 +72,7 @@ index afa1465..70ce3d7 100644
              fullscreen: false,
              maximized: false,
              visibility: WindowVisibility::Visible,
-@@ -2243,6 +2246,13 @@ impl PlatformWindow for WaylandWindow {
+@@ -2195,6 +2198,13 @@ impl PlatformWindow for WaylandWindow {
          state.surface.commit();
      }
  
@@ -85,7 +86,7 @@ index afa1465..70ce3d7 100644
      fn window_decorations(&self) -> Decorations {
          let state = self.borrow();
          match state.decorations {
-@@ -2494,9 +2504,21 @@ fn update_window(mut state: RefMut<WaylandWindowState>) {
+@@ -2446,9 +2456,21 @@ fn update_window(mut state: RefMut<WaylandWindowState>) {
                  state.background_effects = Some(background_effects);
              }
  
@@ -110,3 +111,6 @@ index afa1465..70ce3d7 100644
  
              state
                  .background_effects
+-- 
+2.56.1
+

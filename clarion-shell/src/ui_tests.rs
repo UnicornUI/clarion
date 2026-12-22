@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use gpui::TestBackgroundExecutorExt;
 use gpui::{
     point, px, size, Entity, EntityInputHandler, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, WindowHandle,
@@ -19,7 +20,7 @@ use clarion_launcher::session::Mode;
 fn settle_exit(visual: &mut VisualTestContext) {
     visual
         .cx
-        .background_executor
+        .background_executor()
         .advance_clock(std::time::Duration::from_millis(400));
     visual.run_until_parked();
 }
@@ -1756,7 +1757,7 @@ fn the_launcher_command_opens_the_presentation_the_preferences_select(cx: &mut T
         host.read_with(cx, |host, _| (host.panel.clone(), host.panel_exit)),
         (Some(Panel::Spotlight), true)
     );
-    cx.background_executor
+    cx.background_executor()
         .advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked();
     assert_eq!(host.read_with(cx, |host, _| host.panel.clone()), None);
