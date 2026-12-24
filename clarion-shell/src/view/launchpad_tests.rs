@@ -55,7 +55,7 @@ fn searching_a_window_title_does_not_push_the_grid_down(cx: &mut TestAppContext)
         );
 
     visual.simulate_input("Alpha");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let first = visual
         .debug_bounds("launchpad-app-alpha.desktop")
@@ -277,7 +277,7 @@ fn a_partial_page_keeps_the_full_page_pitch(cx: &mut TestAppContext) {
         .debug_bounds(leaked(format!("launchpad-page-{}", pages - 1)))
         .expect("the last page dot is painted");
     visual.simulate_click(last_dot.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_slide(&mut visual, &view);
 
     let start = (pages - 1) * per_page;
@@ -355,7 +355,7 @@ fn a_short_last_page_keeps_the_dots_at_their_fixed_place(cx: &mut TestAppContext
         .debug_bounds(leaked(format!("launchpad-page-{}", pages - 1)))
         .expect("the last page dot is painted");
     visual.simulate_click(last_dot.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_slide(&mut visual, &view);
 
     let start = (pages - 1) * per_page;
@@ -500,7 +500,7 @@ fn settle_slide(visual: &mut VisualTestContext, view: &gpui::Entity<super::Shell
             cx.notify();
         });
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 }
 
 #[gpui::test]
@@ -541,7 +541,7 @@ fn a_page_step_slides_the_pages_past_each_other(cx: &mut TestAppContext) {
             cx.notify();
         })
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let first_page = leaked(format!("launchpad-app-{}", order[0]));
     let second_page = leaked(format!("launchpad-app-{}", order[per_page]));
     assert!(
@@ -617,7 +617,7 @@ fn the_launchpad_pages_a_wide_grid_with_arrows_and_dots(cx: &mut TestAppContext)
 
     let next = visual.debug_bounds("launchpad-next").unwrap();
     visual.simulate_click(next.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_slide(&mut visual, &view);
     assert!(
         visual
@@ -634,7 +634,7 @@ fn the_launchpad_pages_a_wide_grid_with_arrows_and_dots(cx: &mut TestAppContext)
         .debug_bounds(leaked(format!("launchpad-page-{}", pages - 1)))
         .unwrap();
     visual.simulate_click(last.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_slide(&mut visual, &view);
     let last_page_first = leaked(format!(
         "launchpad-app-{}",

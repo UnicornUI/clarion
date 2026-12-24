@@ -4,7 +4,7 @@ Clarion does **not** vendor GPUI and does **not** depend on a long-lived fork.
 The build uses upstream [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
 at a pinned revision plus the small patch set in `third_party/gpui/`.
 
-- Upstream rev: `6aa42c98805f7eddafad72376316d0c75cbb0975` (main, 2026-12-22; crates.io latest release is still v0.3.0)
+- Upstream rev: `cdd4e3f8a47e338e8a0f0142f8072668e9612cc6` (main, 2026-12-24; crates.io latest release is still v0.3.0)
 - Branch/patch base record: `third_party/gpui/BASE`
 - Patch files: `third_party/gpui/*.patch`
 - Prepared checkout: `.gpui-src/` (gitignored, produced by the script)
@@ -68,6 +68,22 @@ Repeat for each branch. The fork's `main` must stay identical to upstream. Keep
 PR branches rebased; do not develop on the fork as a downstream.
 
 ## Recent upstream changes
+
+The 2026-12-24 sync (`cdd4e3f8`) moved the scheduler onto the `Veykril/async-task`
+fork, deprecated driving the test scheduler through `BackgroundExecutor`, and
+improved SVG display-size fitting, color rounding, shadow corner radii and
+subpixel glyph positioning. The eight patches applied unchanged. The Shell's
+`SvgRenderer`/`img()` paths benefit from the rendering fixes without code
+changes; the new git dependency is recorded in `Cargo.lock`.
+
+The 2026-12-23 sync (`f1443927`) split task draining from display ticks in the
+test platform, added `ClipboardKind` selection, and kept `open_window_sync`
+private, so `0003-open-window-sync.patch` now rebases onto the private `fn`.
+Shell/Settings use `read_clipboard(ClipboardKind::Standard)` and
+`write_clipboard(ClipboardKind::Standard, ...)`; the scroll delta API now takes
+the viewport size. Tests that need a repaint use
+`run_until_parked_with_frame` and advance synthetic animation clocks in steps.
+No production icon/SVG path needed changes.
 
 The 2026-12-22 sync (`6aa42c98`, 85 commits since `a56be14b`) constructs `App`
 at launch and scopes application access through context traits, replaces the

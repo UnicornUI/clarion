@@ -3354,9 +3354,9 @@ mod tests {
             position: empty,
             paths: gpui::ExternalPaths::new([dropped.clone()]),
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         visual.simulate_event(gpui::FileDropEvent::Submit { position: empty });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(matches!(
             work.try_recv(),
             Ok(Work::CopyInto { paths, target })
@@ -3385,9 +3385,9 @@ mod tests {
             position,
             paths: gpui::ExternalPaths::new([file.clone()]),
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         visual.simulate_event(gpui::FileDropEvent::Submit { position });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(matches!(
             work.try_recv(),
             Ok(Work::MoveInto { paths, target })
@@ -3410,11 +3410,11 @@ mod tests {
             position: first_cell,
             paths: gpui::ExternalPaths::new([second]),
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         visual.simulate_event(gpui::FileDropEvent::Submit {
             position: first_cell,
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let Ok(Work::SetPlacements(placements)) = work.try_recv() else {
             panic!("dropping an icon on an occupied cell persists the new layout");
         };
@@ -3509,9 +3509,9 @@ mod tests {
             position: free,
             paths: gpui::ExternalPaths::new([third]),
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         visual.simulate_event(gpui::FileDropEvent::Submit { position: free });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let Ok(Work::SetPlacements(placements)) = work.try_recv() else {
             panic!("dropping on a free cell persists the new layout");
         };
@@ -3641,7 +3641,7 @@ mod tests {
             view.input
                 .update(cx, |input, cx| input.set_text("笔记.md", true, cx));
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         visual.update(|window, cx| {
             view.update(cx, |view, cx| view.activate(window, cx));
         });
@@ -3659,7 +3659,7 @@ mod tests {
             });
         });
         visual.simulate_keystrokes("escape");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(view.read_with(&visual, |view, _| view.new_entry.is_none()));
     }
 
@@ -3675,22 +3675,22 @@ mod tests {
             grid.origin() + point(px(12.), px(12.))
         });
         visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let handle = view
             .read_with(&visual, |view, _| view.menu_window)
             .expect("the desktop records its menu surface");
         let mut menu = VisualTestContext::from_window(*handle, &visual.cx);
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         let parent = menu
             .debug_bounds("desktop-new")
             .expect("the new-item row is painted");
         menu.simulate_mouse_move(parent.center(), None, Modifiers::default());
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         let markdown = menu
             .debug_bounds("desktop-new-markdown")
             .expect("the markdown row is in the flyout");
         menu.simulate_click(markdown.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
 
         // The desktop layer cannot take keyboard focus; the Exclusive editor
         // overlay must own it as soon as it opens.
@@ -3702,8 +3702,8 @@ mod tests {
             "opening the editor from the menu focuses its field in the overlay"
         );
         editor.simulate_input("报告");
-        editor.run_until_parked();
-        visual.run_until_parked();
+        editor.run_until_parked_with_frame();
+        visual.run_until_parked_with_frame();
         view.read_with(&visual, |view, _| {
             assert_eq!(view.rename_name, "报告", "typing lands in the field at once");
             assert_eq!(
@@ -3755,12 +3755,12 @@ mod tests {
             grid.origin() + point(px(12.), px(12.))
         });
         visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let handle = view
             .read_with(&visual, |view, _| view.menu_window)
             .expect("the desktop records its menu surface");
         let mut menu = VisualTestContext::from_window(*handle, &visual.cx);
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         let card = menu
             .debug_bounds("desktop-context-menu")
             .expect("the context menu is painted");
@@ -3789,7 +3789,7 @@ mod tests {
             .debug_bounds("desktop-new")
             .expect("the new-item row is painted");
         menu.simulate_mouse_move(parent.center(), None, Modifiers::default());
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         let flyout = menu
             .debug_bounds("desktop-context-submenu")
             .expect("hovering the new row reveals the format list");
@@ -3822,7 +3822,7 @@ mod tests {
             .debug_bounds("desktop-new-html")
             .expect("the HTML row is painted");
         menu.simulate_click(html.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         view.read_with(&visual, |view, _| {
             assert_eq!(view.new_entry, Some(NewEntry::File(NewFileKind::Html)));
             assert_eq!(view.rename_name, "未命名");
@@ -4118,7 +4118,7 @@ mod tests {
             .read_with(visual, |view, _| view.editor_window)
             .expect("the name editor overlay is open");
         let editor = VisualTestContext::from_window(*handle, &visual.cx);
-        editor.run_until_parked();
+        editor.run_until_parked_with_frame();
         editor
     }
 
@@ -4235,7 +4235,7 @@ mod tests {
 
         visual.simulate_click(tile.center(), Modifiers::default());
         visual.simulate_keystrokes("f2");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let mut editor = open_editor(&view, &visual);
         let rename = editor
             .debug_bounds("desktop-editor-field")
@@ -4252,10 +4252,10 @@ mod tests {
         );
 
         editor.simulate_keystrokes("escape");
-        editor.run_until_parked();
-        visual.run_until_parked();
+        editor.run_until_parked_with_frame();
+        visual.run_until_parked_with_frame();
         visual.simulate_keystrokes("super-shift-n");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let mut editor = open_editor(&view, &visual);
         let new_folder = editor
             .debug_bounds("desktop-editor-field")
@@ -4265,12 +4265,12 @@ mod tests {
             "rename and new folder share one field style"
         );
         editor.simulate_keystrokes("escape");
-        editor.run_until_parked();
-        visual.run_until_parked();
+        editor.run_until_parked_with_frame();
+        visual.run_until_parked_with_frame();
 
         let windows_before = visual.cx.windows();
         visual.simulate_mouse_down(tile.center(), MouseButton::Right, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         // A card painted into the desktop surface can never be frosted: the
         // compositor blurs what lies behind a surface, never its own icons.
         // The menu therefore has to be a surface of its own, like the
@@ -4287,7 +4287,7 @@ mod tests {
             .root(&mut visual.cx)
             .expect("the menu surface has a root view");
         let mut menu = VisualTestContext::from_window(*handle, &visual.cx);
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         let card = menu
             .debug_bounds("desktop-context-menu")
             .expect("the context menu is painted in its own surface");
@@ -4380,7 +4380,7 @@ mod tests {
                 cx,
             );
         });
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         assert!(
             menu_entity.read_with(&menu, |menu, _| menu.glass.is_none()),
             "zero frost must drop the glass region instead of blurring the desktop"
@@ -4392,12 +4392,12 @@ mod tests {
             .debug_bounds("desktop-new")
             .expect("the single new-item row is painted");
         menu.simulate_mouse_move(new_group.center(), None, Modifiers::default());
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         let new_folder = menu
             .debug_bounds("desktop-new-folder")
             .expect("the new-folder row is in the flyout");
         menu.simulate_click(new_folder.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(
             view.read_with(&visual, |view, _| view.new_entry == Some(NewEntry::Folder)),
             "the menu action starts the inline new-folder field"
@@ -4418,18 +4418,18 @@ mod tests {
             "the editor overlay must own keyboard focus after the menu closes"
         );
         editor.simulate_keystrokes("escape");
-        editor.run_until_parked();
-        visual.run_until_parked();
+        editor.run_until_parked_with_frame();
+        visual.run_until_parked_with_frame();
 
         visual.simulate_mouse_down(tile.center(), MouseButton::Right, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let escape = view
             .read_with(&visual, |view, _| view.menu_window)
             .expect("a fresh menu surface");
         let mut escape = VisualTestContext::from_window(*escape, &visual.cx);
         escape.simulate_keystrokes("escape");
-        escape.run_until_parked();
-        visual.run_until_parked();
+        escape.run_until_parked_with_frame();
+        visual.run_until_parked_with_frame();
         assert_eq!(
             visual.cx.windows().len(),
             windows_before.len(),
@@ -4448,12 +4448,12 @@ mod tests {
                 view.open_entry_menu(path, point(px(240.), px(180.)), window, cx)
             });
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let handle = view
             .read_with(visual, |view, _| view.menu_window)
             .expect("the entry menu opens its overlay");
         let menu = VisualTestContext::from_window(*handle, &visual.cx);
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         menu
     }
 
@@ -4490,7 +4490,7 @@ mod tests {
             .debug_bounds("desktop-copy")
             .expect("the copy row is painted");
         menu.simulate_click(copy.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let clipboard = desktop_clipboard().expect("copy fills the Shell clipboard");
         assert_eq!(clipboard.paths, vec![source.clone()]);
         assert!(!clipboard.cut);
@@ -4500,7 +4500,7 @@ mod tests {
             .debug_bounds("desktop-cut")
             .expect("the cut row is painted");
         menu.simulate_click(cut.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(
             desktop_clipboard().is_some_and(|clipboard| clipboard.cut),
             "cut marks the Shell clipboard"
@@ -4511,7 +4511,7 @@ mod tests {
             .debug_bounds("desktop-paste")
             .expect("paste appears once the clipboard has an entry");
         menu.simulate_click(paste.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         match work.try_recv() {
             Ok(Work::MoveAny {
                 paths,
@@ -4570,7 +4570,7 @@ mod tests {
         });
         visual.simulate_click(tile.center(), Modifiers::default());
         visual.simulate_mouse_down(tile.center(), MouseButton::Right, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
 
         let handle = view
             .read_with(&visual, |view, _| view.menu_window)
@@ -4579,7 +4579,7 @@ mod tests {
             .root(&mut visual.cx)
             .expect("the menu surface has a root view");
         let mut menu = VisualTestContext::from_window(*handle, &visual.cx);
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         let card = menu
             .debug_bounds("desktop-context-menu")
             .expect("the primary menu is painted");
@@ -4592,7 +4592,7 @@ mod tests {
             .debug_bounds("desktop-open-with")
             .expect("the Open With row is painted");
         menu.simulate_mouse_move(open_with.center(), None, Modifiers::default());
-        menu.run_until_parked();
+        menu.run_until_parked_with_frame();
         let flyout = menu
             .debug_bounds("desktop-context-submenu")
             .expect("hovering Open With reveals the flyout");
@@ -4621,7 +4621,7 @@ mod tests {
         );
 
         menu.simulate_click(reader.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         match actions.try_recv() {
             Ok(DesktopAction::LaunchWith { desktop_file, path }) => {
                 assert_eq!(desktop_file, data.join("applications/reader.desktop"));
@@ -4646,7 +4646,7 @@ mod tests {
         // Nothing is selected, so rename is refused. The explanation belongs to
         // the session's notification service, not a banner over the files.
         visual.simulate_keystrokes("f2");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(
             matches!(
                 actions.try_recv(),
@@ -4657,7 +4657,7 @@ mod tests {
 
         // Hitting the same refusal again is not worth a second toast.
         visual.simulate_keystrokes("f2");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(
             actions.try_recv().is_err(),
             "an identical hint must not be posted twice in a row"
@@ -4666,7 +4666,7 @@ mod tests {
         // A different hint still gets through: dedupe is only about immediate
         // repeats, not about silencing the desktop for the rest of the session.
         visual.simulate_keystrokes("super-i");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(
             matches!(
                 actions.try_recv(),
@@ -4675,7 +4675,7 @@ mod tests {
             "a new hint is posted even right after another one"
         );
         visual.simulate_keystrokes("f2");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(
             matches!(
                 actions.try_recv(),

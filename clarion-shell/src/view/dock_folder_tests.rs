@@ -764,7 +764,7 @@ fn drag_folder_entry_to_dock(
         host.handle(Action::PinFolder(folder.clone()), cx);
         host.handle(Action::SetFolderLayout(folder.clone(), layout), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     let dock_window = cx.update(|cx| testing::open_dock(&host, cx));
     let mut dock_visual = VisualTestContext::from_window(*dock_window, cx);
@@ -772,7 +772,7 @@ fn drag_folder_entry_to_dock(
         window.activate_window();
         window.refresh();
     });
-    dock_visual.run_until_parked();
+    dock_visual.run_until_parked_with_frame();
     let idle_app = dock_visual
         .debug_bounds("dock-viewer.desktop")
         .expect("the target app is painted in the Dock");
@@ -783,7 +783,7 @@ fn drag_folder_entry_to_dock(
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let entry = visual
         .debug_bounds(entry_selector)
         .expect("the folder entry is painted");
@@ -796,7 +796,7 @@ fn drag_folder_entry_to_dock(
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("folder-drag-layer").is_some(),
         "grabbing a folder entry leaves an invisible drag layer"
@@ -823,7 +823,7 @@ fn drag_folder_entry_to_dock(
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     if expect_accept {
         assert!(
             dock_visual.debug_bounds("dock-drag-accept").is_some(),
@@ -853,7 +853,7 @@ fn drag_folder_entry_to_dock(
         );
     }
     visual.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let mut launched = None;
     while let Ok(command) = commands.try_recv() {
         if let crate::backend::Command::LaunchDesktopWithPaths(path, files) = command {
@@ -878,7 +878,7 @@ fn dragging_a_file_over_an_open_folder_magnifies_the_app_under_it(cx: &mut TestA
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let dock_window = cx.update(|cx| testing::open_dock(&host, cx));
     let dock_view = dock_window.root(cx).unwrap();
     let mut dock_visual = VisualTestContext::from_window(*dock_window, cx);
@@ -886,7 +886,7 @@ fn dragging_a_file_over_an_open_folder_magnifies_the_app_under_it(cx: &mut TestA
         window.activate_window();
         window.refresh();
     });
-    dock_visual.run_until_parked();
+    dock_visual.run_until_parked_with_frame();
     let idle_app = dock_visual
         .debug_bounds("dock-viewer.desktop")
         .expect("the target app is painted in the Dock");
@@ -897,7 +897,7 @@ fn dragging_a_file_over_an_open_folder_magnifies_the_app_under_it(cx: &mut TestA
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let item = visual.debug_bounds("folder-fan-0").unwrap();
     let start = item.center();
     visual.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::default());
@@ -908,7 +908,7 @@ fn dragging_a_file_over_an_open_folder_magnifies_the_app_under_it(cx: &mut TestA
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("folder-drag-layer").is_some(),
         "grabbing a fan item leaves an invisible drag layer that follows the pointer"
@@ -930,7 +930,7 @@ fn dragging_a_file_over_an_open_folder_magnifies_the_app_under_it(cx: &mut TestA
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         dock_visual.debug_bounds("dock-drag-accept").is_some(),
         "the accepting app shows a + badge on its icon"
@@ -943,7 +943,7 @@ fn dragging_a_file_over_an_open_folder_magnifies_the_app_under_it(cx: &mut TestA
         });
         window.refresh();
     });
-    dock_visual.run_until_parked();
+    dock_visual.run_until_parked_with_frame();
     let app_after = dock_visual
         .debug_bounds("dock-viewer.desktop")
         .expect("the target app is still painted");
@@ -1001,7 +1001,7 @@ fn a_long_folder_grid_builds_only_the_visible_rows(cx: &mut TestAppContext) {
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root.clone(), cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1009,7 +1009,7 @@ fn a_long_folder_grid_builds_only_the_visible_rows(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("folder-entry-0").is_some(),
         "the first row is painted"
@@ -1036,7 +1036,7 @@ fn entering_a_subfolder_shows_its_entries(cx: &mut TestAppContext) {
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root.clone(), cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1044,10 +1044,10 @@ fn entering_a_subfolder_shows_its_entries(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let child_row = visual.debug_bounds("folder-entry-0").unwrap();
     visual.simulate_click(child_row.center(), gpui::Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     view.read_with(&visual, |view, _| {
         assert_eq!(
             view.state.folder_navigation.as_ref().unwrap().current,
@@ -1072,7 +1072,7 @@ fn terminal_reveal_button_and_label_rotate_as_one_group(cx: &mut TestAppContext)
         host.handle(Action::PinFolder(root.clone()), cx);
         host.handle(Action::SetFolderLayout(root.clone(), FolderLayout::Fan), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root, cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1080,7 +1080,7 @@ fn terminal_reveal_button_and_label_rotate_as_one_group(cx: &mut TestAppContext)
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let button = visual
         .debug_bounds("folder-fan-reveal")
         .expect("the reveal button is painted");
@@ -1113,7 +1113,7 @@ fn clicking_a_fan_file_opens_it(cx: &mut TestAppContext) {
         host.handle(Action::PinFolder(root.clone()), cx);
         host.handle(Action::SetFolderLayout(root.clone(), FolderLayout::Fan), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     let window = cx.update(|cx| testing::open_folder(&host, root, cx));
     let view = window.root(cx).unwrap();
@@ -1122,7 +1122,7 @@ fn clicking_a_fan_file_opens_it(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let item = visual.debug_bounds("folder-fan-0").unwrap();
     visual.simulate_mouse_move(item.center(), None, gpui::Modifiers::default());
     visual.simulate_mouse_down(
@@ -1130,7 +1130,7 @@ fn clicking_a_fan_file_opens_it(cx: &mut TestAppContext) {
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         host.read_with(&visual, |host, _| host.panel.is_some()),
         "mouse down on a fan item must not hit the dismiss backdrop"
@@ -1140,7 +1140,7 @@ fn clicking_a_fan_file_opens_it(cx: &mut TestAppContext) {
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let mut opened = false;
     while let Ok(command) = commands.try_recv() {
         opened |= matches!(command, crate::backend::Command::OpenPath(_));
@@ -1159,12 +1159,12 @@ fn clicking_a_list_or_grid_file_opens_it_with_its_default_app(cx: &mut TestAppCo
     host.update(cx, |host, cx| {
         host.handle(Action::PinFolder(root.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for layout in [FolderLayout::List, FolderLayout::Grid] {
         host.update(cx, |host, cx| {
             host.handle(Action::SetFolderLayout(root.clone(), layout), cx);
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let commands = cx.update(|cx| testing::capture_backend(&host, cx));
         let window = cx.update(|cx| testing::open_folder(&host, root.clone(), cx));
         let view = window.root(cx).unwrap();
@@ -1173,7 +1173,7 @@ fn clicking_a_list_or_grid_file_opens_it_with_its_default_app(cx: &mut TestAppCo
             view.read(cx).focus_target(cx).focus(window, cx);
             window.refresh();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let item = visual
             .debug_bounds("folder-entry-0")
             .unwrap_or_else(|| panic!("the {layout:?} entry is painted"));
@@ -1183,13 +1183,13 @@ fn clicking_a_list_or_grid_file_opens_it_with_its_default_app(cx: &mut TestAppCo
             gpui::MouseButton::Left,
             gpui::Modifiers::default(),
         );
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         visual.simulate_mouse_up(
             item.center(),
             gpui::MouseButton::Left,
             gpui::Modifiers::default(),
         );
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let mut opened = None;
         while let Ok(command) = commands.try_recv() {
             if let crate::backend::Command::OpenPath(path) = command {
@@ -1219,7 +1219,7 @@ fn dragging_a_fan_item_to_a_compatible_app_launches_it(cx: &mut TestAppContext) 
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     let dock_window = cx.update(|cx| testing::open_dock(&host, cx));
     let mut dock_visual = VisualTestContext::from_window(*dock_window, cx);
@@ -1227,7 +1227,7 @@ fn dragging_a_fan_item_to_a_compatible_app_launches_it(cx: &mut TestAppContext) 
         window.activate_window();
         window.refresh();
     });
-    dock_visual.run_until_parked();
+    dock_visual.run_until_parked_with_frame();
     let target = dock_visual
         .debug_bounds("dock-viewer.desktop")
         .expect("the target app is painted in the Dock");
@@ -1238,7 +1238,7 @@ fn dragging_a_fan_item_to_a_compatible_app_launches_it(cx: &mut TestAppContext) 
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let item = visual.debug_bounds("folder-fan-0").unwrap();
     let start = item.center();
     visual.simulate_mouse_down(start, gpui::MouseButton::Left, gpui::Modifiers::default());
@@ -1247,7 +1247,7 @@ fn dragging_a_fan_item_to_a_compatible_app_launches_it(cx: &mut TestAppContext) 
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let layer = view.read_with(&visual, |view, _| view.folder_drag_layer);
     let panel_open = host.read_with(&visual, |host, _| host.panel.is_some());
     assert!(
@@ -1266,9 +1266,9 @@ fn dragging_a_fan_item_to_a_compatible_app_launches_it(cx: &mut TestAppContext) 
         Some(gpui::MouseButton::Left),
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_mouse_up(drop, gpui::MouseButton::Left, gpui::Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         host.read_with(&dock_visual, |host, _| host.panel.is_none()),
         "releasing the drag removes the overlay"
@@ -1296,7 +1296,7 @@ fn a_crowded_fan_shows_stacks_at_the_unexpanded_ends(cx: &mut TestAppContext) {
         host.handle(Action::PinFolder(root.clone()), cx);
         host.handle(Action::SetFolderLayout(root.clone(), FolderLayout::Fan), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root, cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1304,7 +1304,7 @@ fn a_crowded_fan_shows_stacks_at_the_unexpanded_ends(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let far_stack = visual
         .debug_bounds("folder-fan-stack-1")
         .expect("more content is folded at the outer end");
@@ -1330,7 +1330,7 @@ fn a_crowded_fan_shows_stacks_at_the_unexpanded_ends(cx: &mut TestAppContext) {
         });
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("folder-fan-fold-near").is_none());
     assert!(visual.debug_bounds("folder-fan-stack-1").is_some());
 }
@@ -1347,7 +1347,7 @@ fn side_dock_fan_starts_upright_and_curves_upward_from_the_folder_tile(cx: &mut 
         host.handle(Action::PinFolder(root.clone()), cx);
         host.handle(Action::SetFolderLayout(root.clone(), FolderLayout::Fan), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root.clone(), cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1355,7 +1355,7 @@ fn side_dock_fan_starts_upright_and_curves_upward_from_the_folder_tile(cx: &mut 
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let anchor = view
         .read_with(&visual, |view, _| {
             crate::app::panels::folder_tile_center(view.state.as_ref(), &root, 1440., 900.)
@@ -1393,7 +1393,7 @@ fn folder_menu_uses_vertical_choice_lists(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::PinFolder(root.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx
         .update(|cx| testing::open_panel(&host, Panel::DockFolderMenu { path: root.clone() }, cx));
     let view = window.root(cx).unwrap();
@@ -1402,7 +1402,7 @@ fn folder_menu_uses_vertical_choice_lists(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let popup = view
         .read_with(&visual, |view, _| {
             crate::app::panels::placement(
@@ -1497,7 +1497,7 @@ fn folder_menu_changes_display_layout_and_sort(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::PinFolder(root.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx
         .update(|cx| testing::open_panel(&host, Panel::DockFolderMenu { path: root.clone() }, cx));
     let view = window.root(cx).unwrap();
@@ -1506,7 +1506,7 @@ fn folder_menu_changes_display_layout_and_sort(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     for id in [
         "folder-display-folder",
         "folder-layout-grid",
@@ -1514,7 +1514,7 @@ fn folder_menu_changes_display_layout_and_sort(cx: &mut TestAppContext) {
     ] {
         let bounds = visual.debug_bounds(id).expect("menu choice is painted");
         visual.simulate_click(bounds.center(), gpui::Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
     }
     host.read_with(&visual, |host, _| {
         let folder = &host.prefs.dock_folders[0];
@@ -1524,7 +1524,7 @@ fn folder_menu_changes_display_layout_and_sort(cx: &mut TestAppContext) {
     });
     let bounds = visual.debug_bounds("folder-remove").unwrap();
     visual.simulate_click(bounds.center(), gpui::Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(&visual, |host, _| {
         assert!(host.prefs.dock_folders.is_empty());
         assert!(host.panel.is_none(), "removing the folder closes its menu");
@@ -1543,7 +1543,7 @@ fn auto_layout_opens_a_grid_from_the_folder_tile(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::PinFolder(root.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root, cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1551,7 +1551,7 @@ fn auto_layout_opens_a_grid_from_the_folder_tile(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("folder-fan-0").is_none(),
         "Auto lays pinned folders out as a grid, not a fan"
@@ -1600,7 +1600,7 @@ fn clicking_the_fan_backdrop_dismisses_the_folder(cx: &mut TestAppContext) {
         host.handle(Action::PinFolder(root.clone()), cx);
         host.handle(Action::SetFolderLayout(root.clone(), FolderLayout::Fan), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root, cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1608,14 +1608,14 @@ fn clicking_the_fan_backdrop_dismisses_the_folder(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("folder-fan-0").is_some());
     visual.simulate_mouse_down(
         point(px(4.), px(4.)),
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(&visual, |host, _| {
         assert!(host.panel.is_none(), "the backdrop dismisses the fan");
     });
@@ -1632,7 +1632,7 @@ fn escape_dismisses_an_open_fan(cx: &mut TestAppContext) {
         host.handle(Action::PinFolder(root.clone()), cx);
         host.handle(Action::SetFolderLayout(root.clone(), FolderLayout::Fan), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root, cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1640,10 +1640,10 @@ fn escape_dismisses_an_open_fan(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("folder-fan-0").is_some());
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(&visual, |host, _| {
         assert!(host.panel.is_none(), "Escape dismisses the fan");
     });
@@ -1668,7 +1668,7 @@ fn list_rows_do_not_wrap_or_grow_long_names(cx: &mut TestAppContext) {
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root.clone(), cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1676,7 +1676,7 @@ fn list_rows_do_not_wrap_or_grow_long_names(cx: &mut TestAppContext) {
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let long = visual
         .debug_bounds("folder-entry-0")
         .expect("the long entry is painted");
@@ -1705,7 +1705,7 @@ fn the_terminal_card_becomes_the_back_button_inside_a_subfolder(cx: &mut TestApp
         host.handle(Action::PinFolder(root.clone()), cx);
         host.handle(Action::SetFolderLayout(root.clone(), FolderLayout::Fan), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let window = cx.update(|cx| testing::open_folder(&host, root.clone(), cx));
     let view = window.root(cx).unwrap();
     let mut visual = VisualTestContext::from_window(*window, cx);
@@ -1713,7 +1713,7 @@ fn the_terminal_card_becomes_the_back_button_inside_a_subfolder(cx: &mut TestApp
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     // The root owns only the Sub directory, so fan item 0 enters the level
     // below. The terminal card itself turns into the back control, so no
     // separate back button appears beside the Dock tile.
@@ -1724,13 +1724,13 @@ fn the_terminal_card_becomes_the_back_button_inside_a_subfolder(cx: &mut TestApp
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_mouse_up(
         item.center(),
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("folder-fan-back").is_none(),
         "the fan must not paint a separate back button"
@@ -1748,13 +1748,13 @@ fn the_terminal_card_becomes_the_back_button_inside_a_subfolder(cx: &mut TestApp
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_mouse_up(
         reveal.center(),
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let current = view.read_with(&visual, |view, _| {
         view.state
             .folder_navigation
@@ -1774,20 +1774,20 @@ fn the_terminal_card_becomes_the_back_button_inside_a_subfolder(cx: &mut TestApp
         host.handle(Action::NavigateFolder(sub.clone()), cx);
         host.handle(Action::NavigateFolder(deep.clone()), cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let reveal = visual.debug_bounds("folder-fan-reveal").unwrap();
     visual.simulate_mouse_down(
         reveal.center(),
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_mouse_up(
         reveal.center(),
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let current = view.read_with(&visual, |view, _| {
         view.state
             .folder_navigation
@@ -1811,7 +1811,7 @@ fn clicking_the_terminal_card_at_the_root_reveals_the_folder(cx: &mut TestAppCon
         host.handle(Action::PinFolder(root.clone()), cx);
         host.handle(Action::SetFolderLayout(root.clone(), FolderLayout::Fan), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     let window = cx.update(|cx| testing::open_folder(&host, root.clone(), cx));
     let view = window.root(cx).unwrap();
@@ -1820,7 +1820,7 @@ fn clicking_the_terminal_card_at_the_root_reveals_the_folder(cx: &mut TestAppCon
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let reveal = visual.debug_bounds("folder-fan-reveal").unwrap();
     visual.simulate_mouse_move(reveal.center(), None, gpui::Modifiers::default());
     visual.simulate_mouse_down(
@@ -1828,13 +1828,13 @@ fn clicking_the_terminal_card_at_the_root_reveals_the_folder(cx: &mut TestAppCon
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_mouse_up(
         reveal.center(),
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let mut opened = None;
     while let Ok(command) = commands.try_recv() {
         if let crate::backend::Command::OpenPath(path) = command {

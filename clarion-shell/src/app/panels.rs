@@ -1959,7 +1959,7 @@ mod tests {
                 host.handle(crate::app::Action::PinFolder(root.clone()), cx)
             });
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let state = host.read_with(cx, |host, _| host.snapshot());
         assert!(state.dock_folders.iter().any(|folder| folder.path == root));
         for height in [600., 720., 900., 1080., 1440.] {
@@ -2005,13 +2005,13 @@ mod tests {
                 host.handle(Action::OpenFolder(root.clone()), cx);
             });
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         cx.update(|cx| {
             host.update(cx, |host, cx| {
                 host.handle(Action::NavigateFolder(child.clone()), cx)
             });
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let state = host.read_with(cx, |host, _| host.snapshot());
         assert!(state
             .folder_navigation

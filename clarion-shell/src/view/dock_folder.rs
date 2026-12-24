@@ -1697,8 +1697,9 @@ impl ShellView {
         let max_offset = entries.len().saturating_sub(capacity);
         overlay
             .opacity(fan_opacity.clamp(0., 1.))
-            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
-                let delta = f32::from(event.delta.pixel_delta(px(20.)).y);
+            .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, window, cx| {
+                let delta =
+                    f32::from(event.delta.pixel_delta(px(20.), window.viewport_size()).y);
                 if delta < 0. {
                     this.folder_fan_offset = (this.folder_fan_offset + 1).min(max_offset);
                 } else {

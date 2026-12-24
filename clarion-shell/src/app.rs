@@ -5110,7 +5110,7 @@ mod tray_lifecycle_tests {
             assert!(host.tray_menu.is_empty());
             assert!(host.expanded_menus.is_empty());
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(
             popup.update(cx, |_, _, _| ()).is_err(),
             "the tray surface is removed instead of lingering for a fade"
@@ -5132,7 +5132,7 @@ mod error_banner_tests {
         });
         host.read_with(cx, |host, _| assert!(host.error.is_some()));
         cx.executor().advance_clock(Host::ERROR_BANNER);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         host.read_with(cx, |host, _| assert!(host.error.is_none()));
     }
 
@@ -5144,12 +5144,12 @@ mod error_banner_tests {
         cx.executor().advance_clock(Host::ERROR_BANNER - tick);
         host.update(cx, |host, cx| host.show_error("第二次错误".into(), cx));
         cx.executor().advance_clock(tick);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert_eq!(host.error.as_deref(), Some("第二次错误"));
         });
         cx.executor().advance_clock(Host::ERROR_BANNER);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         host.read_with(cx, |host, _| assert!(host.error.is_none()));
     }
 }

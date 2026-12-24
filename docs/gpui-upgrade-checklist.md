@@ -130,14 +130,14 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 8. 把结论和测量数据补回本文件；未完成的改进留成带上下文的 TODO，不要只写
    “以后优化”。
 
-## 当前工作树的审查状态（2026-12-17）
+## 当前工作树的审查状态（2026-12-24）
 
 这里记录**当前未提交改动**对本文件三个问题的回答状态，避免把“检查清单”误当成
 “已经完成审查”。结论按改动组分开：
 
 | 改动组 | Q1 上游是否更优 | Q2 是否用 GPUI 统一路径 | Q3 缓存是否仍必要 | 状态 |
 | --- | --- | --- | --- | --- |
-| GPUI 同步到 `a56be14b` | 部分：SVG atlas 几何限制和公开的 `ParsedSvg::intrinsic_size` 改善图标绘制；尚未迁移到 intrinsic-size 精确尺寸 | 是：Shell/Settings 使用 `App::svg_renderer()`、GPUI `image` 解码 | 上游缓存语义没有变化：`dock_image` 保留、`icons::image` 已删除；`artwork`/`file_icons` 仍待优化 | 三问已复查，剩余为长期优化 |
+| GPUI 同步到 `cdd4e3f8` | 部分：SVG atlas 几何限制和公开的 `ParsedSvg::intrinsic_size` 改善图标绘制；尚未迁移到 intrinsic-size 精确尺寸 | 是：Shell/Settings 使用 `App::svg_renderer()`、GPUI `image` 解码 | 上游缓存语义没有变化：`dock_image` 保留、`icons::image` 已删除；`artwork`/`file_icons` 仍待优化 | 三问已复查，剩余为长期优化 |
 | SVG 渲染迁移 | 是：不再自己链接 resvg | 是：`SvgRenderer` + `image` feature | 是：Dock SVG 直接 `RenderImage`、trash 走 `dock_image`，不再维护 `Image` 缓存 | 基本完成 |
 | `image` feature 修复 | 不适用（这是 feature 开关） | 是：使用 GPUI `DefaultImageDecoder` | 不适用 | 已完成，有回归测试 |
 | 台前调度落地时序 | 不适用（合成器无 GPUI） | 不适用（合成器自己的 Animation） | 不适用 | 不在这三个问题的范围内 |
@@ -212,7 +212,7 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 在上游仍是私有/缺失。`0001`、`0005` 只做了上下文/import 适配。下次升级要重新
 核对上表，不能沿用“仍然需要”的结论。
 
-## 本次升级（0.2 → `a56be14b`）的结论摘要
+## 本次升级（0.2 → `cdd4e3f8`）的结论摘要
 
 - 已迁移 Shell/Settings 的 SVG 到 GPUI `SvgRenderer`，删除了自有 resvg 依赖；
   合成器因无 GPUI 仍保留同版本 `resvg 0.51`。
@@ -284,3 +284,91 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 - `cargo build --locked --offline --release -p clarion-shell -p clarion-settings`：通过。
 - 未安装/未重启 Shell；实际 UI 冒烟（顶栏、Dock 放大/文件夹、Spotlight 壁纸/照片、
   设置图标、主题切换、内存峰值）需要安装后由人工完成。
+
+
+## 2026-12-23 同步（`6aa42c98` → `f1443927`）
+
+- 旧 rev `6aa42c98…`；新 rev `f1443927ec74d780d5e11569cc8eaf6ea1d56fbd`（上游 main，
+  2026-12-23）。tarball sha256 为
+  `e0e6ba032f4748a01e70e28b04ff6b1a253c23653de793a23238f274821d203a`；`flake.nix`
+  使用同一份 SRI `sha256-4Oa6Ay9HSKAecOKLBP9rGiU8I2U955OiMjjydIIdIDo=`。
+- 8 个补丁重新核对后仍全部适用；`0003` 因上游 `b07581d` 把 `open_window_sync`
+  改回私有 `fn`，hunk 上下文从 `pub(crate)` 调整过来。`BASE`、`flake.nix`、
+  `AGENTS.md`、`docs/gpui-fork.md` 已同步。
+- Shell/Settings 迁移 `ClipboardKind` API；`ScrollWheelEvent::pixel_delta` 增加
+  viewport 参数；测试平台把任务排空与显示 tick 拆开，相关测试改用
+  `run_until_parked_with_frame`，Dock 动画测试按 16ms 步进模拟 epoch，避免把弹簧
+  首帧当成最终姿态。
+
+### 三问结论
+
+**Q1：上游实现是否更优？**
+
+- 本次主要是测试平台重构（`TestPlatform`/`VisualTestAppContext`、frame/tick 拆分）
+  和剪贴板、scroll API 整理，没有新的产品渲染实现可替代 Clarion 的图标/SVG 路径。
+- `ClipboardKind` 比旧的 `read_from_clipboard`/`write_to_clipboard` 更明确，已采用；
+  旧 API 的 deprecated 包装不再使用。
+- 没有必须迁移的新高优实现；`ParsedSvg::intrinsic_size` 仍是图标尺寸的后续候选。
+
+**Q2：是否用了 GPUI 统一路径？**
+
+- 剪贴板使用公开的 `ClipboardKind::Standard` API；scroll 使用新签名；
+  测试使用新的显示 tick API，不再假设 `run_until_parked` 会绘制。
+- 没有新增自有路径；8 个补丁仍全部需要，原因是这些能力上游仍缺失或仍为私有。
+
+**Q3：旧缓存是否仍必要？**
+
+- 上游没有改变图片/SVG/atlas 缓存语义；`dock_image` 桶缓存、`icons::artwork`、
+  `file_icons` 预览/旋转缓存和 `view::image_cache` 的结论与上一轮相同，保留。
+- 没有新增或删除缓存；长期优化项仍是 `icons::artwork` 与 `file_icons` 的重复
+  PNG 编码。
+
+### 门禁
+
+- `cargo check --locked --offline --workspace`：通过。
+- `cargo test --locked --offline --workspace`：通过（top-level lib 1299/198、
+  `clarion-shell` 534/2、`clarion-settings` 25）。
+- `cargo build --locked --offline --release -p clarion-shell -p clarion-settings`：
+  构建通过（安装后需人工做 UI 冒烟）。
+
+
+## 2026-12-24 同步（`f1443927` → `cdd4e3f8`）
+
+- 旧 rev `f1443927…`；新 rev `cdd4e3f8a47e338e8a0f0142f8072668e9612cc6`（上游 main，
+  2026-12-24）。tarball sha256 为
+  `4c1bdd006df0f135b764ec51fc96f6b655bfc48d0e4a6862540d5d54a37c5942`；`flake.nix`
+  使用同一份 SRI `sha256-TBvdAG3w8TW3ZOxR/Jb2tlW/xI0OSmhiVA1dVKN8WUI=`。
+- 8 个补丁全部原样 apply；`BASE`、`flake.nix`、`AGENTS.md`、`docs/gpui-fork.md` 已同步。
+- 上游调度器改用 Git 版 `Veykril/async-task`（`Cargo.lock` 已记录），并废弃通过
+  `BackgroundExecutor` 驱动测试调度器；Clarion 当前测试使用新的 TestAppContext
+  API，没有新增 deprecation warning。
+
+### 三问结论
+
+**Q1：上游实现是否更优？**
+
+- SVG 按显示尺寸拟合、颜色取整、阴影圆角、字形亚像素定位等修复会直接改善 Shell
+  的图标/文本观感，不需要 Clarion 写新代码；`SvgRenderer` 公开 API 稳定。
+- `gpui_scheduler` 改为 Git `async-task`，并整理测试调度器边界；这是内部/测试基础
+  设施，不是需要替换的业务实现。
+- 没有必须迁移的新高优实现；`ParsedSvg::intrinsic_size` 仍是图标尺寸候选。
+
+**Q2：是否用了 GPUI 统一路径？**
+
+- 继续使用 `SvgRenderer`、`image` feature、GPUI 测试上下文；没有第二套渲染/解码
+  路径。本次没有因放弃自有实现而删除代码。
+- 8 个补丁仍全部需要；本次无补丁上下文修改。
+
+**Q3：旧缓存是否仍必要？**
+
+- 上游没有改变图片/SVG/atlas 缓存语义；`dock_image` 桶缓存、`icons::artwork`、
+  `file_icons` 预览/旋转缓存、`view::image_cache` 结论不变。
+- 没有新增或删除缓存；长期优化项（`icons::artwork`/`file_icons` 重复 PNG 编码）
+  保留。
+
+### 门禁
+
+- `cargo check --locked --offline --workspace`：通过。
+- `cargo test --locked --offline --workspace`：通过（top-level lib 1299/198、
+  `clarion-shell` 534/2、`clarion-settings` 25）。
+- release 构建/安装需要进行 UI 冒烟。

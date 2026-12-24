@@ -128,7 +128,7 @@ impl Fixture {
             window.activate_window();
             window.refresh();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         Self {
             _directory: directory,
             host,
@@ -146,17 +146,26 @@ impl Fixture {
     }
 
     fn advance_motion(&mut self, elapsed: Duration) {
-        self.visual.update(|window, cx| {
-            self.view.update(cx, |view, cx| {
-                view.dock_motion.epoch -= elapsed;
-                // Synthetic time jumps in tests sample the real wall clock,
-                // not the short-step production animation clock.
-                view.dock_motion.last_animation = None;
-                cx.notify();
+        // The test platform delivers one display tick at a time now, while the
+        // Dock's springs advance by at most one short frame per tick. Walk the
+        // synthetic epoch in small steps so a 250ms jump still plays through
+        // the same frames it would in production.
+        const STEP: Duration = Duration::from_millis(16);
+        let steps = (elapsed.as_millis() / STEP.as_millis()).max(1) as u32;
+        let step = elapsed / steps;
+        for _ in 0..steps {
+            self.visual.update(|window, cx| {
+                self.view.update(cx, |view, cx| {
+                    view.dock_motion.epoch -= step;
+                    view.dock_motion.last_animation = None;
+                    view.dock_motion.last_raw = None;
+                    cx.notify();
+                });
+                window.refresh();
+                window.on_next_frame(|_, _| {});
             });
-            window.refresh();
-        });
-        self.visual.run_until_parked();
+            self.visual.run_until_parked_with_frame();
+        }
     }
 
     fn contains_input(&self, point: Point<Pixels>) -> bool {
@@ -262,7 +271,7 @@ fn file_drag_over_an_app_keeps_the_hover_magnification(cx: &mut TestAppContext) 
         position: idle.center(),
         paths: gpui::ExternalPaths::new([file]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(
             view.dock_motion.hovered,
@@ -294,7 +303,7 @@ fn the_fullscreen_launcher_hides_only_its_own_outputs_dock(cx: &mut TestAppConte
         host.panel_output = Some(output.clone());
         host.changed(cx);
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
 
     assert!(
         fixture.visual.debug_bounds(APP_SELECTOR).is_none(),
@@ -314,7 +323,7 @@ fn the_fullscreen_launcher_hides_only_its_own_outputs_dock(cx: &mut TestAppConte
         host.panel_output = None;
         host.changed(cx);
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
 
     assert!(
         fixture.visual.debug_bounds(APP_SELECTOR).is_some(),
@@ -337,7 +346,7 @@ fn another_outputs_dock_stays_visible_when_the_launcher_opens(cx: &mut TestAppCo
         host.panel_output = Some("another-output".to_owned());
         host.changed(cx);
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
 
     assert!(
         fixture.visual.debug_bounds(APP_SELECTOR).is_some(),
@@ -415,7 +424,7 @@ fn platform_exit_ends_hover_without_a_followup_motion_and_contracts_the_dock(
         }
     };
     fixture.visual.simulate_event(exit());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(!view.dock_motion.hovered);
         assert!(view.dock_motion.pointer_target.is_none());
@@ -424,7 +433,7 @@ fn platform_exit_ends_hover_without_a_followup_motion_and_contracts_the_dock(
         .host
         .read_with(&fixture.visual, |host, _| host.revision);
     fixture.visual.simulate_event(exit());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.host.read_with(&fixture.visual, |host, _| {
         assert_eq!(
             host.revision, revision,
@@ -458,6 +467,11 @@ fn launching_through_a_dock_click_bounces_once_and_then_stops(cx: &mut TestAppCo
         .visual
         .cx
         .update(|cx| testing::age_launch(&fixture.host, APP_ID, Duration::from_millis(180), cx));
+    fixture.visual.update(|window, _| {
+        window.refresh();
+        window.on_next_frame(|_, _| {});
+    });
+    fixture.visual.run_until_parked_with_frame();
     let hopping = fixture.bounds();
     assert!(hopping.top() < idle.top() - px(10.));
     assert_eq!(
@@ -470,6 +484,11 @@ fn launching_through_a_dock_click_bounces_once_and_then_stops(cx: &mut TestAppCo
         .visual
         .cx
         .update(|cx| testing::age_launch(&fixture.host, APP_ID, Duration::from_secs(2), cx));
+    fixture.visual.update(|window, _| {
+        window.refresh();
+        window.on_next_frame(|_, _| {});
+    });
+    fixture.visual.run_until_parked_with_frame();
     assert_eq!(fixture.bounds(), idle);
     assert!(
         !fixture.animation_active(),
@@ -580,7 +599,7 @@ fn folder_tiles_render_between_overflow_and_trash_with_a_preview(cx: &mut TestAp
         });
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let folder_bounds = fixture
         .visual
         .debug_bounds("dock-folder-0")
@@ -612,7 +631,7 @@ fn a_long_folder_name_does_not_change_the_folder_tile_height(cx: &mut TestAppCon
         });
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let bounds = fixture
         .visual
         .debug_bounds("dock-folder-0")
@@ -647,7 +666,7 @@ fn dragging_a_folder_tile_reorders_only_the_folder_group(cx: &mut TestAppContext
         });
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let first = fixture.visual.debug_bounds("dock-folder-0").unwrap();
     let second = fixture.visual.debug_bounds("dock-folder-1").unwrap();
     let drop = second.center();
@@ -674,7 +693,7 @@ fn dragging_a_folder_tile_reorders_only_the_folder_group(cx: &mut TestAppContext
     fixture
         .visual
         .simulate_mouse_up(drop, MouseButton::Left, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     host.read_with(&fixture.visual, |host, _| {
         assert_eq!(host.prefs.dock_folders[0].path, b_path);
         assert_eq!(host.prefs.dock_folders[1].path, a_path);
@@ -703,7 +722,7 @@ fn dragging_a_folder_over_a_lifted_dock_icon_keeps_the_preview(cx: &mut TestAppC
         });
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let folder = fixture.visual.debug_bounds("dock-folder-0").unwrap();
     let tray_top = fixture.view.read_with(&fixture.visual, |view, _| {
         view.dock_motion.geometry.tray_cross_start
@@ -715,7 +734,7 @@ fn dragging_a_folder_over_a_lifted_dock_icon_keeps_the_preview(cx: &mut TestAppC
         position: low,
         paths: gpui::ExternalPaths::new([dragged.clone()]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.advance_motion(Duration::from_millis(350));
     let raised = fixture.visual.debug_bounds("dock-folder-0").unwrap();
     assert!(
@@ -730,7 +749,7 @@ fn dragging_a_folder_over_a_lifted_dock_icon_keeps_the_preview(cx: &mut TestAppC
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Pending { position: high });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(view.dock_motion.folder_drop_active);
         assert!(view.dock_motion.folder_drop_visible);
@@ -745,7 +764,7 @@ fn dragging_a_folder_over_a_lifted_dock_icon_keeps_the_preview(cx: &mut TestAppC
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Submit { position: high });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     host.read_with(&fixture.visual, |host, _| {
         assert_eq!(host.prefs.dock_folders.len(), 2);
         assert_eq!(
@@ -766,7 +785,7 @@ fn leaving_a_folder_drag_clears_the_magnified_icon(cx: &mut TestAppContext) {
         position: idle.center(),
         paths: gpui::ExternalPaths::new([folder]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.advance_motion(Duration::from_millis(350));
     let enlarged = fixture.bounds();
     assert!(
@@ -774,7 +793,7 @@ fn leaving_a_folder_drag_clears_the_magnified_icon(cx: &mut TestAppContext) {
         "the drag should magnify the icon: {idle:?} / {enlarged:?}"
     );
     fixture.visual.simulate_event(gpui::FileDropEvent::Exited);
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.advance_motion(Duration::from_millis(500));
     let settled = fixture.bounds();
     assert_eq!(
@@ -811,14 +830,14 @@ fn dragging_a_folder_over_a_pinned_app_only_offers_opening(cx: &mut TestAppConte
         });
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let app = fixture.bounds();
     let trash_before = fixture.visual.debug_bounds("dock-trash").unwrap();
     fixture.visual.simulate_event(gpui::FileDropEvent::Entered {
         position: app.center(),
         paths: gpui::ExternalPaths::new([dragged.clone()]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(
             !view.dock_motion.folder_drop_active,
@@ -841,7 +860,7 @@ fn dragging_a_folder_over_a_pinned_app_only_offers_opening(cx: &mut TestAppConte
     fixture.visual.simulate_event(gpui::FileDropEvent::Submit {
         position: app.center(),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     host.read_with(&fixture.visual, |host, _| {
         assert_eq!(
             host.prefs.dock_folders.len(),
@@ -866,7 +885,7 @@ fn dropping_a_folder_on_an_app_that_opens_directories_launches_that_app(cx: &mut
         position,
         paths: gpui::ExternalPaths::new([folder.clone()]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert_eq!(view.dock_motion.drag_accept.as_deref(), Some(APP_ID));
     });
@@ -880,7 +899,7 @@ fn dropping_a_folder_on_an_app_that_opens_directories_launches_that_app(cx: &mut
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Submit { position });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.host.read_with(&fixture.visual, |host, _| {
         assert!(host.prefs.dock_folders.is_empty());
     });
@@ -907,7 +926,7 @@ fn dropping_a_folder_on_empty_tray_space_pins_it(cx: &mut TestAppContext) {
         position,
         paths: gpui::ExternalPaths::new([folder.clone()]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let placeholder = fixture
         .visual
         .debug_bounds("dock-folder-drop-placeholder")
@@ -933,11 +952,11 @@ fn dropping_a_folder_on_empty_tray_space_pins_it(cx: &mut TestAppContext) {
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Pending { position: drop });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Submit { position: drop });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let folder_slot = fixture
         .visual
         .debug_bounds("dock-folder-0")
@@ -982,7 +1001,7 @@ fn a_new_folder_previews_after_the_existing_folder_group(cx: &mut TestAppContext
         });
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let first_slot = fixture
         .visual
         .debug_bounds("dock-folder-0")
@@ -993,7 +1012,7 @@ fn a_new_folder_previews_after_the_existing_folder_group(cx: &mut TestAppContext
         position,
         paths: gpui::ExternalPaths::new([second]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let placeholder = fixture
         .visual
         .debug_bounds("dock-folder-drop-placeholder")
@@ -1040,7 +1059,7 @@ fn dropping_a_folder_after_magnified_hovering_exits_is_cleared(cx: &mut TestAppC
         });
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let neighbour_idle = fixture.visual.debug_bounds("dock-folder-0").unwrap().size;
     // Drop the new folder on the reserved slot right after the folder tiles.
     let pinned_tile = fixture.visual.debug_bounds("dock-folder-0").unwrap();
@@ -1049,7 +1068,7 @@ fn dropping_a_folder_after_magnified_hovering_exits_is_cleared(cx: &mut TestAppC
         position: offset,
         paths: gpui::ExternalPaths::new([dragged.clone()]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let slot = fixture
         .visual
         .debug_bounds("dock-folder-drop-placeholder")
@@ -1057,7 +1076,7 @@ fn dropping_a_folder_after_magnified_hovering_exits_is_cleared(cx: &mut TestAppC
     fixture.visual.simulate_event(gpui::FileDropEvent::Submit {
         position: slot.center(),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let dragged = dragged.canonicalize().unwrap();
     host.read_with(&fixture.visual, |host, _| {
         assert_eq!(host.prefs.dock_folders.len(), 2);
@@ -1068,7 +1087,7 @@ fn dropping_a_folder_after_magnified_hovering_exits_is_cleared(cx: &mut TestAppC
     fixture
         .visual
         .simulate_mouse_move(neighbour.center(), None, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(view.dock_motion.hovered);
         assert!(view.dock_motion.pointer_target.is_some());
@@ -1085,7 +1104,7 @@ fn dropping_a_folder_after_magnified_hovering_exits_is_cleared(cx: &mut TestAppC
         pressed_button: None,
         modifiers: Modifiers::default(),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(!view.dock_motion.hovered);
         assert!(view.dock_motion.pointer_target.is_none());
@@ -1115,7 +1134,7 @@ fn an_exit_after_plain_moves_clears_the_magnification_target(cx: &mut TestAppCon
     fixture
         .visual
         .simulate_mouse_move(center, None, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.visual.update(|window, cx| {
         // Exactly the stuck state from the hover log: `hovered` was reset by
         // the trailing cleanup render while plain moves re-magnified, and the
@@ -1126,7 +1145,7 @@ fn an_exit_after_plain_moves_clears_the_magnification_target(cx: &mut TestAppCon
         });
         window.refresh();
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.advance_motion(Duration::from_millis(250));
     assert!(
         fixture.bounds().size.width > idle.size.width + px(15.),
@@ -1137,7 +1156,7 @@ fn an_exit_after_plain_moves_clears_the_magnification_target(cx: &mut TestAppCon
         pressed_button: None,
         modifiers: Modifiers::default(),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(!view.dock_motion.hovered);
         assert!(view.dock_motion.pointer_target.is_none());
@@ -1159,7 +1178,7 @@ fn an_inactive_dock_does_not_release_the_folder_slot_during_a_drag(cx: &mut Test
         position: trash.center(),
         paths: gpui::ExternalPaths::new([folder]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(!view.dock_motion.folder_drop_active);
     });
@@ -1172,7 +1191,7 @@ fn an_inactive_dock_does_not_release_the_folder_slot_during_a_drag(cx: &mut Test
             host.changed(cx);
         });
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     host.read_with(&fixture.visual, |host, _| {
         assert!(
             host.folder_drop_preview,
@@ -1180,7 +1199,7 @@ fn an_inactive_dock_does_not_release_the_folder_slot_during_a_drag(cx: &mut Test
         );
     });
     fixture.visual.simulate_event(gpui::FileDropEvent::Exited);
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
 }
 
 #[gpui::test]
@@ -1196,7 +1215,7 @@ fn right_clicking_the_trash_opens_its_menu(cx: &mut TestAppContext) {
     fixture
         .visual
         .simulate_mouse_up(trash.center(), MouseButton::Right, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.host.read_with(&fixture.visual, |host, _| {
         let state = host.snapshot();
         assert_eq!(state.panel, Some(Panel::DockTrash));
@@ -1225,7 +1244,7 @@ fn a_retracting_folder_shrinks_the_control_then_recovers_the_icon(cx: &mut TestA
         host.changed(cx);
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let output = {
         let host = host.clone();
         fixture
@@ -1239,7 +1258,7 @@ fn a_retracting_folder_shrinks_the_control_then_recovers_the_icon(cx: &mut TestA
             cx,
         )
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     host.read_with(&fixture.visual, |host, _| {
         assert!(
             matches!(host.snapshot().panel, Some(Panel::DockFolder { .. })),
@@ -1271,7 +1290,7 @@ fn a_retracting_folder_shrinks_the_control_then_recovers_the_icon(cx: &mut TestA
             cx,
         )
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     assert!(
         fixture.visual.debug_bounds("dock-folder-open").is_some(),
         "the control is still visible early in the close"
@@ -1281,6 +1300,22 @@ fn a_retracting_folder_shrinks_the_control_then_recovers_the_icon(cx: &mut TestA
         "the folder artwork has not started recovering yet"
     );
     fixture.advance_motion(Duration::from_millis(300));
+    // The close animation samples the real `started` instant while
+    // `advance_motion` walks the synthetic Dock epoch. Restart the close clock
+    // at the same early offset after the motion so a loaded parallel runner
+    // cannot cross the 360ms duration before the shrink assertion.
+    host.update(cx, |host, cx| {
+        host.handle(
+            Action::FolderClosing {
+                output: output.clone(),
+                root: folder.clone(),
+                kind: crate::app::FolderCloseKind::Fan,
+                started: std::time::Instant::now() - Duration::from_millis(108),
+            },
+            cx,
+        )
+    });
+    fixture.visual.run_until_parked_with_frame();
     let shrinking_width = fixture
         .visual
         .debug_bounds("dock-folder-open")
@@ -1305,7 +1340,7 @@ fn a_retracting_folder_shrinks_the_control_then_recovers_the_icon(cx: &mut TestA
             cx,
         )
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     assert!(
         fixture.visual.debug_bounds("dock-folder-open").is_none(),
         "the collapse control has faded out"
@@ -1333,7 +1368,7 @@ fn a_retracting_folder_shrinks_the_control_then_recovers_the_icon(cx: &mut TestA
             cx,
         )
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let full = fixture
         .visual
         .debug_bounds("dock-folder-artwork")
@@ -1378,7 +1413,7 @@ fn an_open_dock_menu_publishes_the_live_magnified_tile(cx: &mut TestAppContext) 
     fixture
         .visual
         .simulate_mouse_up(magnified.center(), MouseButton::Right, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let output = {
         let host = fixture.host.clone();
         fixture
@@ -1485,7 +1520,7 @@ fn a_popup_opens_on_the_fully_magnified_tile(cx: &mut TestAppContext) {
     fixture
         .visual
         .simulate_mouse_up(partial.center(), MouseButton::Right, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let anchor = fixture
         .view
         .read_with(&fixture.visual, |view, _| view.state.dock_anchor())
@@ -1512,7 +1547,7 @@ fn dropping_a_folder_on_trash_does_not_pin_it(cx: &mut TestAppContext) {
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Submit { position });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.host.read_with(&fixture.visual, |host, _| {
         assert!(host.prefs.dock_folders.is_empty());
     });
@@ -1530,7 +1565,7 @@ fn dropping_on_the_shifted_trash_still_does_not_pin(cx: &mut TestAppContext) {
         position: empty,
         paths: gpui::ExternalPaths::new([folder]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let trash_after = fixture.visual.debug_bounds("dock-trash").unwrap();
     assert!(
         trash_after.left() > trash_before.left(),
@@ -1540,11 +1575,11 @@ fn dropping_on_the_shifted_trash_still_does_not_pin(cx: &mut TestAppContext) {
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Pending { position: drop });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Submit { position: drop });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.host.read_with(&fixture.visual, |host, _| {
         assert!(
             host.prefs.dock_folders.is_empty(),
@@ -1575,19 +1610,19 @@ fn moving_a_folder_drag_over_the_trash_hides_the_slot(cx: &mut TestAppContext) {
         });
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let trash_before = fixture.visual.debug_bounds("dock-trash").unwrap();
     let empty = point(trash_before.left() - px(6.), trash_before.center().y);
     fixture.visual.simulate_event(gpui::FileDropEvent::Entered {
         position: empty,
         paths: gpui::ExternalPaths::new([folder_dragged]),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let trash_after = fixture.visual.debug_bounds("dock-trash").unwrap();
     fixture.visual.simulate_event(gpui::FileDropEvent::Pending {
         position: trash_after.center(),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(
             !view.dock_motion.folder_drop_active,
@@ -1618,7 +1653,7 @@ fn dropping_supported_files_on_an_app_tile_opens_that_app(cx: &mut TestAppContex
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Submit { position });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let mut launched = None;
     while let Ok(command) = fixture.commands.try_recv() {
         if let backend::Command::LaunchDesktopWithPaths(path, files) = command {
@@ -1644,7 +1679,7 @@ fn dropping_unsupported_files_on_an_app_tile_does_nothing(cx: &mut TestAppContex
     fixture
         .visual
         .simulate_event(gpui::FileDropEvent::Submit { position });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let mut launched = false;
     while let Ok(command) = fixture.commands.try_recv() {
         launched |= matches!(command, backend::Command::LaunchDesktopWithPaths(_, _));
@@ -1711,7 +1746,7 @@ fn the_hover_tooltip_grows_with_a_longer_name(cx: &mut TestAppContext) {
             cx.notify();
         });
         fixture.visual.update(|window, _| window.refresh());
-        fixture.visual.run_until_parked();
+        fixture.visual.run_until_parked_with_frame();
         fixture
             .visual
             .debug_bounds("dock-tooltip")
@@ -1739,7 +1774,7 @@ fn hovering_a_tile_reveals_its_name_and_leaving_hides_it(cx: &mut TestAppContext
     fixture
         .visual
         .simulate_mouse_move(icon.center(), None, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     // The label is armed but waits out its delay before it appears.
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert_eq!(
@@ -1777,7 +1812,7 @@ fn hovering_a_tile_reveals_its_name_and_leaving_hides_it(cx: &mut TestAppContext
         pressed_button: None,
         modifiers: Modifiers::default(),
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(view.dock_motion.tooltip_name.is_none());
         assert!(view.dock_motion.tooltip_armed.is_none());
@@ -1792,7 +1827,7 @@ fn an_open_dock_popup_clears_the_hover_tooltip(cx: &mut TestAppContext) {
         cx.notify();
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     assert!(fixture.visual.debug_bounds("dock-tooltip").is_some());
 
     // Any Dock popup (the right-click menu, a folder/overflow/trash menu or a
@@ -1800,9 +1835,9 @@ fn an_open_dock_popup_clears_the_hover_tooltip(cx: &mut TestAppContext) {
     fixture.host.update(cx, |host, cx| {
         host.handle(Action::Panel(Panel::Dock(APP_ID.into())), cx)
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(view.dock_motion.tooltip_name.is_none());
         assert!(view.dock_motion.tooltip_armed.is_none());
@@ -1827,7 +1862,7 @@ fn the_drag_leaves_a_shadowed_placeholder_and_lifts_the_icon(cx: &mut TestAppCon
     fixture
         .visual
         .simulate_mouse_move(c.center(), Some(MouseButton::Left), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     // The dragged icon floats on its own selector and keeps the running order
     // hole; the placeholder occupies the landing slot instead of nothing.
     let dragged = fixture
@@ -1862,7 +1897,7 @@ fn a_reorder_slides_the_untouched_icons_towards_their_new_slots(cx: &mut TestApp
     fixture
         .visual
         .simulate_mouse_move(drop, Some(MouseButton::Left), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     // The in-flight arrangement tracks each sliding icon with a motion that is
     // still settling, so the Dock keeps asking for frames.
     fixture.view.read_with(&fixture.visual, |view, _| {
@@ -1880,7 +1915,7 @@ fn a_reorder_slides_the_untouched_icons_towards_their_new_slots(cx: &mut TestApp
     fixture
         .visual
         .simulate_mouse_up(drop, MouseButton::Left, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(view.dock_motion.drag.is_none());
         assert!(
@@ -1907,7 +1942,7 @@ fn dragging_a_pinned_icon_reorders_it_and_never_launches(cx: &mut TestAppContext
     fixture
         .visual
         .simulate_mouse_move(c.center(), Some(MouseButton::Left), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         let drag = view
             .dock_motion
@@ -1921,14 +1956,14 @@ fn dragging_a_pinned_icon_reorders_it_and_never_launches(cx: &mut TestAppContext
     fixture
         .visual
         .simulate_mouse_move(drop, Some(MouseButton::Left), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(view.dock_motion.drag.is_some());
     });
     fixture
         .visual
         .simulate_mouse_up(drop, MouseButton::Left, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.host.read_with(&fixture.visual, |host, _| {
         assert_eq!(
             host.prefs.dock_order,
@@ -1976,7 +2011,7 @@ fn a_running_application_is_not_reordered(cx: &mut TestAppContext) {
             host.changed(cx);
         });
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let c = fixture
         .visual
         .debug_bounds("dock-org.clarion.DockC.desktop")
@@ -1989,7 +2024,7 @@ fn a_running_application_is_not_reordered(cx: &mut TestAppContext) {
         Some(MouseButton::Left),
         Modifiers::default(),
     );
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(
             view.dock_motion.drag.is_none(),
@@ -2001,7 +2036,7 @@ fn a_running_application_is_not_reordered(cx: &mut TestAppContext) {
         MouseButton::Left,
         Modifiers::default(),
     );
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.host.read_with(&fixture.visual, |host, _| {
         assert_eq!(host.prefs.dock_order, None);
     });
@@ -2083,7 +2118,7 @@ fn the_drawer_opens_only_after_the_recent_group_is_squeezed(cx: &mut TestAppCont
             host.changed(cx);
         });
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     assert!(
         fixture.visual.debug_bounds("dock-overflow").is_some(),
         "the pinned group still overflows"
@@ -2144,7 +2179,7 @@ fn a_crowded_dock_shows_the_overflow_tile_and_the_hidden_apps_panel(cx: &mut Tes
             host.changed(cx);
         });
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let tile = fixture
         .visual
         .debug_bounds("dock-overflow")
@@ -2171,7 +2206,7 @@ fn a_crowded_dock_shows_the_overflow_tile_and_the_hidden_apps_panel(cx: &mut Tes
     fixture
         .visual
         .simulate_mouse_move(tile.center(), None, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.advance_motion(Duration::ZERO);
     fixture.advance_motion(Duration::from_millis(300));
     let hovered_tile = fixture
@@ -2232,7 +2267,7 @@ fn a_crowded_dock_shows_the_overflow_tile_and_the_hidden_apps_panel(cx: &mut Tes
     fixture
         .visual
         .simulate_click(hovered_tile.center(), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let panel = fixture
         .visual
         .cx
@@ -2242,7 +2277,7 @@ fn a_crowded_dock_shows_the_overflow_tile_and_the_hidden_apps_panel(cx: &mut Tes
         window.activate_window();
         window.refresh();
     });
-    panel_visual.run_until_parked();
+    panel_visual.run_until_parked_with_frame();
     let entry = panel_visual
         .debug_bounds("overflow-org.clarion.OverflowL.desktop")
         .expect("the hidden application is offered in the panel");
@@ -2327,7 +2362,7 @@ fn dragging_a_pinned_drawer_tile_reorders_the_pinned_group(cx: &mut TestAppConte
             host.changed(cx);
         });
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     // The first hidden application id, and the ones after it.
     let hidden: Vec<String> = fixture.view.read_with(&fixture.visual, |view, _| {
         let metrics = crate::dock_motion::DockMetrics::new(
@@ -2362,7 +2397,7 @@ fn dragging_a_pinned_drawer_tile_reorders_the_pinned_group(cx: &mut TestAppConte
     fixture
         .visual
         .simulate_click(tile.center(), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let panel = fixture
         .visual
         .cx
@@ -2372,7 +2407,7 @@ fn dragging_a_pinned_drawer_tile_reorders_the_pinned_group(cx: &mut TestAppConte
         window.activate_window();
         window.refresh();
     });
-    panel_visual.run_until_parked();
+    panel_visual.run_until_parked_with_frame();
     let first_selector: &'static str =
         Box::leak(format!("overflow-{}", hidden[0]).into_boxed_str());
     let third_selector: &'static str =
@@ -2397,7 +2432,7 @@ fn dragging_a_pinned_drawer_tile_reorders_the_pinned_group(cx: &mut TestAppConte
         Some(MouseButton::Left),
         Modifiers::default(),
     );
-    panel_visual.run_until_parked();
+    panel_visual.run_until_parked_with_frame();
     let dragging = panel_visual
         .debug_bounds(Box::leak(
             format!("drawer-drag-{}", hidden[0]).into_boxed_str(),
@@ -2405,7 +2440,7 @@ fn dragging_a_pinned_drawer_tile_reorders_the_pinned_group(cx: &mut TestAppConte
         .is_some();
     assert!(dragging, "the dragged tile floats above the grid");
     panel_visual.simulate_mouse_up(third.center(), MouseButton::Left, Modifiers::default());
-    panel_visual.run_until_parked();
+    panel_visual.run_until_parked_with_frame();
     // The drag is over once the pointer releases.
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(
@@ -2474,7 +2509,7 @@ fn clicking_a_drawer_tile_activates_the_app_and_dismisses_the_drawer(cx: &mut Te
             host.changed(cx);
         });
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let hidden: Vec<String> = fixture.view.read_with(&fixture.visual, |view, _| {
         let metrics = crate::dock_motion::DockMetrics::new(
             view.state.dock_apps().len(),
@@ -2508,7 +2543,7 @@ fn clicking_a_drawer_tile_activates_the_app_and_dismisses_the_drawer(cx: &mut Te
     fixture
         .visual
         .simulate_click(tile.center(), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let panel = fixture
         .visual
         .cx
@@ -2518,14 +2553,14 @@ fn clicking_a_drawer_tile_activates_the_app_and_dismisses_the_drawer(cx: &mut Te
         window.activate_window();
         window.refresh();
     });
-    panel_visual.run_until_parked();
+    panel_visual.run_until_parked_with_frame();
     let cell_selector: &'static str = Box::leak(format!("overflow-{}", hidden[0]).into_boxed_str());
     let cell = panel_visual
         .debug_bounds(cell_selector)
         .expect("the drawer shows the folded application");
     // Clicking the tile activates the application and folds the drawer away.
     panel_visual.simulate_click(cell.center(), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.host.read_with(&fixture.visual, |host, _| {
         assert!(
             host.panel.is_none(),
@@ -2551,7 +2586,11 @@ fn pinning_and_unpinning_a_folder_grows_the_icon_in_and_rides_it_out(cx: &mut Te
                 host.changed(cx);
             });
         });
-        fixture.visual.update(|window, _| window.refresh());
+        fixture.visual.update(|window, _| {
+            window.refresh();
+            window.on_next_frame(|_, _| {});
+        });
+        fixture.visual.run_until_parked_with_frame();
     };
     let folder_prefs = vec![crate::preferences::DockFolderPreference {
         path: path.clone(),
@@ -2637,7 +2676,7 @@ fn pinning_and_unpinning_a_folder_grows_the_icon_in_and_rides_it_out(cx: &mut Te
         cx.notify();
     });
     fixture.visual.update(|window, _| window.refresh());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(
             view.dock_motion.folder_exiting.is_empty(),
@@ -2686,7 +2725,7 @@ fn the_bottom_gap_below_the_tray_is_hoverable(cx: &mut TestAppContext) {
     fixture
         .visual
         .simulate_mouse_move(gap, None, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(
             view.dock_motion.pointer_target.is_some(),
@@ -2816,12 +2855,12 @@ fn hovering_a_window_icon_opens_the_thumbnail_menu(cx: &mut TestAppContext) {
         )];
         host.changed(cx);
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let icon = fixture.bounds();
     fixture
         .visual
         .simulate_mouse_move(icon.center(), None, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.view.read_with(&fixture.visual, |view, _| {
         assert!(
             view.dock_motion.tooltip_armed.is_none() && view.dock_motion.tooltip_name.is_none(),
@@ -2829,7 +2868,7 @@ fn hovering_a_window_icon_opens_the_thumbnail_menu(cx: &mut TestAppContext) {
         );
     });
     fixture.advance_motion(PREVIEW_DELAY + Duration::from_millis(20));
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
 
     fixture.host.read_with(&fixture.visual, |host, _| {
         let state = host.snapshot();
@@ -2853,14 +2892,14 @@ fn hovering_without_thumbnails_shows_compact_window_cards_without_menu_actions(
         ];
         host.changed(cx);
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let icon = fixture.bounds();
     fixture
         .visual
         .simulate_mouse_move(icon.center(), None, Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     fixture.advance_motion(PREVIEW_DELAY + Duration::from_millis(20));
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
 
     let popup = fixture
         .visual
@@ -2871,7 +2910,7 @@ fn hovering_without_thumbnails_shows_compact_window_cards_without_menu_actions(
         window.activate_window();
         window.refresh();
     });
-    panel.run_until_parked();
+    panel.run_until_parked_with_frame();
     assert!(
         panel.debug_bounds("dock-card-title-1").is_some(),
         "the compact card keeps the window title"
@@ -2907,7 +2946,7 @@ fn the_right_click_menu_opens_dock_settings(cx: &mut TestAppContext) {
     fixture.host.update(cx, |host, cx| {
         host.handle(Action::Panel(Panel::Dock(APP_ID.into())), cx);
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let popup = fixture
         .visual
         .cx
@@ -2917,13 +2956,13 @@ fn the_right_click_menu_opens_dock_settings(cx: &mut TestAppContext) {
         window.activate_window();
         window.refresh();
     });
-    panel.run_until_parked();
+    panel.run_until_parked_with_frame();
     assert!(panel.debug_bounds("launch-from-menu").is_some());
     let settings = panel
         .debug_bounds("open-settings")
         .expect("the menu offers Dock settings");
     panel.simulate_click(settings.center(), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let mut opened = false;
     while let Ok(command) = fixture.commands.try_recv() {
         if matches!(command, backend::Command::OpenSettingsPane(ref pane) if pane == "dock") {
@@ -2942,7 +2981,7 @@ fn the_right_click_menu_lists_desktop_actions(cx: &mut TestAppContext) {
     fixture.host.update(cx, |host, cx| {
         host.handle(Action::Panel(Panel::Dock(APP_ID.into())), cx);
     });
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     let popup = fixture
         .visual
         .cx
@@ -2952,7 +2991,7 @@ fn the_right_click_menu_lists_desktop_actions(cx: &mut TestAppContext) {
         window.activate_window();
         window.refresh();
     });
-    panel.run_until_parked();
+    panel.run_until_parked_with_frame();
     let first = panel
         .debug_bounds("dock-action-org.clarion.DockFixture.desktop-0")
         .expect("the first desktop action is painted");
@@ -2964,7 +3003,7 @@ fn the_right_click_menu_lists_desktop_actions(cx: &mut TestAppContext) {
         "actions follow their Actions= order"
     );
     panel.simulate_click(first.center(), Modifiers::default());
-    fixture.visual.run_until_parked();
+    fixture.visual.run_until_parked_with_frame();
     assert!(matches!(
         fixture.commands.try_recv(),
         Ok(backend::Command::LaunchDesktopAction(path, action))

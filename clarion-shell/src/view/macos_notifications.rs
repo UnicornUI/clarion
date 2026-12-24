@@ -1734,7 +1734,7 @@ mod tests {
             window.activate_window();
             window.refresh();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         (view, visual)
     }
 
@@ -1936,7 +1936,7 @@ mod tests {
             MouseButton::Left,
             Modifiers::default(),
         );
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let command = received.try_recv().expect("the drag reaches the service");
         assert!(matches!(command, services::Command::DismissNotification(1)));
     }
@@ -1958,7 +1958,7 @@ mod tests {
             .debug_bounds("notification-card-1")
             .expect("the card is painted");
         visual.simulate_click(card.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let command = received.try_recv().expect("the card opens the application");
         assert!(matches!(
             command,
@@ -2008,7 +2008,7 @@ mod tests {
             "a pile carries no header bar any more"
         );
         visual.simulate_click(first.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
 
         let second = visual
             .debug_bounds("notification-card-2")
@@ -2038,7 +2038,7 @@ mod tests {
             .debug_bounds("notification-card-1")
             .expect("the open stack still paints its top card");
         visual.simulate_click(top.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let folded = visual.debug_bounds("notification-stack-Chat").unwrap();
         assert_eq!(
             folded.size.height,
@@ -2087,7 +2087,7 @@ mod tests {
             button: MouseButton::Left,
             click_count: 2,
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
 
         let command = received
             .try_recv()
@@ -2307,7 +2307,7 @@ mod tests {
             .debug_bounds("notification-calendar-next-month")
             .expect("the next-month control is painted");
         visual.simulate_click(next.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         view.read_with(cx, |view, _| {
             assert_eq!(view.calendar_month.get(), Some((2026, 11)));
             assert_eq!(view.calendar_day.get(), None);
@@ -2322,7 +2322,7 @@ mod tests {
             .debug_bounds("notification-calendar-day-15")
             .expect("November 15 is painted");
         visual.simulate_click(day.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         view.read_with(cx, |view, _| {
             assert_eq!(
                 view.calendar_day.get(),
@@ -2338,7 +2338,7 @@ mod tests {
             .debug_bounds("notification-calendar-today-button")
             .expect("the today button is painted while browsing");
         visual.simulate_click(today_button.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         view.read_with(cx, |view, _| {
             assert_eq!(view.calendar_month.get(), Some((2026, 10)));
             assert_eq!(view.calendar_day.get(), Some(today));
@@ -2358,7 +2358,7 @@ mod tests {
             "the year pager keeps a 26-point hit target"
         );
         visual.simulate_click(next_year.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         view.read_with(cx, |view, _| {
             assert_eq!(view.calendar_month.get(), Some((2027, 10)));
         });
@@ -2372,7 +2372,7 @@ mod tests {
             .debug_bounds("notification-calendar-prev-month")
             .expect("the month pager is painted");
         visual.simulate_click(previous.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let tools = visual
             .debug_bounds("notification-calendar-tools")
             .expect("the calendar tools row is painted");
@@ -2407,7 +2407,7 @@ mod tests {
             MouseButton::Left,
             Modifiers::default(),
         );
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert!(host.panel_exit, "the close starts the slide-out ride");
             assert_eq!(host.panel, Some(Panel::Notifications));
@@ -2416,7 +2416,7 @@ mod tests {
             .cx
             .background_executor()
             .advance_clock(std::time::Duration::from_millis(400));
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert!(
                 host.panel.is_none(),
@@ -2492,7 +2492,7 @@ mod tests {
             MouseButton::Left,
             Modifiers::default(),
         );
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert!(
                 host.panel.is_none(),
@@ -2516,7 +2516,7 @@ mod tests {
             MouseButton::Left,
             Modifiers::default(),
         );
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert!(
                 host.panel.is_none(),

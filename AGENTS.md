@@ -32,7 +32,7 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 
 - 固定 upstream `zed-industries/gpui` 的 rev 记在 `third_party/gpui/BASE`
-  （当前 `6aa42c98805f7eddafad72376316d0c75cbb0975`，上游 main，2026-12-22；crates.io 最新发布仍是 v0.3.0）。
+  （当前 `cdd4e3f8a47e338e8a0f0142f8072668e9612cc6`，上游 main，2026-12-24；crates.io 最新发布仍是 v0.3.0）。
 - 未合并到上游的改动以 `third_party/gpui/*.patch` 保存；`python3 scripts/prepare-gpui.py`
   把 upstream 快照（下载或 `--source`）解到 gitignored 的 `.gpui-src/` 并应用补丁。
   workspace 的 `gpui` / `gpui_platform` 是到 `.gpui-src` 的 path 依赖，所以**首次
@@ -96,7 +96,7 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `clarion-*.patch`）、`Cargo.toml` 的 `[patch]` 与 `rev`、以及上面的 third_party 段由
   `python3 -m pytest -q scripts/test_vendor_records.py` 交叉核对（fork 的基线版本、上游 rev、
   patch 涉及的文件是否还在）。改其中任一处先跑它；它失败就说明记录已经落后于代码。
-- 全量测试基线：`clarion-shell` **507 passed / 2 ignored**（2026-12-16 实测；工作区 `cargo test --locked --workspace` 1252 passed / 198 ignored；台前调度窗口组测试已换成 workspace rail 测试）。已知顺序相关 flake：
+- 全量测试基线：`clarion-shell` **534 passed / 2 ignored**（2026-12-16 实测；工作区 `cargo test --locked --workspace` 全量通过（top-level lib 1299 passed / 198 ignored）；台前调度窗口组测试已换成 workspace rail 测试）。已知顺序相关 flake：
   `view::dock_folder_tests::dragging_a_file_over_an_open_folder_magnifies_the_app_under_it`
   在整套并行跑时失败、单独运行通过，未改动的基线同样复现，不要当成新回归。
 - clippy 有既有基线警告（bin 5 条），不要新增；不要为了消警告去改无关代码。

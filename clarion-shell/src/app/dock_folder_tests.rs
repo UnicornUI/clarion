@@ -45,7 +45,7 @@ fn open_paths_with_app_rejects_mixed_unsupported_paths(cx: &mut TestAppContext) 
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let mut launched = false;
     while let Ok(command) = commands.try_recv() {
         launched |= matches!(command, backend::Command::LaunchDesktopWithPaths(_, _));
@@ -60,7 +60,7 @@ fn open_paths_with_app_rejects_mixed_unsupported_paths(cx: &mut TestAppContext) 
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let mut launched = None;
     while let Ok(command) = commands.try_recv() {
         if let backend::Command::LaunchDesktopWithPaths(path, files) = command {
@@ -84,7 +84,7 @@ fn pinning_a_folder_adds_it_and_rejects_duplicates_and_non_directories(cx: &mut 
     host.update(cx, |host, cx| {
         host.handle(Action::PinFolder(folder.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.prefs.dock_folders.len(), 1);
         assert_eq!(
@@ -96,7 +96,7 @@ fn pinning_a_folder_adds_it_and_rejects_duplicates_and_non_directories(cx: &mut 
         host.handle(Action::PinFolder(folder.clone()), cx);
         host.handle(Action::PinFolder(file), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.prefs.dock_folders.len(), 1);
     });
@@ -113,7 +113,7 @@ fn folder_count_is_capped_at_eight(cx: &mut TestAppContext) {
             host.handle(Action::PinFolder(path), cx);
         }
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.prefs.dock_folders.len(), 8);
     });
@@ -135,7 +135,7 @@ fn folder_configuration_and_order_are_persisted_and_snapshot_exposes_views(
         host.handle(Action::PinFolder(a.clone()), cx);
         host.handle(Action::PinFolder(b.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.update(cx, |host, cx| {
         host.handle(
             Action::FolderOrder(vec![
@@ -152,7 +152,7 @@ fn folder_configuration_and_order_are_persisted_and_snapshot_exposes_views(
         host.handle(Action::SetFolderSort(a.clone(), FolderSort::Size), cx);
         host.handle(Action::SetFolderDescending(a.clone(), true), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         let state = host.snapshot();
         assert_eq!(state.dock_folders.len(), 2);
@@ -176,11 +176,11 @@ fn opening_and_navigating_a_folder_tracks_history(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::PinFolder(root.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.update(cx, |host, cx| {
         host.handle(Action::OpenFolder(root.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         let navigation = host.folder_navigation.as_ref().unwrap();
         assert_eq!(navigation.current, root);
@@ -189,7 +189,7 @@ fn opening_and_navigating_a_folder_tracks_history(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::NavigateFolder(child.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         let navigation = host.folder_navigation.as_ref().unwrap();
         assert_eq!(navigation.current, child);
@@ -198,7 +198,7 @@ fn opening_and_navigating_a_folder_tracks_history(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::FolderBack, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.folder_navigation.as_ref().unwrap().current, root);
     });
@@ -216,15 +216,15 @@ fn navigating_into_a_subfolder_scans_and_exposes_its_entries(cx: &mut TestAppCon
     host.update(cx, |host, cx| {
         host.handle(Action::PinFolder(root.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.update(cx, |host, cx| {
         host.handle(Action::OpenFolder(root.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.update(cx, |host, cx| {
         host.handle(Action::NavigateFolder(child.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         let snapshot = host
             .snapshot()
@@ -247,11 +247,11 @@ fn unpinning_a_folder_does_not_touch_the_filesystem(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::PinFolder(folder.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.update(cx, |host, cx| {
         host.handle(Action::UnpinFolder(folder.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(host.prefs.dock_folders.is_empty());
     });
@@ -266,7 +266,7 @@ fn picking_a_wallpaper_opens_settings_appearance(cx: &mut TestAppContext) {
         host.preview = false;
         host.handle(Action::PickWallpaper, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let mut opened = false;
     while let Ok(command) = commands.try_recv() {
         if let backend::Command::OpenSettingsPane(pane) = command {

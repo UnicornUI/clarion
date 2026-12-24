@@ -22,7 +22,7 @@ fn settle_exit(visual: &mut VisualTestContext) {
         .cx
         .background_executor()
         .advance_clock(std::time::Duration::from_millis(400));
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 }
 
 /// The palette header's leading mark, by file name (the tests resolve theme
@@ -272,7 +272,7 @@ fn panel_with_fixture_and_windows(
         window.activate_window();
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     (fixture, host, view, visual, window)
 }
 
@@ -305,7 +305,7 @@ fn search_navigation_and_enter_release_the_current_view_and_window_before_launch
         "中文"
     );
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_exit(&mut visual);
     host.read_with(cx, |host, _| {
         assert!(host.panel.is_none());
@@ -332,7 +332,7 @@ fn preedit_enter_arrows_and_escape_never_launch_or_dismiss(cx: &mut TestAppConte
             input.replace_and_mark_text_in_range(None, "中文", None, window, cx)
         });
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("enter down up escape");
     assert_eq!(view.read_with(&visual, |view, _| view.selection), 0);
     host.read_with(cx, |host, _| {
@@ -369,7 +369,7 @@ fn every_non_search_panel_has_a_real_escape_dispatch_path(cx: &mut TestAppContex
             window.activate_window();
             window.refresh();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         visual.simulate_keystrokes("escape");
         settle_exit(&mut visual);
         host.read_with(cx, |host, _| {
@@ -392,7 +392,7 @@ fn header_mouse_close_destroys_the_current_popup_after_event_dispatch(cx: &mut T
         .debug_bounds("preferences-close")
         .expect("Preferences exposes the real red close control");
     visual.simulate_click(close.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(
             host.panel.is_none(),
@@ -415,7 +415,7 @@ fn the_system_menu_settings_row_delegates_to_the_settings_app(cx: &mut TestAppCo
         !visual.simulate_close(),
         "Host owns destruction after the platform callback returns"
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| assert!(host.panel.is_none()));
     assert!(!cx.read(|cx| cx
         .windows()
@@ -427,14 +427,14 @@ fn the_system_menu_settings_row_delegates_to_the_settings_app(cx: &mut TestAppCo
         ShellView::new(host.clone(), super::Surface::Bar, "test".into(), state, cx)
     });
     let mut bar_visual = VisualTestContext::from_window(*bar, cx);
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     // The actual menu-mark control occupies x=10..42, across the menu-bar height.
     bar_visual.simulate_click(point(px(26.), px(12.)), Modifiers::default());
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| assert_eq!(host.panel, Some(Panel::System)));
     let menu_window = cx.update(|cx| testing::popup(&host, cx));
     let mut menu = VisualTestContext::from_window(menu_window.into(), cx);
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
     assert!(
         menu.debug_bounds("system-menu-about").is_some(),
         "the mark's menu carries the About row"
@@ -443,7 +443,7 @@ fn the_system_menu_settings_row_delegates_to_the_settings_app(cx: &mut TestAppCo
         .debug_bounds("system-menu-settings")
         .expect("the menu carries the settings row");
     menu.simulate_click(settings.center(), Modifiers::default());
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(
             host.panel.is_none(),
@@ -503,7 +503,7 @@ fn the_system_menu_dispatches_session_actions_without_touching_the_system(cx: &m
         .debug_bounds("system-menu-shutdown")
         .expect("the shutdown row is painted");
     visual.simulate_click(shutdown.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         matches!(
             commands.try_recv(),
@@ -532,16 +532,16 @@ fn the_about_row_opens_the_machine_card(cx: &mut TestAppContext) {
         };
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let about = visual
         .debug_bounds("system-menu-about")
         .expect("the About row is painted");
     visual.simulate_click(about.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| assert_eq!(host.panel, Some(Panel::About)));
     let card = cx.update(|cx| testing::popup(&host, cx));
     let mut about = VisualTestContext::from_window(card.into(), cx);
-    about.run_until_parked();
+    about.run_until_parked_with_frame();
     let about_card = about
         .debug_bounds("about-card")
         .expect("the About card is painted");
@@ -596,7 +596,7 @@ fn a_click_outside_the_system_menu_dismisses_it(cx: &mut TestAppContext) {
     };
     assert!(!popup.contains(&outside));
     visual.simulate_mouse_down(outside, MouseButton::Left, Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| assert!(host.panel.is_none()));
 }
 
@@ -620,7 +620,7 @@ fn the_osd_paints_a_bottom_centered_pill_with_an_icon_and_track(cx: &mut TestApp
         ShellView::new(host.clone(), super::Surface::Osd, "test".into(), state, cx)
     });
     let mut visual = VisualTestContext::from_window(*osd, cx);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let pill = visual
         .debug_bounds("osd-pill")
         .expect("the OSD pill is painted");
@@ -666,12 +666,12 @@ fn the_bar_battery_indicator_opens_the_standalone_battery_popup(cx: &mut TestApp
         ShellView::new(host.clone(), super::Surface::Bar, "test".into(), state, cx)
     });
     let mut bar_visual = VisualTestContext::from_window(*bar, cx);
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     let battery = bar_visual
         .debug_bounds("menu-battery")
         .expect("a laptop bar carries the battery indicator");
     bar_visual.simulate_click(battery.center(), Modifiers::default());
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.panel, Some(Panel::Battery));
     });
@@ -693,7 +693,7 @@ fn the_battery_popup_carries_the_summary_and_every_power_profile(cx: &mut TestAp
         window.resize(size(px(344.), px(348.)));
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     for id in [
         "battery-summary",
         "battery-modes",
@@ -790,13 +790,13 @@ fn clicking_a_power_profile_waits_for_confirmation_and_sends_the_switch(cx: &mut
         window.resize(size(px(344.), px(348.)));
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     let performance = visual
         .debug_bounds("battery-profile-performance")
         .expect("the performance button");
     visual.simulate_click(performance.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(
             host.system.power_profile,
@@ -839,7 +839,7 @@ fn clicking_a_power_profile_waits_for_confirmation_and_sends_the_switch(cx: &mut
         );
     });
     visual.update(|window, _| window.refresh());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(
             host.system.power_profile,
@@ -879,7 +879,7 @@ fn a_supported_charge_ceiling_paints_the_slider_and_writes_the_threshold(cx: &mu
         window.resize(size(px(344.), px(348.)));
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("battery-charge-limit").is_some(),
         "the charge-limit card is painted on a supported platform"
@@ -903,7 +903,7 @@ fn a_supported_charge_ceiling_paints_the_slider_and_writes_the_threshold(cx: &mu
     // The track maps the middle of its bounds to 50% of the 50–100 span, so a
     // centre click asks the firmware for 75%.
     visual.simulate_click(slider.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let mut sent = Vec::new();
     while let Ok(command) = commands.try_recv() {
         sent.push(command);
@@ -942,7 +942,7 @@ fn the_bar_icon_slots_leave_breathing_room(cx: &mut TestAppContext) {
         ShellView::new(host.clone(), super::Surface::Bar, "test".into(), state, cx)
     });
     let mut bar_visual = VisualTestContext::from_window(*bar, cx);
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     let spotlight = bar_visual
         .debug_bounds("menu-spotlight")
         .expect("the bar carries the launcher button");
@@ -968,12 +968,12 @@ fn the_bar_spotlight_button_opens_the_popup_launcher(cx: &mut TestAppContext) {
         ShellView::new(host.clone(), super::Surface::Bar, "test".into(), state, cx)
     });
     let mut bar_visual = VisualTestContext::from_window(*bar, cx);
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     let button = bar_visual
         .debug_bounds("menu-spotlight")
         .expect("the bar carries the launcher search button");
     bar_visual.simulate_click(button.center(), Modifiers::default());
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.panel, Some(Panel::Spotlight));
     });
@@ -985,7 +985,7 @@ fn delayed_old_preferences_wm_close_cannot_dismiss_a_replacement_panel(cx: &mut 
     assert!(!visual.simulate_close());
     // Replace the window before the queued platform-close task runs.
     let replacement = cx.update(|cx| testing::open_panel(&host, Panel::Controls, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| assert_eq!(host.panel, Some(Panel::Controls)));
     assert!(cx.read(|cx| cx
         .windows()
@@ -1141,7 +1141,7 @@ fn wallpaper_settings_releases_the_exclusive_panel(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(crate::app::Action::PickWallpaper, cx)
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_exit(&mut visual);
     host.read_with(cx, |host, _| assert!(host.panel.is_none()));
     assert!(
@@ -1201,7 +1201,7 @@ fn a_long_window_title_stays_on_one_truncated_dock_menu_row(cx: &mut TestAppCont
         view.read(cx).focus_target(cx).focus(window, cx);
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let card = visual
         .debug_bounds("dock-card-1")
         .expect("the preview card is painted");
@@ -1293,7 +1293,7 @@ fn clicking_outside_a_dock_menu_dismisses_it(cx: &mut TestAppContext) {
         popup.origin.y + px(4.),
     );
     visual.simulate_mouse_down(inside, MouseButton::Left, Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(
             host.panel.is_some(),
@@ -1301,7 +1301,7 @@ fn clicking_outside_a_dock_menu_dismisses_it(cx: &mut TestAppContext) {
         );
     });
     visual.simulate_mouse_down(outside, MouseButton::Left, Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(
             host.panel.is_none(),
@@ -1338,12 +1338,12 @@ fn a_tray_menu_click_opens_the_popup_under_that_icon(cx: &mut TestAppContext) {
     });
     let mut bar_visual = VisualTestContext::from_window(*bar, cx);
     bar_visual.update(|window, _| window.refresh());
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     let bounds = bar_visual
         .debug_bounds("tray-menu-item")
         .expect("the tray icon is painted");
     bar_visual.simulate_click(bounds.center(), Modifiers::default());
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     let mx = f32::from(bounds.center().x);
     host.read_with(cx, |host, _| {
         assert_eq!(
@@ -1405,7 +1405,7 @@ fn a_crowded_tray_folds_the_rest_behind_the_overflow_arrow(cx: &mut TestAppConte
     });
     let mut bar_visual = VisualTestContext::from_window(*bar, cx);
     bar_visual.update(|window, _| window.refresh());
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     for index in 0..5 {
         let selector: &'static str = Box::leak(format!("tray-slot-{index}").into_boxed_str());
         bar_visual
@@ -1429,7 +1429,7 @@ fn a_crowded_tray_folds_the_rest_behind_the_overflow_arrow(cx: &mut TestAppConte
         first_icon
     );
     bar_visual.simulate_click(arrow.center(), Modifiers::default());
-    bar_visual.run_until_parked();
+    bar_visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(
             host.tray_expanded,
@@ -1452,7 +1452,7 @@ fn a_crowded_tray_folds_the_rest_behind_the_overflow_arrow(cx: &mut TestAppConte
     });
     let mut expanded_visual = VisualTestContext::from_window(*expanded_bar, cx);
     expanded_visual.update(|window, _| window.refresh());
-    expanded_visual.run_until_parked();
+    expanded_visual.run_until_parked_with_frame();
     for index in 5..7 {
         let selector: &'static str = Box::leak(format!("tray-slot-{index}").into_boxed_str());
         expanded_visual
@@ -1467,7 +1467,7 @@ fn a_crowded_tray_folds_the_rest_behind_the_overflow_arrow(cx: &mut TestAppConte
         .debug_bounds("tray-overflow")
         .expect("the arrow stays while the tail is unfolded");
     expanded_visual.simulate_click(arrow.center(), Modifiers::default());
-    expanded_visual.run_until_parked();
+    expanded_visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(!host.tray_expanded, "the second click folds the tail again");
     });
@@ -1509,7 +1509,7 @@ fn a_tray_submenu_row_keeps_its_height_with_the_larger_chevron(cx: &mut TestAppC
         host.changed(cx);
     });
     let mut visual = VisualTestContext::from_window(*window, cx);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let row = visual
         .debug_bounds("menu-tray-1")
         .expect("the submenu row is painted");
@@ -1617,7 +1617,7 @@ fn clicking_outside_a_bar_popup_dismisses_it_once_the_exit_ride_finishes(cx: &mu
         MouseButton::Left,
         Modifiers::default(),
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         // The dismissal keeps the surface alive for the closing fade: `panel`
         // stays visible to the view while the ride runs.
@@ -1647,7 +1647,7 @@ fn reduced_motion_releases_a_bar_popup_right_away(cx: &mut TestAppContext) {
     let (_fixture, host, _view, mut visual, window) = panel(cx, Panel::Controls);
     host.update(cx, |host, _| host.prefs.reduce_motion = true);
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(host.panel.is_none());
         assert!(!host.panel_exit, "reduced motion snaps the release");
@@ -1732,7 +1732,7 @@ fn the_launcher_command_opens_the_presentation_the_preferences_select(cx: &mut T
     let host = cx
         .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
     host.update(cx, |host, cx| host.handle(Action::Launcher, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         host.read_with(cx, |host, _| host.panel.clone()),
         Some(Panel::Apps),
@@ -1744,7 +1744,7 @@ fn the_launcher_command_opens_the_presentation_the_preferences_select(cx: &mut T
         host.prefs.launcher_presentation = LauncherPresentation::Palette;
         host.handle(Action::Launcher, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         host.read_with(cx, |host, _| host.panel.clone()),
         Some(Panel::Spotlight)
@@ -1752,14 +1752,14 @@ fn the_launcher_command_opens_the_presentation_the_preferences_select(cx: &mut T
     // A second launcher press closes the open palette. The palette keeps its
     // surface alive for the closing fade, so the release timer has to run.
     host.update(cx, |host, cx| host.handle(Action::Launcher, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         host.read_with(cx, |host, _| (host.panel.clone(), host.panel_exit)),
         (Some(Panel::Spotlight), true)
     );
     cx.background_executor()
         .advance_clock(std::time::Duration::from_millis(400));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(host.read_with(cx, |host, _| host.panel.clone()), None);
 }
 
@@ -1769,7 +1769,7 @@ fn the_bar_clipboard_control_opens_the_spotlight_clipboard_page(cx: &mut TestApp
     let host = cx
         .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
     host.update(cx, |host, cx| host.handle(Action::Clipboard, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         host.read_with(cx, |host, _| (host.panel.clone(), host.spotlight_clipboard)),
         (Some(Panel::Spotlight), true),
@@ -1778,7 +1778,7 @@ fn the_bar_clipboard_control_opens_the_spotlight_clipboard_page(cx: &mut TestApp
     let window = cx.update(|cx| testing::popup(&host, cx));
     let view = window.root(cx).expect("the clipboard view exists");
     let visual = VisualTestContext::from_window(window.into(), cx);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette.mode.clone()),
         Mode::Clipboard,
@@ -1811,7 +1811,7 @@ fn the_launcher_palette_ranks_scored_matches_and_enter_launches(cx: &mut TestApp
     });
     assert_eq!(names, vec!["Alpha Browser".to_owned()]);
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_exit(&mut visual);
     host.read_with(cx, |host, _| {
         assert!(host.panel.is_none());
@@ -1840,7 +1840,7 @@ fn the_palette_runs_a_slash_mode_command_and_clears_the_draft(cx: &mut TestAppCo
         "the slash draft offers its one matching command"
     );
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| (view.palette.mode, view.query.clone())),
         (Mode::Apps, String::new()),
@@ -1857,7 +1857,7 @@ fn the_palette_runs_a_slash_mode_command_and_clears_the_draft(cx: &mut TestAppCo
     );
     visual.simulate_input("/list");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_layout(&view.state)),
         super::LauncherLayout::List
@@ -1871,7 +1871,7 @@ fn palette_backspace_unwinds_the_override_but_not_a_mode_switch(cx: &mut TestApp
     visual.simulate_keystrokes("ctrl-1");
     visual.simulate_input("/list");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| (
             view.palette.mode,
@@ -1881,7 +1881,7 @@ fn palette_backspace_unwinds_the_override_but_not_a_mode_switch(cx: &mut TestApp
         (Mode::Apps, super::LauncherLayout::List, String::new())
     );
     visual.simulate_keystrokes("backspace");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| (
             view.palette.mode,
@@ -1893,7 +1893,7 @@ fn palette_backspace_unwinds_the_override_but_not_a_mode_switch(cx: &mut TestApp
     // Mode switches replace the session instead of stacking it (the reference
     // does the same), so a further backspace has nothing to unwind.
     visual.simulate_keystrokes("backspace");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette.mode),
         Mode::Apps
@@ -1921,7 +1921,7 @@ fn palette_commands_report_scope_and_unimplemented_entries(cx: &mut TestAppConte
     // Typing the out-of-scope command anyway explains instead of doing nothing.
     visual.simulate_input("/grid");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette.mode),
         Mode::Search
@@ -1935,14 +1935,14 @@ fn palette_commands_report_scope_and_unimplemented_entries(cx: &mut TestAppConte
     visual.simulate_keystrokes("ctrl-a backspace");
     visual.simulate_input("/calc 2*3");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_error.clone()),
         Some("该命令尚未接入".to_owned())
     );
     // Escape clears the rejected draft before it closes anything.
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| (
             view.query.clone(),
@@ -1951,7 +1951,7 @@ fn palette_commands_report_scope_and_unimplemented_entries(cx: &mut TestAppConte
         (String::new(), false)
     );
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(
             host.panel,
@@ -1968,7 +1968,7 @@ fn palette_system_actions_hand_off_to_the_worker(cx: &mut TestAppContext) {
     let received = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_input("/lock");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let command = received
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("the lock request reaches the backend");
@@ -1993,7 +1993,7 @@ fn palette_settings_actions_toggle_preferences(cx: &mut TestAppContext) {
     assert!(!host.read_with(cx, |host, _| host.prefs.reduce_motion));
     visual.simulate_input("/reduce-motion");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(
             host.prefs.reduce_motion,
@@ -2008,7 +2008,7 @@ fn the_web_page_searches_through_engines(cx: &mut TestAppContext) {
     let received = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_input("/search");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-web-google").is_some()
             && visual.debug_bounds("spotlight-web-bilibili").is_some(),
@@ -2017,20 +2017,20 @@ fn the_web_page_searches_through_engines(cx: &mut TestAppContext) {
 
     // A bare query keeps every engine, each with its own encoded search.
     visual.simulate_input("rust wayland");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("spotlight-web-duckduckgo").is_some());
 
     // An engine prefix narrows to one row and Enter opens it.
     visual.simulate_keystrokes("ctrl-a backspace");
     visual.simulate_input("gh tokio");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("spotlight-web-github").is_some());
     assert!(
         visual.debug_bounds("spotlight-web-google").is_none(),
         "the prefix hides the other engines"
     );
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let command = received
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("the search reaches the backend");
@@ -2055,9 +2055,9 @@ fn the_screen_off_command_reaches_the_compositor(cx: &mut TestAppContext) {
     let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
     let received = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_input("/screen-off");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let command = received
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("the screen-off command reaches the backend");
@@ -2079,16 +2079,16 @@ fn the_web_page_opens_a_literal_url(cx: &mut TestAppContext) {
     let received = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_input("/web");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_input("https://example.com/a?b=1");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-web-url").is_some(),
         "a URL becomes its own row"
     );
     assert!(visual.debug_bounds("spotlight-web-google").is_none());
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let command = received
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("the URL reaches the backend");
@@ -2104,7 +2104,7 @@ fn the_actions_page_lists_filters_and_runs_compositor_actions(cx: &mut TestAppCo
     let received = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_input("/actions");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual
             .debug_bounds("spotlight-action-window.close")
@@ -2123,7 +2123,7 @@ fn the_actions_page_lists_filters_and_runs_compositor_actions(cx: &mut TestAppCo
 
     // The draft narrows the catalog by title, keyword or section.
     visual.simulate_input("关闭窗口");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual
         .debug_bounds("spotlight-action-window.close")
         .is_some());
@@ -2135,7 +2135,7 @@ fn the_actions_page_lists_filters_and_runs_compositor_actions(cx: &mut TestAppCo
     );
 
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let command = received
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("the compositor action reaches the backend");
@@ -2159,9 +2159,9 @@ fn the_actions_page_runs_shell_actions_and_pops_back(cx: &mut TestAppContext) {
     let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_input("/actions");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_input("动画");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual
             .debug_bounds("spotlight-toggle-settings.reduce-motion")
@@ -2177,7 +2177,7 @@ fn the_actions_page_runs_shell_actions_and_pops_back(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("ctrl-a backspace");
     visual.simulate_input("减少动效");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(
             host.prefs.reduce_motion,
@@ -2188,9 +2188,9 @@ fn the_actions_page_runs_shell_actions_and_pops_back(cx: &mut TestAppContext) {
     // An empty draft backspaces out of the tool page, back to the sheet's
     // previous state instead of closing it.
     visual.simulate_keystrokes("ctrl-a backspace");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("backspace");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual
             .debug_bounds("spotlight-action-window.close")
@@ -2212,7 +2212,7 @@ fn right_clicking_a_palette_tile_opens_a_menu_surface_over_the_palette(cx: &mut 
     let tile = point(px(450.), px(320.));
     visual.simulate_mouse_down(tile, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(tile, MouseButton::Right, Modifiers::none());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let menu = host
         .read_with(cx, |host, _| host.menu)
         .expect("right-clicking a tile opens its application menu");
@@ -2243,7 +2243,7 @@ fn right_clicking_a_palette_tile_opens_a_menu_surface_over_the_palette(cx: &mut 
         MouseButton::Left,
         Modifiers::none(),
     );
-    menu_visual.run_until_parked();
+    menu_visual.run_until_parked_with_frame();
     assert!(host.read_with(cx, |host, _| host.menu.is_some()));
     // ...while a click outside folds it away and leaves the palette alone.
     menu_visual.simulate_mouse_down(
@@ -2251,7 +2251,7 @@ fn right_clicking_a_palette_tile_opens_a_menu_surface_over_the_palette(cx: &mut 
         MouseButton::Left,
         Modifiers::none(),
     );
-    menu_visual.run_until_parked();
+    menu_visual.run_until_parked_with_frame();
     assert!(
         host.read_with(cx, |host, _| host.menu.is_none()),
         "a click outside folds the menu"
@@ -2265,10 +2265,10 @@ fn right_clicking_a_palette_tile_opens_a_menu_surface_over_the_palette(cx: &mut 
     visual.simulate_input("a");
     assert_eq!(view.read_with(&visual, |view, _| view.query.clone()), "a");
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(view.read_with(&visual, |view, _| view.query.clone()), "");
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| assert!(host.panel_exit));
 }
 
@@ -2303,11 +2303,11 @@ fn palette_enter_opens_the_selected_tile_after_hidden_category_apps(cx: &mut Tes
     for _ in 0..6 {
         visual.simulate_keystrokes("down");
     }
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(view.read_with(&visual, |view, _| view.selection), 6);
 
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_exit(&mut visual);
     host.read_with(cx, |host, _| {
         assert_eq!(
@@ -2322,12 +2322,12 @@ fn palette_enter_opens_the_selected_tile_after_hidden_category_apps(cx: &mut Tes
 fn a_bare_slash_needs_navigation_before_enter_runs_a_command(cx: &mut TestAppContext) {
     let (_fixture, _host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_input("/");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     // Enter right after typing `/` explains the syntax instead of running the
     // first row, so an accidental Enter never executes a command.
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     view.read_with(&visual, |view, _| {
         assert!(view.palette_error.is_some());
         assert_eq!(view.query, "/");
@@ -2335,9 +2335,9 @@ fn a_bare_slash_needs_navigation_before_enter_runs_a_command(cx: &mut TestAppCon
 
     // Once the keyboard walked the list, Enter runs the highlighted row.
     visual.simulate_keystrokes("down");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     view.read_with(&visual, |view, _| {
         assert!(view.palette_error.is_none(), "the highlighted command ran");
         assert_ne!(view.query, "/", "the command applied to the session");
@@ -2347,7 +2347,7 @@ fn a_bare_slash_needs_navigation_before_enter_runs_a_command(cx: &mut TestAppCon
 #[gpui::test]
 fn slash_routes_swap_the_header_glyph(cx: &mut TestAppContext) {
     let (_fixture, _host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         header_mark(&view, &mut visual),
         "software-store-symbolic.svg",
@@ -2355,7 +2355,7 @@ fn slash_routes_swap_the_header_glyph(cx: &mut TestAppContext) {
     );
 
     visual.simulate_input("/lock");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         header_mark(&view, &mut visual),
         "explore-symbolic.svg",
@@ -2365,7 +2365,7 @@ fn slash_routes_swap_the_header_glyph(cx: &mut TestAppContext) {
     for _ in 0..5 {
         visual.simulate_keystrokes("backspace");
     }
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         header_mark(&view, &mut visual),
         "software-store-symbolic.svg",
@@ -2378,7 +2378,7 @@ fn the_command_list_keeps_the_command_mark(cx: &mut TestAppContext) {
     let (_fixture, _host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_input("/command");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         header_mark(&view, &mut visual),
         "layers-button-symbolic.svg",
@@ -2395,13 +2395,13 @@ fn the_command_list_keeps_the_command_mark(cx: &mut TestAppContext) {
 fn the_header_mark_names_the_mode_not_the_selection(cx: &mut TestAppContext) {
     let (_fixture, _host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_input("/");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(header_mark(&view, &mut visual), "explore-symbolic.svg");
     // The completion list narrows to the clipboard command, but the header is
     // about the mode the sheet is in, so the row under the keyboard does not
     // move it.
     visual.simulate_input("clipboard");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         header_mark(&view, &mut visual),
         "explore-symbolic.svg",
@@ -2411,14 +2411,14 @@ fn the_header_mark_names_the_mode_not_the_selection(cx: &mut TestAppContext) {
     // Entering the clipboard mode does: the mark stays for as long as the user
     // keeps searching there.
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         header_mark(&view, &mut visual),
         "category-search-symbolic.svg",
         "the clipboard mode takes its own mark"
     );
     visual.simulate_input("abc");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         header_mark(&view, &mut visual),
         "category-search-symbolic.svg",
@@ -2428,7 +2428,7 @@ fn the_header_mark_names_the_mode_not_the_selection(cx: &mut TestAppContext) {
     // The applications grid is the store mark's home.
     let (_fixture, _host, apps_view, mut apps_visual, _window) = panel(cx, Panel::Spotlight);
     apps_visual.simulate_keystrokes("ctrl-1");
-    apps_visual.run_until_parked();
+    apps_visual.run_until_parked_with_frame();
     assert_eq!(
         header_mark(&apps_view, &mut apps_visual),
         "software-store-symbolic.svg",
@@ -2480,14 +2480,14 @@ fn the_clipboard_mode_copies_the_highlighted_entry(cx: &mut TestAppContext) {
 
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-clip-text:newer").is_some(),
         "the clipboard mode paints its rows"
     );
 
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match next_service_command(&received) {
         Command::Copy(id) => assert_eq!(id, "text:newer"),
         other => panic!("expected a copy command, got {other:?}"),
@@ -2505,13 +2505,13 @@ fn clipboard_history_controls_live_in_the_spotlight_page(cx: &mut TestAppContext
     let received = cx.update(|cx| testing::capture_service(&host, cx));
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let pause = visual
         .debug_bounds("spotlight-clipboard-pause")
         .expect("the quick-action row owns the pause control");
     visual.simulate_click(pause.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match next_service_command(&received) {
         Command::Pause(true) => {}
         other => panic!("expected a pause command, got {other:?}"),
@@ -2525,9 +2525,9 @@ fn clipboard_history_controls_live_in_the_spotlight_page(cx: &mut TestAppContext
         host.clipboard_paused = true;
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("alt-s");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match next_service_command(&received) {
         Command::Pause(false) => {}
         other => panic!("Alt+S must resume capture, got {other:?}"),
@@ -2552,9 +2552,9 @@ fn shift_enter_copies_and_keeps_the_clipboard_open(cx: &mut TestAppContext) {
 
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("shift-enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(matches!(next_service_command(&received), Command::Copy(_)));
     host.read_with(cx, |host, _| {
         assert_eq!(
@@ -2582,9 +2582,9 @@ fn delete_drops_the_highlighted_clipboard_row(cx: &mut TestAppContext) {
 
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("delete");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match next_service_command(&received) {
         Command::Delete(id) => assert_eq!(id, "text:newer"),
         other => panic!("expected a delete command, got {other:?}"),
@@ -2614,7 +2614,7 @@ fn the_clipboard_details_layout_previews_the_selected_entry(cx: &mut TestAppCont
 
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-clipboard-list").is_some(),
         "the clipboard opens on the details layout"
@@ -2641,7 +2641,7 @@ fn the_clipboard_layout_chip_flips_the_columns(cx: &mut TestAppContext) {
     });
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-clipboard-list").is_some(),
         "the clipboard starts on the details layout"
@@ -2653,7 +2653,7 @@ fn the_clipboard_layout_chip_flips_the_columns(cx: &mut TestAppContext) {
         .debug_bounds("spotlight-clipboard-layout")
         .expect("the layout chip is painted");
     visual.simulate_click(chip.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-clipboard-list").is_none(),
         "the chip folds the sheet back to the compact list"
@@ -2663,7 +2663,7 @@ fn the_clipboard_layout_chip_flips_the_columns(cx: &mut TestAppContext) {
         .debug_bounds("spotlight-clipboard-layout")
         .expect("the chip stays painted in the compact layout");
     visual.simulate_click(chip.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-clipboard-list").is_some(),
         "a second click opens the details columns again"
@@ -2688,7 +2688,7 @@ fn clipboard_type_tags_filter_by_content_kind(cx: &mut TestAppContext) {
 
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("spotlight-clip-text:a").is_some());
     assert!(visual.debug_bounds("spotlight-clip-image:b").is_some());
     assert!(visual.debug_bounds("spotlight-clip-files:c").is_some());
@@ -2700,7 +2700,7 @@ fn clipboard_type_tags_filter_by_content_kind(cx: &mut TestAppContext) {
     // Alt+T keeps only the text entries; the shortcut is the same switch the
     // tag itself makes.
     visual.simulate_keystrokes("alt-t");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_clipboard_filter),
         Some(ClipboardFilter::Text)
@@ -2714,7 +2714,7 @@ fn clipboard_type_tags_filter_by_content_kind(cx: &mut TestAppContext) {
 
     // A repeated shortcut clears the tag again.
     visual.simulate_keystrokes("alt-t");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_clipboard_filter),
         None
@@ -2722,7 +2722,7 @@ fn clipboard_type_tags_filter_by_content_kind(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds("spotlight-clip-image:b").is_some());
 
     visual.simulate_keystrokes("alt-i");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_clipboard_filter),
         Some(ClipboardFilter::Image)
@@ -2731,7 +2731,7 @@ fn clipboard_type_tags_filter_by_content_kind(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds("spotlight-clip-text:a").is_none());
 
     visual.simulate_keystrokes("alt-f");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_clipboard_filter),
         Some(ClipboardFilter::Files)
@@ -2748,7 +2748,7 @@ fn clipboard_type_tags_filter_by_content_kind(cx: &mut TestAppContext) {
         .debug_bounds("spotlight-clip-tag-files")
         .expect("the files tag is painted");
     visual.simulate_click(tag.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_clipboard_filter),
         None,
@@ -2774,7 +2774,7 @@ fn the_clipboard_details_preview_an_opaque_payload(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("enter");
     visual.simulate_input("/detail");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-clipboard-binary").is_some(),
         "the preview names the payload class instead of an empty text block"
@@ -2787,17 +2787,17 @@ fn the_clipboard_details_preview_an_opaque_payload(cx: &mut TestAppContext) {
     // The compact row copies it back unchanged.
     visual.simulate_input("/compact");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("spotlight-clip-blob:video").is_some());
 }
 
 #[gpui::test]
 fn clipboard_shortcuts_only_apply_inside_the_clipboard_mode(cx: &mut TestAppContext) {
     let (_fixture, _host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("alt-t");
     visual.simulate_keystrokes("alt-d");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_clipboard_filter),
         None,
@@ -2813,9 +2813,9 @@ fn clipboard_shortcuts_only_apply_inside_the_clipboard_mode(cx: &mut TestAppCont
 
     // Typing the command is not entering the mode either.
     visual.simulate_input("/clipboard");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("alt-t");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_clipboard_filter),
         None,
@@ -2839,18 +2839,18 @@ fn alt_d_flips_the_clipboard_layout(cx: &mut TestAppContext) {
     });
     visual.simulate_input("/clipboard");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("spotlight-clipboard-list").is_some());
 
     visual.simulate_keystrokes("alt-d");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-clipboard-list").is_none(),
         "Alt+D folds the details columns away"
     );
 
     visual.simulate_keystrokes("alt-d");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-clipboard-list").is_some(),
         "and opens them again"
@@ -2861,22 +2861,22 @@ fn alt_d_flips_the_clipboard_layout(cx: &mut TestAppContext) {
 fn ctrl_j_k_and_ctrl_n_p_walk_the_palette_lists(cx: &mut TestAppContext) {
     let (_fixture, _host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_keystrokes("ctrl-1");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let selection =
         |visual: &mut VisualTestContext| view.read_with(visual, |view, _| view.selection);
     assert_eq!(selection(&mut visual), 0);
 
     visual.simulate_keystrokes("ctrl-j");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(selection(&mut visual), 1, "Ctrl+J steps down like Down");
     visual.simulate_keystrokes("ctrl-n");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(selection(&mut visual), 2, "Ctrl+N steps down like Down");
     visual.simulate_keystrokes("ctrl-k");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(selection(&mut visual), 1, "Ctrl+K steps up like Up");
     visual.simulate_keystrokes("ctrl-p");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(selection(&mut visual), 0, "Ctrl+P steps up like Up");
 }
 
@@ -2886,7 +2886,7 @@ fn spotlight_app_list_rows_use_the_roomier_list_geometry(cx: &mut TestAppContext
     visual.simulate_keystrokes("ctrl-1");
     visual.simulate_input("/list");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let row = visual
         .debug_bounds("spotlight-app-alpha.desktop")
@@ -2915,7 +2915,7 @@ fn spotlight_rules_are_hairlines(cx: &mut TestAppContext) {
 fn command_rows_have_a_leading_icon_and_a_slash_subtitle(cx: &mut TestAppContext) {
     let (_fixture, _host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_input(">dark");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let row = visual
         .debug_bounds("spotlight-command-theme.dark")
@@ -2947,7 +2947,7 @@ fn selecting_a_category_tag_filters_the_grid_tiles(cx: &mut TestAppContext) {
     let center = tag.center();
     visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
     visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     view.read_with(&visual, |view, _| {
         assert_eq!(
             view.palette_category,
@@ -3002,7 +3002,7 @@ fn the_wide_grid_fits_six_tiles_on_one_row(cx: &mut TestAppContext) {
     ];
     let (_fixture, _host, _view, mut visual, _window) =
         panel_with_apps(cx, Panel::Spotlight, &apps);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let mut tiles = Vec::new();
     for selector in [
@@ -3046,7 +3046,7 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
         host.clipboard_available = true;
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     assert!(
         visual.debug_bounds("spotlight-status-bar").is_some(),
@@ -3055,7 +3055,7 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
     assert!(visual.debug_bounds("spotlight-actions-menu").is_none());
 
     visual.simulate_keystrokes("ctrl-b");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let (menu_window, mut menu) = spotlight_menu(&host, cx);
     assert!(menu.debug_bounds("spotlight-actions-menu").is_some());
     assert!(
@@ -3073,7 +3073,7 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
 
     // Up/Down walk the card, not the palette underneath.
     menu.simulate_keystrokes("down");
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
     assert_eq!(
         menu_window
             .update(cx, |view, _, _| view.spotlight_menu_selection)
@@ -3088,7 +3088,7 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
 
     // Ctrl+J / Ctrl+K walk the card with the same reach as the arrow keys.
     menu.simulate_keystrokes("ctrl-k");
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
     assert_eq!(
         menu_window
             .update(cx, |view, _, _| view.spotlight_menu_selection)
@@ -3097,7 +3097,7 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
         "Ctrl+K steps back up the card"
     );
     menu.simulate_keystrokes("ctrl-j");
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
     assert_eq!(
         menu_window
             .update(cx, |view, _, _| view.spotlight_menu_selection)
@@ -3109,7 +3109,7 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
     // The card is a second window now, so a sheet that still holds the
     // keyboard must forward the step instead of walking its hidden selection.
     visual.simulate_keystrokes("ctrl-k");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         menu_window
             .update(cx, |view, _, _| view.spotlight_menu_selection)
@@ -3118,7 +3118,7 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
         "the sheet forwards Ctrl+K to the card"
     );
     visual.simulate_keystrokes("ctrl-j");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         menu_window
             .update(cx, |view, _, _| view.spotlight_menu_selection)
@@ -3129,7 +3129,7 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
 
     // Escape folds only the card.
     menu.simulate_keystrokes("escape");
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
     assert!(host.read_with(cx, |host, _| host.spotlight_menu.is_none()));
     assert!(visual.debug_bounds("spotlight-status-bar").is_some());
     host.read_with(cx, |host, _| {
@@ -3142,9 +3142,9 @@ fn ctrl_b_opens_a_dynamic_action_card_for_the_selection(cx: &mut TestAppContext)
 
     // The clipboard body derives a different list from its own selection.
     visual.simulate_keystrokes("ctrl-3");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("ctrl-b");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let (_, mut menu) = spotlight_menu(&host, cx);
     assert!(menu.debug_bounds("spotlight-action-copy").is_some());
     assert!(menu.debug_bounds("spotlight-action-pin").is_some());
@@ -3169,7 +3169,7 @@ fn the_action_card_runs_the_clicked_row(cx: &mut TestAppContext) {
     });
     visual.simulate_keystrokes("ctrl-3");
     visual.simulate_keystrokes("ctrl-b");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let (_, mut menu) = spotlight_menu(&host, cx);
     let row = menu
@@ -3178,7 +3178,7 @@ fn the_action_card_runs_the_clicked_row(cx: &mut TestAppContext) {
     let center = row.center();
     menu.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
     menu.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
 
     view.read_with(&visual, |view, _| {
         assert_eq!(
@@ -3201,7 +3201,7 @@ fn the_action_card_runs_the_clicked_row(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_status_strip_is_full_bleed_and_balanced(cx: &mut TestAppContext) {
     let (_fixture, host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let bar = visual
         .debug_bounds("spotlight-status-bar")
         .expect("the sheet carries its status strip");
@@ -3233,7 +3233,7 @@ fn the_status_strip_is_full_bleed_and_balanced(cx: &mut TestAppContext) {
     );
 
     visual.simulate_keystrokes("ctrl-b");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let (_, mut menu) = spotlight_menu(&host, cx);
     let card = menu
         .debug_bounds("spotlight-actions-menu")
@@ -3286,7 +3286,7 @@ fn the_resting_grid_hides_the_rule_below_its_third_row(cx: &mut TestAppContext) 
     ];
     let (_fixture, _host, _view, mut visual, _window) =
         panel_with_apps(cx, Panel::Spotlight, &apps);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let bar = visual
         .debug_bounds("spotlight-status-bar")
@@ -3317,7 +3317,7 @@ fn the_file_action_card_previews_the_selected_file(cx: &mut TestAppContext) {
     let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_keystrokes("ctrl-4");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let image = std::path::PathBuf::from("/home/test/Pictures/photo.png");
     host.update(cx, |host, cx| {
@@ -3333,10 +3333,10 @@ fn the_file_action_card_previews_the_selected_file(cx: &mut TestAppContext) {
         }]);
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     visual.simulate_keystrokes("ctrl-b");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let (_, mut menu) = spotlight_menu(&host, cx);
     assert!(
         menu.debug_bounds("spotlight-action-reveal").is_some(),
@@ -3348,7 +3348,7 @@ fn the_file_action_card_previews_the_selected_file(cx: &mut TestAppContext) {
     let center = row.center();
     menu.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
     menu.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
 
     let mut previewed = None;
     while let Ok(command) = commands.try_recv() {
@@ -3386,7 +3386,7 @@ fn a_copied_file_offers_open_and_preview_in_the_clipboard_card(cx: &mut TestAppC
     });
     visual.simulate_keystrokes("ctrl-3");
     visual.simulate_keystrokes("ctrl-b");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let (_, mut menu) = spotlight_menu(&host, cx);
     assert!(
@@ -3399,7 +3399,7 @@ fn a_copied_file_offers_open_and_preview_in_the_clipboard_card(cx: &mut TestAppC
     let center = row.center();
     menu.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
     menu.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
 
     let mut opened = None;
     while let Ok(command) = commands.try_recv() {
@@ -3423,13 +3423,13 @@ fn escape_in_the_launcher_menu_folds_only_the_menu(cx: &mut TestAppContext) {
     let tile = point(px(450.), px(320.));
     visual.simulate_mouse_down(tile, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(tile, MouseButton::Right, Modifiers::none());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let menu = host
         .read_with(cx, |host, _| host.menu)
         .expect("right-clicking a tile opens its application menu");
     let mut menu_visual = VisualTestContext::from_window(menu.into(), cx);
     menu_visual.simulate_keystrokes("escape");
-    menu_visual.run_until_parked();
+    menu_visual.run_until_parked_with_frame();
     assert!(
         host.read_with(cx, |host, _| host.menu.is_none()),
         "escape folds the menu away"
@@ -3440,7 +3440,7 @@ fn escape_in_the_launcher_menu_folds_only_the_menu(cx: &mut TestAppContext) {
     });
     // The menu gave the keyboard back, so the launcher still closes.
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| assert!(host.panel_exit));
 }
 
@@ -3464,7 +3464,7 @@ fn right_clicking_a_launchpad_tile_keeps_the_launchpad_closeable(cx: &mut TestAp
         .center();
     visual.simulate_mouse_down(tile, MouseButton::Right, Modifiers::none());
     visual.simulate_mouse_up(tile, MouseButton::Right, Modifiers::none());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let menu = host
         .read_with(cx, |host, _| host.menu)
         .expect("right-clicking a tile opens its application menu");
@@ -3473,13 +3473,13 @@ fn right_clicking_a_launchpad_tile_keeps_the_launchpad_closeable(cx: &mut TestAp
     // Escape in the menu folds it away and the launchpad stays up...
     let mut menu_visual = VisualTestContext::from_window(menu.into(), cx);
     menu_visual.simulate_keystrokes("escape");
-    menu_visual.run_until_parked();
+    menu_visual.run_until_parked_with_frame();
     assert!(host.read_with(cx, |host, _| host.menu.is_none()));
     host.read_with(cx, |host, _| assert_eq!(host.panel, Some(Panel::Apps)));
     // ...so the next escape can still close the launcher. The surface rides
     // its fade out, so the panel stays visible until the Host releases it.
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(host.panel_exit, "the launchpad rides its fade out");
         assert_eq!(host.panel, Some(Panel::Apps));
@@ -3489,34 +3489,34 @@ fn right_clicking_a_launchpad_tile_keeps_the_launchpad_closeable(cx: &mut TestAp
 #[gpui::test]
 fn mode_shortcuts_and_tab_walk_every_page_including_commands(cx: &mut TestAppContext) {
     let (_fixture, _host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let mode = |visual: &mut VisualTestContext| view.read_with(visual, |view, _| view.palette.mode);
 
     visual.simulate_keystrokes("ctrl-1");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(mode(&mut visual), Mode::Apps);
     visual.simulate_keystrokes("ctrl-2");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(mode(&mut visual), Mode::Commands);
     visual.simulate_keystrokes("ctrl-3");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(mode(&mut visual), Mode::Clipboard);
     visual.simulate_keystrokes("ctrl-4");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(mode(&mut visual), Mode::Files);
     visual.simulate_keystrokes("ctrl-5");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(mode(&mut visual), Mode::Wallpapers);
 
     visual.simulate_keystrokes("tab");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         mode(&mut visual),
         Mode::Apps,
         "Tab wraps after the wallpapers"
     );
     visual.simulate_keystrokes("shift-tab");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         mode(&mut visual),
         Mode::Wallpapers,
@@ -3524,10 +3524,10 @@ fn mode_shortcuts_and_tab_walk_every_page_including_commands(cx: &mut TestAppCon
     );
 
     visual.simulate_keystrokes("ctrl-0");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(mode(&mut visual), Mode::Search);
     visual.simulate_keystrokes("tab");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         mode(&mut visual),
         Mode::Commands,
@@ -3541,7 +3541,7 @@ fn file_rows_render_and_enter_opens_while_ctrl_enter_reveals(cx: &mut TestAppCon
     let (_fixture, host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_keystrokes("ctrl-4");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let report = std::path::PathBuf::from("/home/test/Documents/report.txt");
     let notes = std::path::PathBuf::from("/home/test/Documents/notes.md");
@@ -3569,7 +3569,7 @@ fn file_rows_render_and_enter_opens_while_ctrl_enter_reveals(cx: &mut TestAppCon
         ]);
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(visual.debug_bounds("spotlight-file-0").is_some());
     assert!(visual.debug_bounds("spotlight-file-1").is_some());
     assert_eq!(
@@ -3580,7 +3580,7 @@ fn file_rows_render_and_enter_opens_while_ctrl_enter_reveals(cx: &mut TestAppCon
 
     visual.simulate_keystrokes("down");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let mut opened = None;
     while let Ok(command) = commands.try_recv() {
         if let backend::Command::OpenPath(path) = command {
@@ -3597,7 +3597,7 @@ fn file_rows_render_and_enter_opens_while_ctrl_enter_reveals(cx: &mut TestAppCon
     let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_keystrokes("ctrl-4");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.update(cx, |host, cx| {
         host.file_query = "report".into();
         host.file_hits = Arc::new(vec![FileHit {
@@ -3611,9 +3611,9 @@ fn file_rows_render_and_enter_opens_while_ctrl_enter_reveals(cx: &mut TestAppCon
         }]);
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("ctrl-enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let mut revealed = None;
     while let Ok(command) = commands.try_recv() {
         if let backend::Command::OpenPath(path) = command {
@@ -3646,7 +3646,7 @@ fn the_wallpaper_gallery_marks_the_current_image_and_clicking_applies_one(cx: &m
         host.changed(cx);
     });
     visual.simulate_keystrokes("ctrl-5");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette.mode),
         Mode::Wallpapers
@@ -3662,7 +3662,7 @@ fn the_wallpaper_gallery_marks_the_current_image_and_clicking_applies_one(cx: &m
         .expect("the second preview is painted")
         .center();
     visual.simulate_click(tile, Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.current_wallpaper.as_deref(), Some(other.as_path()));
     });
@@ -3708,7 +3708,7 @@ fn open_auth_with(
         window.activate_window();
         window.refresh();
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     (fixture, host, visual, window)
 }
 
@@ -3748,7 +3748,7 @@ fn assert_card_matches_glass(
 #[gpui::test]
 fn a_polkit_request_opens_the_modal_card_over_the_open_panel(cx: &mut TestAppContext) {
     let (_fixture, host, mut visual, window) = open_auth(cx);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     assert!(visual.debug_bounds("auth-card").is_some());
     assert!(visual.debug_bounds("auth-field").is_some());
@@ -3813,11 +3813,11 @@ fn a_polkit_request_opens_the_modal_card_over_the_open_panel(cx: &mut TestAppCon
 fn the_secure_field_keeps_the_real_secret_and_enter_submits_it(cx: &mut TestAppContext) {
     let (_fixture, host, mut visual, window) = open_auth(cx);
     let service = cx.update(|cx| testing::capture_service(&host, cx));
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     let input = window.update(cx, |view, _, _| view.input.clone()).unwrap();
     visual.simulate_input("hunter2");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     input.read_with(cx, |input, _| {
         assert_eq!(
             input.text(),
@@ -3832,7 +3832,7 @@ fn the_secure_field_keeps_the_real_secret_and_enter_submits_it(cx: &mut TestAppC
     });
 
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match service.try_recv().expect("Enter sends one password") {
         crate::services::Command::AuthSubmit { cookie, secret } => {
             assert_eq!(cookie, "cookie-1");
@@ -3855,7 +3855,7 @@ fn the_secure_field_keeps_the_real_secret_and_enter_submits_it(cx: &mut TestAppC
 fn escape_cancels_the_request_and_removes_the_dialog(cx: &mut TestAppContext) {
     let (_fixture, host, mut visual, window) = open_auth(cx);
     let service = cx.update(|cx| testing::capture_service(&host, cx));
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     visual.simulate_keystrokes("escape");
     settle_exit(&mut visual);
@@ -3885,7 +3885,7 @@ fn escape_cancels_the_request_and_removes_the_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_closed_request_dismisses_only_the_dialog(cx: &mut TestAppContext) {
     let (_fixture, host, mut visual, window) = open_auth(cx);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     cx.update(|cx| {
         testing::service_event(
@@ -3912,7 +3912,7 @@ fn a_closed_request_dismisses_only_the_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_prompt_and_a_rejected_password_update_the_open_card(cx: &mut TestAppContext) {
     let (_fixture, host, mut visual, _window) = open_auth(cx);
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     cx.update(|cx| {
         testing::service_event(
@@ -3933,7 +3933,7 @@ fn a_prompt_and_a_rejected_password_update_the_open_card(cx: &mut TestAppContext
             cx,
         );
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     host.read_with(cx, |host, _| {
         let auth = host
@@ -3960,7 +3960,7 @@ fn a_window_manager_close_cancels_the_pending_request(cx: &mut TestAppContext) {
         !visual.simulate_close(),
         "Host owns destruction after the platform callback returns"
     );
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     match service
         .try_recv()
@@ -4032,7 +4032,7 @@ fn an_echo_prompt_accepts_a_username_through_the_same_card(cx: &mut TestAppConte
             cx,
         )
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(
             host.auth.as_ref().expect("dialog").echo,
@@ -4042,7 +4042,7 @@ fn an_echo_prompt_accepts_a_username_through_the_same_card(cx: &mut TestAppConte
 
     visual.simulate_input("alice");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match service.try_recv().expect("the username is submitted") {
         crate::services::Command::AuthSubmit { cookie, secret } => {
             assert_eq!(cookie, "cookie-1");
@@ -4059,7 +4059,7 @@ fn a_rejected_attempt_keeps_the_request_and_accepts_another_password(cx: &mut Te
 
     visual.simulate_input("wrong");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match service.try_recv().expect("the first password is submitted") {
         crate::services::Command::AuthSubmit { cookie, secret } => {
             assert_eq!(cookie, "cookie-1");
@@ -4078,7 +4078,7 @@ fn a_rejected_attempt_keeps_the_request_and_accepts_another_password(cx: &mut Te
             cx,
         )
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         let auth = host.auth.as_ref().expect("the dialog stays for a retry");
         assert!(!auth.submitting);
@@ -4087,7 +4087,7 @@ fn a_rejected_attempt_keeps_the_request_and_accepts_another_password(cx: &mut Te
 
     visual.simulate_input("right");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match service.try_recv().expect("the retry is submitted") {
         crate::services::Command::AuthSubmit { cookie, secret } => {
             assert_eq!(cookie, "cookie-1", "the cookie is reused, not replaced");
@@ -4126,7 +4126,7 @@ fn info_error_and_queue_rows_grow_the_card(cx: &mut TestAppContext) {
         }
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     assert!(
         card_height(&mut visual) > before,
@@ -4142,7 +4142,7 @@ fn enter_while_submitting_does_not_send_a_second_password(cx: &mut TestAppContex
 
     visual.simulate_input("first");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(matches!(
         service.try_recv().expect("the first submit lands"),
         crate::services::Command::AuthSubmit { .. }
@@ -4150,7 +4150,7 @@ fn enter_while_submitting_does_not_send_a_second_password(cx: &mut TestAppContex
 
     visual.simulate_input("second");
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         service.try_recv().is_err(),
         "the card is waiting for the helper's verdict"
@@ -4198,13 +4198,13 @@ fn six_file_kinds() -> Vec<clarion_launcher::files::FileHit> {
 fn file_type_tags_filter_the_list_and_enter_opens_the_filtered_row(cx: &mut TestAppContext) {
     let (_fixture, host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_keystrokes("ctrl-4");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.update(cx, |host, cx| {
         host.file_query = "photo".into();
         host.file_hits = Arc::new(six_file_kinds());
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     for selector in [
         "spotlight-file-tag-image",
@@ -4226,7 +4226,7 @@ fn file_type_tags_filter_the_list_and_enter_opens_the_filtered_row(cx: &mut Test
         .expect("image tag")
         .center();
     visual.simulate_click(image, Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_file_filter),
         Some(super::spotlight::FileFilter::Image)
@@ -4240,7 +4240,7 @@ fn file_type_tags_filter_the_list_and_enter_opens_the_filtered_row(cx: &mut Test
 
     let commands = cx.update(|cx| testing::capture_backend(&host, cx));
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let mut opened = None;
     while let Ok(command) = commands.try_recv() {
         if let backend::Command::OpenPath(path) = command {
@@ -4258,13 +4258,13 @@ fn file_type_tags_filter_the_list_and_enter_opens_the_filtered_row(cx: &mut Test
 fn file_type_tags_toggle_with_alt_letters_and_clear_on_mode_switch(cx: &mut TestAppContext) {
     let (_fixture, host, view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_keystrokes("ctrl-4");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.update(cx, |host, cx| {
         host.file_query = "file".into();
         host.file_hits = Arc::new(six_file_kinds());
         host.changed(cx);
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
 
     for (keys, filter) in [
         ("alt-i", super::spotlight::FileFilter::Image),
@@ -4275,14 +4275,14 @@ fn file_type_tags_toggle_with_alt_letters_and_clear_on_mode_switch(cx: &mut Test
         ("alt-a", super::spotlight::FileFilter::Archive),
     ] {
         visual.simulate_keystrokes(keys);
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert_eq!(
             view.read_with(&visual, |view, _| view.palette_file_filter),
             Some(filter),
             "{keys} selects {filter:?}"
         );
         visual.simulate_keystrokes(keys);
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(
             view.read_with(&visual, |view, _| view.palette_file_filter)
                 .is_none(),
@@ -4291,7 +4291,7 @@ fn file_type_tags_toggle_with_alt_letters_and_clear_on_mode_switch(cx: &mut Test
     }
 
     visual.simulate_keystrokes("alt-d");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(&visual, |view, _| view.palette_file_filter),
         Some(super::spotlight::FileFilter::Document)
@@ -4299,9 +4299,9 @@ fn file_type_tags_toggle_with_alt_letters_and_clear_on_mode_switch(cx: &mut Test
 
     // Leaving the file body drops its tag; returning starts unfiltered.
     visual.simulate_keystrokes("ctrl-3");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("ctrl-4");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         view.read_with(&visual, |view, _| view.palette_file_filter)
             .is_none(),
@@ -4313,7 +4313,7 @@ fn file_type_tags_toggle_with_alt_letters_and_clear_on_mode_switch(cx: &mut Test
 fn the_file_tag_row_stays_hidden_before_a_query(cx: &mut TestAppContext) {
     let (_fixture, _host, _view, mut visual, _window) = panel(cx, Panel::Spotlight);
     visual.simulate_keystrokes("ctrl-4");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("spotlight-file-tag-image").is_none(),
         "an idle file body has no type tags to filter"
@@ -4400,7 +4400,7 @@ fn dock_hover_previews_paint_the_window_and_focus_on_click(cx: &mut TestAppConte
     }
 
     visual.simulate_click(card.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_exit(&mut visual);
     host.read_with(cx, |host, _| {
         assert!(host.panel.is_none(), "clicking a preview dismisses it");
@@ -4418,7 +4418,7 @@ fn right_clicking_a_hover_preview_swaps_it_for_the_action_menu(cx: &mut TestAppC
         .debug_bounds("dock-card-1")
         .expect("the window preview is painted");
     visual.simulate_mouse_down(card.center(), MouseButton::Right, Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         let state = host.snapshot();
         assert_eq!(
@@ -4433,7 +4433,7 @@ fn right_clicking_a_hover_preview_swaps_it_for_the_action_menu(cx: &mut TestAppC
     });
     let menu = cx.update(|cx| testing::popup(&host, cx));
     let mut menu = VisualTestContext::from_window(menu.into(), cx);
-    menu.run_until_parked();
+    menu.run_until_parked_with_frame();
     assert!(
         menu.debug_bounds("dock-card-1").is_none(),
         "the action menu carries no preview card"
@@ -4541,7 +4541,7 @@ fn the_trash_menu_opens_the_trash_and_stays_inert_while_empty(cx: &mut TestAppCo
     // The trash has nothing to remove: the row stays visible so the menu keeps
     // its two-row shape, but it sends nothing and the popup stays open.
     visual.simulate_click(empty.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         received.try_recv().is_err(),
         "emptying an empty trash must not reach the backend"
@@ -4552,7 +4552,7 @@ fn the_trash_menu_opens_the_trash_and_stays_inert_while_empty(cx: &mut TestAppCo
 
     // Opening reuses the tile's left-click handler: `gio open trash:///`.
     visual.simulate_click(open.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     match received
         .try_recv()
         .expect("opening the trash reaches the backend")
@@ -4580,13 +4580,13 @@ fn a_full_trash_empties_from_its_dock_menu(cx: &mut TestAppContext) {
     let window = cx.update(|cx| testing::open_panel(&host, Panel::DockTrash, cx));
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, _| window.refresh());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let received = cx.update(|cx| testing::capture_backend(&host, cx));
     let empty = visual
         .debug_bounds("trash-empty")
         .expect("a full trash offers emptying");
     visual.simulate_click(empty.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(matches!(
         received.try_recv().expect("emptying reaches the backend"),
         backend::Command::EmptyTrash
@@ -4631,7 +4631,7 @@ fn minimized_dock_windows_preview_a_placeholder_and_close_from_the_menu(cx: &mut
     }
 
     visual.simulate_click(kill.center(), Modifiers::default());
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     settle_exit(&mut visual);
     host.read_with(cx, |host, _| {
         assert!(host.panel.is_none(), "end-process dismisses the menu");
@@ -4769,7 +4769,7 @@ fn the_app_chooser_list_scrolls(cx: &mut TestAppContext) {
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-320.))),
         ..Default::default()
     });
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     let after = f32::from(view.read_with(&visual, |view, _| view.scroll.offset().y));
     assert!(
         after < before,
@@ -4816,7 +4816,7 @@ fn the_open_with_chooser_searches_every_installed_app(cx: &mut TestAppContext) {
         ("ctrl-p", 0),
     ] {
         visual.simulate_keystrokes(keys);
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert_eq!(
             view.read_with(&visual, |view, _| view.selection),
             expected,
@@ -4824,7 +4824,7 @@ fn the_open_with_chooser_searches_every_installed_app(cx: &mut TestAppContext) {
         );
     }
     visual.simulate_input("bet");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert_eq!(view.read_with(&visual, |view, _| view.query.clone()), "bet");
     assert!(
         visual.debug_bounds("open-with-/tmp/Beta.desktop").is_some(),
@@ -4842,16 +4842,16 @@ fn the_open_with_chooser_searches_every_installed_app(cx: &mut TestAppContext) {
 
     visual.simulate_keystrokes("ctrl-a backspace");
     visual.simulate_input("nothing-matches");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         visual.debug_bounds("open-with-empty").is_some(),
         "the chooser explains an empty search instead of showing a blank list"
     );
 
     visual.simulate_keystrokes("ctrl-a backspace");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
+    visual.run_until_parked_with_frame();
     assert!(
         host.read_with(&visual, |host, _| host.panel.is_none()),
         "Enter launches the selected application and closes the chooser"

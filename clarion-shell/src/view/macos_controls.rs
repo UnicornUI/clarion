@@ -447,18 +447,6 @@ impl ShellView {
                     cx.stop_propagation();
                 }
             })
-            .on_key_down({
-                let host = keyboard_host.clone();
-                let action = keyboard_action.clone();
-                move |event, _, cx| {
-                    if event.keystroke.key == "space"
-                        && event.keystroke.modifiers == Modifiers::default()
-                    {
-                        host.update(cx, |host, cx| host.handle(action.clone(), cx));
-                        cx.stop_propagation();
-                    }
-                }
-            })
             .child(self.glyph(
                 &self.themed_glyph_path("settings-symbolic", "settings.svg"),
                 scaled(20.),
@@ -512,18 +500,7 @@ impl ShellView {
                         cx.stop_propagation();
                     }
                 })
-                .on_key_down({
-                    let keyboard_host = keyboard_host.clone();
-                    let action = keyboard_action.clone();
-                    move |event, _, cx| {
-                        if event.keystroke.key == "space"
-                            && event.keystroke.modifiers == Modifiers::default()
-                        {
-                            keyboard_host.update(cx, |host, cx| host.handle(action.clone(), cx));
-                            cx.stop_propagation();
-                        }
-                    }
-                });
+;
         }
         circle.into_any_element()
     }
@@ -636,18 +613,6 @@ impl ShellView {
                         cx.stop_propagation();
                     }
                 })
-                .on_key_down({
-                    let keyboard_host = keyboard_host.clone();
-                    let action = keyboard_action.clone();
-                    move |event, _, cx| {
-                        if event.keystroke.key == "space"
-                            && event.keystroke.modifiers == Modifiers::default()
-                        {
-                            keyboard_host.update(cx, |host, cx| host.handle(action.clone(), cx));
-                            cx.stop_propagation();
-                        }
-                    }
-                });
         }
         pill.into_any_element()
     }
@@ -1404,7 +1369,7 @@ mod tests {
             window.activate_window();
             window.refresh();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
     }
 
     // Focus through the real pointer path, cancelling only the subsequent click.
@@ -1418,7 +1383,7 @@ mod tests {
             MouseButton::Left,
             Modifiers::default(),
         );
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
     }
 
     #[gpui::test]
@@ -1640,7 +1605,7 @@ mod tests {
             .expect("launcher circle")
             .center();
         visual.simulate_click(launcher, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert_eq!(
                 host.prefs.launcher_presentation,
@@ -1653,7 +1618,7 @@ mod tests {
             .expect("launcher circle")
             .center();
         visual.simulate_click(launcher, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert_eq!(
                 host.prefs.launcher_presentation,
@@ -1666,7 +1631,7 @@ mod tests {
             .expect("appearance circle")
             .center();
         visual.simulate_click(theme, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| assert_eq!(host.prefs.theme, "light"));
     }
 
@@ -1679,13 +1644,15 @@ mod tests {
         focus_without_click(&mut visual, "controls-dnd");
         host.read_with(cx, |host, _| assert!(!host.dnd));
         visual.simulate_keystrokes("enter");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert!(host.dnd, "Enter must reach the tile's Activate handler");
             assert_eq!(host.panel, Some(Panel::Controls));
         });
         visual.simulate_keystrokes("space");
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert!(!host.dnd, "Space must toggle the same focused tile")
         });
@@ -1719,7 +1686,7 @@ mod tests {
         focus_without_click(&mut visual, "controls-stage-manager");
         host.read_with(cx, |host, _| assert_eq!(host.panel, Some(Panel::Controls)));
         visual.simulate_keystrokes("enter");
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert!(matches!(
             commands.try_recv(),
             Ok(backend::Command::Action(
@@ -1751,7 +1718,7 @@ mod tests {
             "the tab sits above the sheet, not inside its content: {tab:?} / {media:?}"
         );
         visual.simulate_click(tab.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(matches!(
             commands.try_recv(),
             Ok(backend::Command::OpenSettings)
@@ -1783,7 +1750,7 @@ mod tests {
             .debug_bounds("controls-layout")
             .expect("layout circle");
         visual.simulate_click(layout.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert_eq!(host.tiling_mode, clarion_ipc::TilingMode::Dwindle)
         });
@@ -1851,7 +1818,7 @@ mod tests {
             .debug_bounds("slider-keyboard-regression")
             .expect("actual capsule track");
         visual.simulate_click(bounds.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(&visual, |host, _| {
             assert!((host.prefs.bar_height - 35.).abs() < 0.001)
         });
@@ -1867,7 +1834,7 @@ mod tests {
         );
         for (key, expected) in [("right", 36.3), ("up", 37.6), ("left", 36.3), ("down", 35.)] {
             visual.simulate_keystrokes(key);
-            visual.run_until_parked();
+            visual.run_until_parked_with_frame();
             host.read_with(&visual, |host, _| {
                 assert!(
                     (host.prefs.bar_height - expected).abs() < 0.001,

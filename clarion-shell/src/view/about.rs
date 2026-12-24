@@ -203,7 +203,7 @@ impl ShellView {
                                         p,
                                     ))
                                     .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        cx.write_clipboard(gpui::ClipboardKind::Standard, gpui::ClipboardItem::new_string(
                                             copy_text.clone(),
                                         ));
                                     }),

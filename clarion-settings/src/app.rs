@@ -8731,13 +8731,13 @@ mod tests {
             app.select(Pane::Appearance, cx);
             app
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let before = app.read_with(&visual, |app, _| app.prefs.accent.clone());
         let button = visual
             .debug_bounds("accent-custom")
             .expect("the accent row ends with a custom colour button");
         visual.simulate_click(button.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(visual.debug_bounds("color-picker-card").is_some());
         assert!(
             visual.debug_bounds("color-clear").is_none(),
@@ -8751,7 +8751,7 @@ mod tests {
         visual.simulate_click(sv.center(), Modifiers::default());
         let done = visual.debug_bounds("color-done").unwrap();
         visual.simulate_click(done.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         app.read_with(&visual, |app, _| {
             assert!(app.color_picker.is_none());
             assert_ne!(app.prefs.accent, before);
@@ -8773,7 +8773,7 @@ mod tests {
             app.select(Pane::Power, cx);
             app
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         for id in [
             "idle-enabled",
             "slider-idle-timeout",
@@ -8803,7 +8803,7 @@ mod tests {
             app.select(Pane::Layout, cx);
             app
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let before = app.read_with(&visual, |app, _| {
             parse_preset_sizes(&app.commons_draft.preset_column_widths)
                 .unwrap()
@@ -8813,7 +8813,7 @@ mod tests {
             .debug_bounds("preset-width-add-proportion")
             .expect("the preset editor paints its add button");
         visual.simulate_click(add.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let after = app.read_with(&visual, |app, _| {
             parse_preset_sizes(&app.commons_draft.preset_column_widths)
                 .unwrap()
@@ -8878,7 +8878,7 @@ mod tests {
             app.select(Pane::WindowEffects, cx);
             app
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         for id in [
             "decoration-sample-focused",
             "decoration-sample-unfocused",
@@ -8895,7 +8895,7 @@ mod tests {
             app.commons_draft.border_gradient_enabled = false;
             cx.notify();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(
             visual.debug_bounds("dial-fx-gradient-angle").is_none(),
             "gradient controls stay collapsed while the active gradient is off"
@@ -8904,7 +8904,7 @@ mod tests {
             app.commons_draft.border_gradient_enabled = true;
             cx.notify();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(visual.debug_bounds("dial-fx-gradient-angle").is_some());
         assert!(visual.debug_bounds("dial-fx-gradient-speed").is_some());
     }
@@ -8924,7 +8924,7 @@ mod tests {
             app.select(Pane::WindowEffects, cx);
             app
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let sample = visual
             .debug_bounds("decoration-sample-focused")
             .expect("the pinned preview paints its focused sample");
@@ -8942,7 +8942,7 @@ mod tests {
             app.detail_scroll.set_offset(point(px(0.), px(-48.)));
             cx.notify();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let toggle_after = visual
             .debug_bounds("fx-border")
             .expect("the border controls stay laid out while scrolled");
@@ -8958,7 +8958,7 @@ mod tests {
             .debug_bounds("help-help-window-preview")
             .expect("the preview carries a help hint");
         visual.simulate_mouse_move(help.center(), None, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(visual.debug_bounds("help-tooltip").is_some());
         app.read_with(&visual, |app, _| {
             assert_eq!(
@@ -8967,7 +8967,7 @@ mod tests {
             );
         });
         visual.simulate_mouse_move(point(px(4.), px(4.)), None, Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         assert!(visual.debug_bounds("help-tooltip").is_none());
     }
 

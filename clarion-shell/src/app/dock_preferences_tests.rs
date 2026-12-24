@@ -395,7 +395,7 @@ fn dock_activation_launches_focuses_and_minimizes(cx: &mut TestAppContext) {
             pinned: true,
         };
         host.update(cx, |host, cx| host.activate_app(&app, cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         match received.try_recv().unwrap() {
             super::backend::Command::Action(super::CoreAction::MinimizeWindow { id }) => {
                 assert_eq!(id, Some(42));
@@ -451,7 +451,7 @@ fn dock_activation_launches_focuses_and_minimizes(cx: &mut TestAppContext) {
             pinned: true,
         };
         host.update(cx, |host, cx| host.activate_app(&app, cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         match received.try_recv().unwrap() {
             super::backend::Command::Action(super::CoreAction::FocusWindow { id }) => {
                 assert_eq!(id, expected);
@@ -472,7 +472,7 @@ fn dock_activation_launches_focuses_and_minimizes(cx: &mut TestAppContext) {
         pinned: true,
     };
     host.update(cx, |host, cx| host.activate_app(&empty, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(matches!(
         received.try_recv().unwrap(),
         super::backend::Command::LaunchDesktop(_)
@@ -497,7 +497,7 @@ fn clicking_a_focused_dock_app_minimizes_its_window(cx: &mut TestAppContext) {
         pinned: true,
     };
     host.update(cx, |host, cx| host.activate_app(&app, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     match received.try_recv().unwrap() {
         super::backend::Command::Action(super::CoreAction::MinimizeWindow { id }) => {
             assert_eq!(id, Some(9));
@@ -941,7 +941,7 @@ fn changing_launcher_presentation_swaps_an_open_launcher(cx: &mut TestAppContext
             LauncherPresentation::Fullscreen
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.update(cx, |host, _| {
         assert_eq!(
             host.panel,
@@ -1254,7 +1254,7 @@ fn dock_order_drops_unknown_ids_and_unpinning_prunes_the_saved_arrangement(
             cx,
         );
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(
             host.prefs.dock_order,
@@ -1266,7 +1266,7 @@ fn dock_order_drops_unknown_ids_and_unpinning_prunes_the_saved_arrangement(
     host.update(cx, |host, cx| {
         host.handle(Action::PinApp("beta.desktop".into()), cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(
             host.prefs.dock_order,
@@ -1291,7 +1291,7 @@ fn acting_on_a_dock_menu_item_dismisses_the_menu(cx: &mut TestAppContext) {
             host.panel = Some(super::Panel::Dock("beta.desktop".into()));
             host.handle(action.clone(), cx);
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert!(host.panel.is_none(), "a Dock menu item left the menu open");
         });
@@ -1449,7 +1449,7 @@ fn a_system_heartbeat_does_not_repaint_the_dock(cx: &mut TestAppContext) {
         .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
     let window = cx.update(|cx| testing::open_dock(&host, cx));
     let view = window.root(cx).expect("the Dock view is alive");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let before = view.read_with(cx, |view, _| view.render_count);
 
     // The clock/battery heartbeat updates the bar and desktop but not the Dock.
@@ -1459,7 +1459,7 @@ fn a_system_heartbeat_does_not_repaint_the_dock(cx: &mut TestAppContext) {
             host.changed_inner(cx, false);
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(cx, |view, _| view.render_count),
         before,
@@ -1468,7 +1468,7 @@ fn a_system_heartbeat_does_not_repaint_the_dock(cx: &mut TestAppContext) {
 
     // A real state change still repaints it.
     cx.update(|cx| host.update(cx, |host, cx| host.changed(cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         view.read_with(cx, |view, _| view.render_count) > before,
         "Dock-relevant changes still repaint the row"
@@ -1482,7 +1482,7 @@ fn a_service_event_does_not_repaint_the_dock(cx: &mut TestAppContext) {
         .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
     let window = cx.update(|cx| testing::open_dock(&host, cx));
     let view = window.root(cx).expect("the Dock view is alive");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let before = view.read_with(cx, |view, _| view.render_count);
 
     cx.update(|cx| {
@@ -1497,7 +1497,7 @@ fn a_service_event_does_not_repaint_the_dock(cx: &mut TestAppContext) {
             )
         })
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         view.read_with(cx, |view, _| view.render_count),
         before,
@@ -1505,7 +1505,7 @@ fn a_service_event_does_not_repaint_the_dock(cx: &mut TestAppContext) {
     );
 
     cx.update(|cx| host.update(cx, |host, cx| host.changed(cx)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         view.read_with(cx, |view, _| view.render_count) > before,
         "real Dock-relevant changes still repaint it"
@@ -1674,7 +1674,7 @@ fn hovering_a_dock_app_opens_its_window_menu(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::DockPreviewTile(false), cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert!(!host.dock_hover_tile);
         assert!(
@@ -1685,7 +1685,7 @@ fn hovering_a_dock_app_opens_its_window_menu(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::DockPreviewTile(true), cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| assert!(host.dock_hover_tile));
 
     // A right-click on the previewed tile swaps the preview for the click
@@ -1693,7 +1693,7 @@ fn hovering_a_dock_app_opens_its_window_menu(cx: &mut TestAppContext) {
     host.update(cx, |host, cx| {
         host.handle(Action::Panel(super::Panel::Dock("beta.desktop".into())), cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.panel, Some(super::Panel::Dock("beta.desktop".into())));
         assert!(!host.dock_hover_popup);
@@ -1773,7 +1773,7 @@ fn a_notification_click_brings_the_running_application_back(cx: &mut TestAppCont
         host.desktop.windows = vec![window()];
         host.focus_app_named("beta", cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     match received.try_recv().expect("the click focuses a window") {
         super::backend::Command::Action(super::CoreAction::FocusWindow { id }) => {
             assert_eq!(id, 42, "the running window is brought back, not relaunched");

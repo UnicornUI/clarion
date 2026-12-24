@@ -935,7 +935,7 @@ mod tests {
             window.activate_window();
             window.refresh();
         });
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         let scale = visual
             .debug_bounds("slider-magnification-scale")
             .expect("actual magnification slider");
@@ -946,7 +946,7 @@ mod tests {
             ),
             Modifiers::default(),
         );
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(&visual, |host, _| {
             assert!((host.prefs.magnification_scale - 1.75).abs() < 0.001)
         });
@@ -979,7 +979,7 @@ mod tests {
                 ),
                 Modifiers::default(),
             );
-            visual.run_until_parked();
+            visual.run_until_parked_with_frame();
             host.read_with(&visual, |host, _| match id {
                 "slider-dock-opacity" => {
                     assert!((host.prefs.dock_opacity - expected).abs() < 0.001)
@@ -1013,12 +1013,12 @@ mod tests {
                     delta: ScrollDelta::Pixels(point(px(0.), px(-500.))),
                     ..Default::default()
                 });
-                visual.run_until_parked();
+                visual.run_until_parked_with_frame();
             }
             let bounds = visual.debug_bounds(id).expect("control after scrolling");
             assert!(bounds.center().y > px(48.) && bounds.center().y < px(471.));
             visual.simulate_click(bounds.center(), Modifiers::default());
-            visual.run_until_parked();
+            visual.run_until_parked_with_frame();
             host.read_with(&visual, |host, _| match id {
                 "prefs-appearance-light" => assert_eq!(host.prefs.theme, "light"),
                 "prefs-accent-bf5af2" => assert_eq!(host.prefs.accent, "#bf5af2"),
@@ -1039,7 +1039,7 @@ mod tests {
             host.update(&mut visual, |host, cx| {
                 host.handle(crate::app::Action::MagnificationScale(value), cx);
             });
-            visual.run_until_parked();
+            visual.run_until_parked_with_frame();
             host.read_with(&visual, |host, _| {
                 assert_eq!(host.prefs.magnification_scale, expected)
             });
@@ -1048,7 +1048,7 @@ mod tests {
             .debug_bounds("preferences-close")
             .expect("real close control");
         visual.simulate_click(close.center(), Modifiers::default());
-        visual.run_until_parked();
+        visual.run_until_parked_with_frame();
         host.read_with(cx, |host, _| assert!(host.panel.is_none()));
         assert!(!cx.read(|cx| cx
             .windows()

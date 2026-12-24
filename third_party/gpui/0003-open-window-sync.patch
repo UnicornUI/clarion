@@ -14,11 +14,11 @@ diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
 index 94aa044..06155cf 100644
 --- a/crates/gpui/src/app.rs
 +++ b/crates/gpui/src/app.rs
-@@ -1709,7 +1709,12 @@ impl App {
+@@ -1683,7 +1683,12 @@ impl App {
          })
      }
  
--    pub(crate) fn open_window_sync<V: 'static + Render>(
+-    fn open_window_sync<V: 'static + Render>(
 +    /// Open a window and wait until the platform has created it.
 +    ///
 +    /// Unlike [`Self::open_window`], this does not require a foreground

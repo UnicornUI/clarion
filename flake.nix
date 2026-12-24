@@ -44,8 +44,8 @@
         }:
         let
           gpuiTarball = fetchurl {
-            url = "https://codeload.github.com/zed-industries/gpui/tar.gz/6aa42c98805f7eddafad72376316d0c75cbb0975";
-            hash = "sha256-oKOrFxlkjYlTP0HClRJ7iBdOGAThgpdH1HKaelb3Tjw=";
+            url = "https://codeload.github.com/zed-industries/gpui/tar.gz/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6";
+            hash = "sha256-TBvdAG3w8TW3ZOxR/Jb2tlW/xI0OSmhiVA1dVKN8WUI=";
           };
         in
         rustPlatform.buildRustPackage {
@@ -71,7 +71,7 @@
           };
 
           postPatch = ''
-            install -Dm644 ${gpuiTarball} target/gpui-download/gpui-6aa42c98805f7eddafad72376316d0c75cbb0975.tar.gz
+            install -Dm644 ${gpuiTarball} target/gpui-download/gpui-cdd4e3f8a47e338e8a0f0142f8072668e9612cc6.tar.gz
             python3 scripts/prepare-gpui.py
             patchShebangs resources/clarion-session
             substituteInPlace resources/clarion.desktop \
