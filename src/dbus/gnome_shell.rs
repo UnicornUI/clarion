@@ -4,7 +4,7 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Context as _;
-use clarion_config::{Action, Bind, BoundAction, Key};
+use clarion_config::{Action, Bind, BoundAction, Key, Trigger};
 use futures_util::StreamExt as _;
 use serde::Deserialize;
 use smithay::backend::input::InputTime;
@@ -107,6 +107,17 @@ impl GlobalShortcutsPortalBinds {
             );
             return INVALID_ACTION;
         };
+
+        // Allow only keyboard binds. gnome-control-center only lets you input keyboard binds;
+        // mouse and other triggers would need corresponding changes to mods_with_mouse_binds.
+        if !matches!(key.trigger, Trigger::Keysym(_) | Trigger::Modifier(_)) {
+            warn!(
+                "refusing non-keyboard bind (tried to bind accelerator \"{}\", converted to \
+                 canonical form \"{converted_accelerator}\")",
+                accelerator.accelerator
+            );
+            return INVALID_ACTION;
+        }
 
         // We could check for conflicting keybinds here and return INVALID_ACTION, however that
         // doesn't seem useful. xdp-gnome currently doesn't do anything with this information so
@@ -623,6 +634,18 @@ mod tests {
                 release: Action::GlobalShortcutDeactivateAction(actions[0]),
             }
         );
+        assert_eq!(
+            binds
+                .grab_accelerators(&[AcceleratorGrab {
+                    accelerator: "<Control>MouseLeft".into(),
+                    _mode_flags: 0,
+                    _grab_flags: 0,
+                }])
+                .as_slice(),
+            [INVALID_ACTION],
+            "the portal only accepts keyboard accelerators"
+        );
+        assert_eq!(binds.binds().len(), 1, "the refused bind is not stored");
 
         assert!(binds.ungrab_accelerators(&actions));
         assert!(binds.binds().is_empty());
