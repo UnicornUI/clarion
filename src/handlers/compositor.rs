@@ -478,6 +478,12 @@ impl CompositorHandler for State {
                 .window_mru_ui
                 .update_window(&self.clarion.layout, mapped.id());
             self.clarion.layout.update_window(&window, None);
+            // A mapped desync subsurface commit means the toplevel is not
+            // unmapping yet: drop any unmap snapshot stored when a subsurface
+            // was destroyed early so its buffers are released.
+            if is_mapped(surface) {
+                self.clarion.layout.clear_unmap_snapshot(&window);
+            }
             if let Some(output) = output {
                 self.clarion.queue_redraw(&output);
                 self.clarion.queue_redraw_mru_output();
