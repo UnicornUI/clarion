@@ -1244,17 +1244,18 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             }
         }
 
-        if activate {
-            // If this is the first window on an empty workspace, remove the effect of whatever
-            // view_offset was left over and skip the animation.
-            if was_empty {
-                self.view_offset = ViewOffset::new(self.clock.clone(), 0.);
-                self.view_offset = ViewOffset::new(
-                    self.clock.clone(),
-                    self.compute_new_view_offset_for_column(None, idx, None),
-                );
-            }
+        // If this is the first window on an empty workspace, remove the effect of whatever
+        // view_offset was left over and skip the animation. The only column is activated
+        // regardless of the `activate` flag, so this must run unconditionally.
+        if was_empty {
+            self.view_offset = ViewOffset::new(self.clock.clone(), 0.);
+            self.view_offset = ViewOffset::new(
+                self.clock.clone(),
+                self.compute_new_view_offset_for_column(None, idx, None),
+            );
+        }
 
+        if activate {
             let prev_offset = (!was_empty && idx == self.order.active_index() + 1)
                 .then(|| self.view_offset.stationary());
 

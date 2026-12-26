@@ -2633,3 +2633,22 @@ fn expanded_border_thickness_and_geometry_reverse_continuously() {
         assert_eq!(tile.presentation.visual_border_width(), None);
     }
 }
+
+#[test]
+fn unfocused_first_column_skips_view_anim() {
+    let mut options = Options::default();
+    options.layout.center_focused_column = CenterFocusedColumn::Always;
+    let mut layout = check_ops_with_options(options, [Op::AddOutput(1)]);
+    layout.add_window(
+        TestWindow::new(TestWindowParams::new(1)),
+        AddWindowTarget::Auto,
+        None,
+        None,
+        false,
+        false,
+        ActivateWindow::No,
+    );
+
+    // The view still centers on the only column even though it was not activated.
+    assert_snapshot!(format_tiles(&layout), @"100 × 200 at x:590 y: 16");
+}
