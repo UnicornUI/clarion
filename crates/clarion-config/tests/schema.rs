@@ -57,6 +57,8 @@ const ADDED_ACTION_FIELDS: &[&str] = &[
     "move-window-to-new-workspace-above",
     "move-column-to-new-workspace-below",
     "move-column-to-new-workspace-above",
+    "focus-panel-next",
+    "focus-panel-previous",
 ];
 
 const ADDED_ACTION_TYPES: &[&str] = &[
@@ -74,6 +76,8 @@ const ADDED_ACTION_TYPES: &[&str] = &[
     "Action::MoveWindowToNewWorkspaceAbove",
     "Action::MoveColumnToNewWorkspaceBelow",
     "Action::MoveColumnToNewWorkspaceAbove",
+    "Action::FocusPanelNext",
+    "Action::FocusPanelPrevious",
 ];
 
 const ADDED_PRIVACY_TYPES: &[&str] = &[
@@ -737,6 +741,26 @@ fn public_catalog_preserves_previous_editor_contract() {
                     },
                 ]
             );
+            assert_eq!(actual.variants, previous.variants);
+        } else if actual.module == "binds"
+            && matches!(
+                actual.name,
+                "Action::Screenshot" | "Action::ScreenshotScreen" | "Action::ScreenshotWindow"
+            )
+        {
+            let notification = actual
+                .fields
+                .iter()
+                .find(|field| field.name == "send-notification")
+                .expect("screenshot actions take a send-notification property");
+            assert_eq!(notification.ty, "bool");
+            assert!(notification.optional && notification.scalar && !notification.repeated);
+            let existing: Vec<_> = actual
+                .fields
+                .iter()
+                .filter(|field| field.name != "send-notification")
+                .collect();
+            assert_eq!(existing, previous.fields.iter().collect::<Vec<_>>());
             assert_eq!(actual.variants, previous.variants);
         } else {
             assert_eq!(actual, previous);
