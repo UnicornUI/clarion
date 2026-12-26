@@ -1815,6 +1815,12 @@ impl State {
                     self.focus_window(&window);
                 }
             }
+            Action::FocusPanelNext => {
+                self.focus_panel(true);
+            }
+            Action::FocusPanelPrevious => {
+                self.focus_panel(false);
+            }
             Action::SwitchLayout(action) => {
                 let keyboard = &self.clarion.seat.get_keyboard().unwrap();
                 keyboard.with_xkb_state(self, |mut state| match action {

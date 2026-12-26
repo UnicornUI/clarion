@@ -1393,6 +1393,62 @@ impl State {
         self.update_keyboard_focus_for_core(focused_id);
     }
 
+    /// Move keyboard focus between on-demand layer panels on the active
+    /// output, in the same order `update_keyboard_focus_for_core` prefers.
+    pub fn focus_panel(&mut self, forward: bool) {
+        let Some(output) = self.clarion.layout.active_output().cloned() else {
+            return;
+        };
+        let layers = layer_map_for_output(&output);
+        let is_overview_open = self.clarion.layout.is_overview_open();
+        #[allow(clippy::mutable_key_type)]
+        let mapped = &self.clarion.mapped_layer_surfaces;
+        let layers = |layer| layers.layers_on(layer).rev();
+        let sequence = || {
+            let above = layers(Layer::Overlay).chain(layers(Layer::Top));
+            let below = layers(Layer::Bottom).chain(layers(Layer::Background));
+            let seq = above.chain((!is_overview_open).then_some(below).into_iter().flatten());
+            seq.filter(|surface| {
+                let mapped = mapped.get(surface);
+                mapped.is_some_and(|m| !m.place_within_backdrop())
+                    && surface.cached_state().keyboard_interactivity
+                        == wlr_layer::KeyboardInteractivity::OnDemand
+            })
+        };
+
+        let mut forward_seq = sequence();
+        let mut backward;
+        let seq: &mut dyn Iterator<Item = _> = if forward {
+            &mut forward_seq
+        } else {
+            backward = forward_seq.rev();
+            &mut backward
+        };
+
+        let mut found = self.clarion.layer_shell_on_demand_focus.is_none();
+        for surface in seq {
+            if found {
+                self.clarion.layer_shell_on_demand_focus = Some(surface.clone());
+                return;
+            }
+            if self.clarion.layer_shell_on_demand_focus.as_ref() == Some(surface) {
+                found = true;
+            }
+        }
+
+        if found {
+            // The focused surface was last; go back to the layout.
+            self.clarion.layer_shell_on_demand_focus = None;
+        } else {
+            // The focused surface is gone; focus the first one if any.
+            let mut seq = sequence();
+            let next = if forward { seq.next() } else { seq.next_back() };
+            self.clarion.layer_shell_on_demand_focus = next.cloned();
+        }
+
+        self.clarion.queue_redraw(&output);
+    }
+
     fn update_keyboard_focus_for_core(&mut self, focused_id: Option<u64>) {
         // Clean up on-demand layer surface focus if necessary.
         if let Some(surface) = &self.clarion.layer_shell_on_demand_focus {

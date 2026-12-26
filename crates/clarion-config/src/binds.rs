@@ -327,6 +327,8 @@ pub enum Action {
         #[knuffel(property(name = "scope"), default)] MruScope,
         #[knuffel(property(name = "filter"), default)] MruFilter,
     ),
+    FocusPanelNext,
+    FocusPanelPrevious,
     FocusColumnLeft,
     #[knuffel(skip)]
     FocusColumnLeftUnderMouse,
@@ -746,6 +748,8 @@ impl From<clarion_ipc::Action> for Action {
                     },
                 )
             }
+            clarion_ipc::Action::FocusPanelNext {} => Self::FocusPanelNext,
+            clarion_ipc::Action::FocusPanelPrevious {} => Self::FocusPanelPrevious,
             clarion_ipc::Action::FocusColumnLeft {} => Self::FocusColumnLeft,
             clarion_ipc::Action::FocusColumnRight {} => Self::FocusColumnRight,
             clarion_ipc::Action::FocusColumnFirst {} => Self::FocusColumnFirst,

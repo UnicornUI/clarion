@@ -530,6 +530,10 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg())]
         index: u8,
     },
+    /// Focus the next layer-shell panel with on-demand focus.
+    FocusPanelNext {},
+    /// Focus the previous layer-shell panel with on-demand focus.
+    FocusPanelPrevious {},
     /// Focus the previously focused window.
     FocusWindowPrevious {
         /// Which windows to consider. Defaults to all windows.
@@ -2975,6 +2979,11 @@ mod tests {
 
         let screenshot: Action =
             serde_json::from_str(r#"{"ScreenshotScreen":{"send_notification":false}}"#).unwrap();
+
+        let action: Action = serde_json::from_str(r#"{"FocusPanelNext":{}}"#).unwrap();
+        assert!(matches!(action, Action::FocusPanelNext {}));
+        let action: Action = serde_json::from_str(r#"{"FocusPanelPrevious":{}}"#).unwrap();
+        assert!(matches!(action, Action::FocusPanelPrevious {}));
         assert!(matches!(
             screenshot,
             Action::ScreenshotScreen {
