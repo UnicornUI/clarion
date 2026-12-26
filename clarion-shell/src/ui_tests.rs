@@ -410,7 +410,7 @@ fn header_mouse_close_destroys_the_current_popup_after_event_dispatch(cx: &mut T
 
 #[gpui::test]
 fn the_system_menu_settings_row_delegates_to_the_settings_app(cx: &mut TestAppContext) {
-    let (_fixture, host, view, mut visual, window) = panel(cx, Panel::Preferences);
+    let (_fixture, host, view, visual, window) = panel(cx, Panel::Preferences);
     assert!(
         !visual.simulate_close(),
         "Host owns destruction after the platform callback returns"
@@ -981,7 +981,7 @@ fn the_bar_spotlight_button_opens_the_popup_launcher(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn delayed_old_preferences_wm_close_cannot_dismiss_a_replacement_panel(cx: &mut TestAppContext) {
-    let (_fixture, host, _view, mut visual, _old) = panel(cx, Panel::Preferences);
+    let (_fixture, host, _view, visual, _old) = panel(cx, Panel::Preferences);
     assert!(!visual.simulate_close());
     // Replace the window before the queued platform-close task runs.
     let replacement = cx.update(|cx| testing::open_panel(&host, Panel::Controls, cx));
@@ -3911,7 +3911,7 @@ fn a_closed_request_dismisses_only_the_dialog(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_prompt_and_a_rejected_password_update_the_open_card(cx: &mut TestAppContext) {
-    let (_fixture, host, mut visual, _window) = open_auth(cx);
+    let (_fixture, host, visual, _window) = open_auth(cx);
     visual.run_until_parked_with_frame();
 
     cx.update(|cx| {
@@ -3953,7 +3953,7 @@ fn a_prompt_and_a_rejected_password_update_the_open_card(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_window_manager_close_cancels_the_pending_request(cx: &mut TestAppContext) {
-    let (_fixture, host, mut visual, _window) = open_auth(cx);
+    let (_fixture, host, visual, _window) = open_auth(cx);
     let service = cx.update(|cx| testing::capture_service(&host, cx));
 
     assert!(
@@ -4018,7 +4018,7 @@ fn technical_details_leave_no_inset_block(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_echo_prompt_accepts_a_username_through_the_same_card(cx: &mut TestAppContext) {
-    let (_fixture, host, mut visual, _window) = open_auth(cx);
+    let (_fixture, host, visual, _window) = open_auth(cx);
     let service = cx.update(|cx| testing::capture_service(&host, cx));
 
     cx.update(|cx| {
@@ -4054,7 +4054,7 @@ fn an_echo_prompt_accepts_a_username_through_the_same_card(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_rejected_attempt_keeps_the_request_and_accepts_another_password(cx: &mut TestAppContext) {
-    let (_fixture, host, mut visual, _window) = open_auth(cx);
+    let (_fixture, host, visual, _window) = open_auth(cx);
     let service = cx.update(|cx| testing::capture_service(&host, cx));
 
     visual.simulate_input("wrong");
@@ -4099,7 +4099,7 @@ fn a_rejected_attempt_keeps_the_request_and_accepts_another_password(cx: &mut Te
 
 #[gpui::test]
 fn info_error_and_queue_rows_grow_the_card(cx: &mut TestAppContext) {
-    let (_fixture, host, mut visual, _window) = open_auth(cx);
+    let (_fixture, host, visual, _window) = open_auth(cx);
     let before = card_height(&mut visual);
 
     cx.update(|cx| {
@@ -4137,7 +4137,7 @@ fn info_error_and_queue_rows_grow_the_card(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn enter_while_submitting_does_not_send_a_second_password(cx: &mut TestAppContext) {
-    let (_fixture, host, mut visual, _window) = open_auth(cx);
+    let (_fixture, host, visual, _window) = open_auth(cx);
     let service = cx.update(|cx| testing::capture_service(&host, cx));
 
     visual.simulate_input("first");

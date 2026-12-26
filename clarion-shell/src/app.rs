@@ -843,6 +843,19 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 host.current_wallpaper = startup_wallpaper.clone();
                 let _ = cx;
             });
+            // Spotlight's global shortcut is registered by the Shell itself
+            // through xx-hotkey-v1, so the compositor needs no launcher bind.
+            let (hotkey_tx, hotkey_rx) = async_channel::bounded(4);
+            if !preview && crate::hotkeys::start(hotkey_tx) {
+                let retained = host.downgrade();
+                cx.spawn(async move |cx| {
+                    while hotkey_rx.recv().await.is_ok() {
+                        let _ =
+                            retained.update(cx, |host, cx| host.handle(Action::Launcher, cx));
+                    }
+                })
+                .detach();
+            }
             let retained = host.downgrade();
             cx.spawn(async move |cx| {
                 while let Ok(event) = events.recv().await {

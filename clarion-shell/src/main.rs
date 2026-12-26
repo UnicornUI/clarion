@@ -12,6 +12,7 @@ mod desktop_new_file;
 mod dock_folder;
 mod dock_motion;
 mod file_icons;
+mod hotkeys;
 mod icons;
 mod image_cache;
 mod input;

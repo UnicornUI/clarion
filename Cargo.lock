@@ -1377,6 +1377,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "async-io",
+ "bitflags",
  "chrono",
  "clap",
  "clarion-app-catalog",
@@ -1400,9 +1401,11 @@ dependencies = [
  "unicode-segmentation",
  "uuid",
  "walkdir",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "wayland-scanner",
  "zbus 5.19.0",
 ]
 
