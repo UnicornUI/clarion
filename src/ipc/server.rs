@@ -18,7 +18,6 @@ use clarion_ipc::{
     Action, Event, KeyboardLayouts, OutputConfigChanged, Overview, Reply, Request, Response,
     Timestamp, WindowLayout, Workspace,
 };
-use directories::BaseDirs;
 use futures_util::io::{AsyncReadExt, BufReader};
 use futures_util::{select_biased, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, FutureExt as _};
 use smithay::desktop::layer_map_for_output;
@@ -109,7 +108,7 @@ impl IpcServer {
         let socket_path = if let Some(wayland_socket_name) = wayland_socket_name {
             let wayland_socket_name = wayland_socket_name.to_string_lossy();
             let socket_name = format!("clarion.{wayland_socket_name}.{}.sock", process::id());
-            let mut socket_path = socket_dir();
+            let mut socket_path = socket_dir()?;
             socket_path.push(socket_name);
 
             let listener = bind_private_socket(&socket_path)?;
@@ -185,12 +184,25 @@ impl Drop for IpcServer {
     }
 }
 
-fn socket_dir() -> PathBuf {
-    BaseDirs::new()
-        .as_ref()
-        .and_then(|x| x.runtime_dir())
-        .map(|x| x.to_owned())
-        .unwrap_or_else(env::temp_dir)
+fn socket_dir() -> anyhow::Result<PathBuf> {
+    socket_dir_from(|key| env::var_os(key))
+}
+
+/// `$XDG_RUNTIME_DIR` must be absolute: a relative value would place the IPC
+/// socket in the compositor's working directory. Clarion keeps its documented
+/// fallback to the temp directory when the variable is unset.
+fn socket_dir_from(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> anyhow::Result<PathBuf> {
+    match lookup("XDG_RUNTIME_DIR") {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            anyhow::ensure!(
+                dir.is_absolute(),
+                "$XDG_RUNTIME_DIR is not absolute: {dir:?}"
+            );
+            Ok(dir)
+        }
+        None => Ok(env::temp_dir()),
+    }
 }
 
 /// Bind the IPC endpoint and restrict it to the compositor's Unix user.
@@ -206,6 +218,21 @@ fn bind_private_socket(socket_path: &Path) -> anyhow::Result<UnixListener> {
         return Err(err).context("error restricting IPC socket permissions");
     }
     Ok(listener)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ipc_socket_requires_an_absolute_runtime_dir() {
+        assert_eq!(
+            socket_dir_from(|_| Some("/run/user/1000".into())).unwrap(),
+            PathBuf::from("/run/user/1000")
+        );
+        assert!(socket_dir_from(|_| Some("relative/dir".into())).is_err());
+        assert_eq!(socket_dir_from(|_| None).unwrap(), env::temp_dir());
+    }
 }
 
 fn on_new_ipc_client(state: &mut State, stream: UnixStream) {
