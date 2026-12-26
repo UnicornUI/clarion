@@ -40,13 +40,13 @@ resvg = { version = "0.51.0", default-features = false, features = ["text", "ras
 [workspace.dependencies.smithay]
 # version = "0.4.1"
 git = "https://github.com/Smithay/smithay.git"
-rev = "2bfaac35071c939d093102ccb4edec072c55fe5b"
+rev = "907cdaa774f9d7d62a2767a4de98bd4c6780df12"
 default-features = false
 
 [workspace.dependencies.smithay-drm-extras]
 # version = "0.1.0"
 git = "https://github.com/Smithay/smithay.git"
-rev = "2bfaac35071c939d093102ccb4edec072c55fe5b"
+rev = "907cdaa774f9d7d62a2767a4de98bd4c6780df12"
 
 [package]
 name = "clarion"
@@ -82,11 +82,11 @@ drm-ffi = "0.9.1"
 fastrand = "2.5.0"
 futures-util = { version = "0.3.33", default-features = false, features = ["std", "io"] }
 git-version = "0.3.9"
-glam = "0.33"
+glam = "0.34"
 input = { version = "0.10.0", features = ["libinput_1_21"] }
 keyframe = { version = "1.1.1", default-features = false }
 libc = "0.2.189"
-libdisplay-info = "0.3.0"
+libdisplay-info = "0.4.0"
 log = { version = "0.4.33", features = ["max_level_trace", "release_max_level_debug"] }
 clarion-config = { version = "0.1.0", path = "crates/clarion-config" }
 clarion-theme = { path = "crates/clarion-theme" }

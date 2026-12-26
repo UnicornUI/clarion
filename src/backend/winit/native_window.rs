@@ -1,6 +1,7 @@
 //! Winit window and input source without Smithay's EGL graphics backend.
 
 use std::io;
+use std::os::unix::io::{AsFd, BorrowedFd};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use smithay::reexports::winit::event::{
     ButtonSource, ElementState, MouseButton, MouseScrollDelta, PointerKind, PointerSource,
     WindowEvent,
 };
-use smithay::reexports::winit::event_loop::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+use smithay::reexports::winit::event_loop::pump_events::PumpStatus;
 use smithay::reexports::winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use smithay::reexports::winit::platform::scancode::PhysicalKeyExtScancode;
 use smithay::reexports::winit::window::{Window, WindowAttributes, WindowId};
@@ -248,6 +249,9 @@ impl InputBackend for NativeInput {
     type TabletToolProximityEvent = UnusedEvent;
     type TabletToolTipEvent = UnusedEvent;
     type TabletToolButtonEvent = UnusedEvent;
+    type TabletPadButtonEvent = UnusedEvent;
+    type TabletPadRingEvent = UnusedEvent;
+    type TabletPadStripEvent = UnusedEvent;
     type SwitchToggleEvent = UnusedEvent;
     type SpecialEvent = UnusedEvent;
 }
@@ -437,10 +441,22 @@ impl<F: FnMut(NativeWindowEvent)> ApplicationHandler for WindowApp<'_, F> {
     }
 }
 
+/// Winit's event loop is not itself a file descriptor in beta.5, but Calloop's
+/// `Generic` source still needs one. Smithay's own winit backend wraps it the
+/// same way; the extension provides a readable fd for calloop wakeups.
+#[derive(Debug)]
+struct EventLoopAsFd(EventLoop);
+
+impl AsFd for EventLoopAsFd {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd_ext().unwrap().as_fd()
+    }
+}
+
 /// Owns Winit's event loop and presents input events to Calloop.
 pub struct NativeWindowLoop {
     state: WindowState,
-    event_loop: Generic<EventLoop>,
+    event_loop: Generic<EventLoopAsFd>,
     pending: Vec<NativeWindowEvent>,
     initial: Vec<NativeWindowEvent>,
     fake_token: Option<Token>,
@@ -458,7 +474,7 @@ impl NativeWindowLoop {
         };
         let mut initial = Vec::new();
         while state.window.is_none() {
-            let status = event_loop.pump_app_events(
+            let status = event_loop.pump_events_ext().unwrap().pump_app_events(
                 None,
                 &mut WindowApp {
                     state: &mut state,
@@ -483,7 +499,7 @@ impl NativeWindowLoop {
             window,
             Self {
                 state,
-                event_loop: Generic::new(event_loop, Interest::READ, Mode::Level),
+                event_loop: Generic::new(EventLoopAsFd(event_loop), Interest::READ, Mode::Level),
                 pending: Vec::new(),
                 initial,
                 fake_token: None,
@@ -496,7 +512,7 @@ impl NativeWindowLoop {
             callback(event);
         }
         // SAFETY: Winit's event loop is owned until this EventSource is dropped.
-        unsafe { self.event_loop.get_mut() }.pump_app_events(
+        unsafe { self.event_loop.get_mut() }.0.pump_events_ext().unwrap().pump_app_events(
             Some(Duration::ZERO),
             &mut WindowApp {
                 state: &mut self.state,

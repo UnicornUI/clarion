@@ -17,13 +17,13 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 不含源码，见下节）。规模按 2026-12-13 实测（只算 `src/`）：
 
 - `third_party/smithay`：Smithay（Wayland compositor 库）。vendor 树的上游基线是
-  git `2bfaac35071c939d093102ccb4edec072c55fe5b`（2026-12-09，与
+  git `907cdaa774f9d7d62a2767a4de98bd4c6780df12`（2026-12-22，与
   `docs/wiki/Development:-Upstream-Sync.md` 一致）；相对该基线只有 **8 个文件
-  +309/−23**，就是 `third_party/smithay/clarion-smithay.patch` 记录的那份本地修改
+  +326/−24**，就是 `third_party/smithay/clarion-smithay.patch` 记录的那份本地修改
   （HDR/颜色同帧提交、延迟渲染重试、buffer age、seat 交接暂停）。升级原则是「按上游
-  diff 逐块搬」，不要整包替换；**量 diff 必须拿 `2bfaac35` 做基线**，更早的 rev
-  （`2923f22`、`4cf0b62`）会把上游自己的改动算成本地补丁。
-  `Cargo.toml` 里的 `rev = "2bfaac35071c939d093102ccb4edec072c55fe5b"` 与 vendor 基线一致，
+  diff 逐块搬」，不要整包替换；**量 diff 必须拿 `907cdaa7` 做基线**，更早的 rev
+  （`2bfaac35`、`2923f22`、`4cf0b62`）会把上游自己的改动算成本地补丁。
+  `Cargo.toml` 里的 `rev = "907cdaa774f9d7d62a2767a4de98bd4c6780df12"` 与 vendor 基线一致，
   `[patch]` 同时覆盖 `smithay` 与 `smithay-drm-extras`，两个 crate 都取自
   `third_party/smithay`（旧记录里 `2923f224` 与 vendor 错位的问题因此消失）。
 
@@ -416,9 +416,10 @@ landing tail（`landing_ms`）内从右侧 40px 滑入，与 incoming 窗口落�
   `parking_lot_core 0.10` 要求 `libc ^0.2.191`，锁现在跟随 `0.2.191`。
   如果将来重新引入 `xattr 0.2.x`，需要再次评估 `libc >= 0.2.190` 移除 `ENOATTR`
   导致的编译失败。
-- vendored Smithay 的 winit 后端已按上游适配 `winit 0.31.0-beta.4`（`WindowEvent`
-  删除 `DragMoved`、若干枚举变 non-exhaustive）。同类依赖升级失败时，先查上游
-  Smithay 对应改动并照搬，保持 fork diff 最小。
+- vendored Smithay 的 winit 后端已按上游适配 `winit 0.31.0-beta.5`（Smithay
+  `907cdaa7` 起把 winit 钉在 `=0.31.0-beta.5`；`EventLoop` 不再实现 `AsFd`，Clarion 的
+  `native_window.rs` 与上游一样用 `EventLoopAsFd` 包装并走 `pump_events_ext()`）。
+  同类依赖升级失败时，先查上游 Smithay 对应改动并照搬，保持 fork diff 最小。
 
 ## 参考实现与后续任务
 

@@ -12,7 +12,7 @@ rather than re-discovering the same gaps.
 | Last full sync record | `f61c759` (2026-11-17) |
 | Upstream reference | niri `main` `87b89442` (2026-12-12) |
 | Shared niri baseline | `7f81a7f7` (2026-11-10, previous sync) |
-| Smithay pin | `2bfaac35071c939d093102ccb4edec072c55fe5b` (2026-12-09) |
+| Smithay pin | `907cdaa774f9d7d62a2767a4de98bd4c6780df12` (2026-12-22) |
 | Smithay local patch | `third_party/smithay/clarion-smithay.patch` |
 | Phase plan | `docs/niri-upstream-sync-2026-12-13.md` |
 
@@ -77,10 +77,12 @@ as done unless new upstream work changes the same code.
 
 ### Smithay
 
-Smithay follows niri and is pinned to `2bfaac35` (2026-12-09). Upstream fixes
-that arrived with this pin are in the base: server-side key repeat, xdg-decoration
-v2 (`decoration_destroyed`), SolidColor direct scanout, selection rebroadcast
-avoidance, and the layer opposite-anchor fix. `clarion-smithay.patch` is only
+Smithay follows niri and is pinned to `907cdaa7` (2026-12-22). Upstream fixes
+that arrived with this pin are in the base: the cursor unbound-memory-write fix,
+`DrmLeaseHandler::drm_lease_state` returning `Option`, `libdisplay-info` 0.4,
+winit tablet-pad events and the beta.5 winit event loop, in addition to the
+earlier server-side key repeat, xdg-decoration v2, SolidColor direct scanout,
+selection rebroadcast avoidance, and the layer opposite-anchor fix. `clarion-smithay.patch` is only
 Clarion's local work: HDR/color properties staged in the same KMS commit,
 deferred-render retry, buffer-age reset without releasing held slots, and
 seat-handoff pause/destroy ordering. See `third_party/smithay/README.realand.txt`.

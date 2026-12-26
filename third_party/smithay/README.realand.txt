@@ -1,7 +1,7 @@
 # Clarion Smithay patch record
 
 Upstream: https://github.com/Smithay/smithay
-Revision: `2bfaac35071c939d093102ccb4edec072c55fe5b` (2026-12-09)
+Revision: `907cdaa774f9d7d62a2767a4de98bd4c6780df12` (2026-12-22)
 Version: 0.7.0
 License: MIT (upstream `LICENSE.txt` retained)
 
@@ -11,7 +11,7 @@ delete it. Nix sources include this directory. `Cargo.toml` at the repository
 root applies this local dependency through `[patch]`; the shared Cargo
 checkout is untouched.
 
-This is the Smithay revision upstream niri pins (2026-12-09), so the Linux
+This is the Smithay revision upstream niri pins (2026-12-22), so the Linux
 fixes niri relies on (server-side key repeat, xdg-decoration v2, SolidColor
 direct scanout, layer opposite-anchor) are part of the base. The vendored tree
 is that revision plus `clarion-smithay.patch`.
@@ -51,13 +51,13 @@ lock; `--no-default-features` keeps that unrelated failure out of the way.
 
 ## Replaying
 
-Fetch the pinned upstream tree (`2bfaac35`) and apply the patch to it. The patch
+Fetch the pinned upstream tree (`907cdaa7`) and apply the patch to it. The patch
 uses `a/`/`b/` prefixes, so both `patch -p1` and `git apply` work:
 
 ```sh
 base=$(mktemp -d)
 curl -fL -o "$base/smithay.tar.gz" \
-  https://codeload.github.com/Smithay/smithay/tar.gz/2bfaac35071c939d093102ccb4edec072c55fe5b
+  https://codeload.github.com/Smithay/smithay/tar.gz/907cdaa774f9d7d62a2767a4de98bd4c6780df12
 tar xzf "$base/smithay.tar.gz" -C "$base" --strip-components=1
 patch -p1 -d "$base" < third_party/smithay/clarion-smithay.patch
 ```

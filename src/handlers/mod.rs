@@ -62,6 +62,8 @@ use smithay::wayland::selection::wlr_data_control::{
 use smithay::wayland::selection::{SelectionHandler, SelectionTarget};
 use smithay::wayland::session_lock::{
     LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker,
+    // Re-exported by wayland-protocols; the handler reports a destroyed lock.
+
 };
 use smithay::wayland::text_input::TextInputActivation;
 use smithay::wayland::virtual_keyboard::{VirtualKeyboardBackend, VirtualKeyboardHandler};
@@ -527,6 +529,8 @@ impl DrmSyncobjHandler for State {
     }
 }
 
+use smithay::reexports::wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1;
+
 impl SessionLockHandler for State {
     fn lock_state(&mut self) -> &mut SessionLockManagerState {
         &mut self.clarion.session_lock_state
@@ -546,6 +550,28 @@ impl SessionLockHandler for State {
         self.clarion.unlock();
         self.clarion.activate_monitors(&mut self.backend);
         self.clarion.notify_activity();
+    }
+
+    fn lock_destroyed(&mut self, _lock: &ExtSessionLockV1) {
+        match &self.clarion.lock_state {
+            crate::compositor::LockState::Unlocked => {
+                error!("unexpected Unlocked state while a session lock was destroyed");
+            }
+            crate::compositor::LockState::Locked(_) => {
+                // Should be unreachable while the SessionLocker is alive; clear
+                // the surfaces so a destroyed lock cannot keep painting them.
+                error!("unexpected Locked state while a session lock was destroyed");
+                for state in self.clarion.output_state.values_mut() {
+                    state.lock_surface = None;
+                }
+                self.clarion.queue_redraw_all();
+            }
+            crate::compositor::LockState::WaitingForSurfaces { .. }
+            | crate::compositor::LockState::Locking(_) => {
+                // Still waiting for this lock and no other lock can replace it.
+                self.unlock();
+            }
+        }
     }
 
     fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {
@@ -767,14 +793,12 @@ impl VirtualPointerHandler for State {
 }
 
 impl DrmLeaseHandler for State {
-    fn drm_lease_state(&mut self, node: DrmNode) -> &mut DrmLeaseState {
+    fn drm_lease_state(&mut self, node: DrmNode) -> Option<&mut DrmLeaseState> {
         self.backend
             .tty()
-            .get_device_from_node(node)
-            .unwrap()
+            .get_device_from_node(node)?
             .drm_lease_state
             .as_mut()
-            .unwrap()
     }
 
     fn lease_request(
