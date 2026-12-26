@@ -9,9 +9,9 @@ rather than re-discovering the same gaps.
 | Item | Value |
 | --- | --- |
 | Clarion branch | `feat/gpui-standalone` |
-| Last full sync record | `f61c759` (2026-11-17) |
-| Upstream reference | niri `main` `87b89442` (2026-12-12) |
-| Shared niri baseline | `7f81a7f7` (2026-11-10, previous sync) |
+| Last full sync record | `feat/gpui-standalone` (2026-12-26) |
+| Upstream reference | niri `main` `7ad955d7` (2026-12-24) |
+| Shared niri baseline | `87b89442` (2026-12-12, previous sync) |
 | Smithay pin | `907cdaa774f9d7d62a2767a4de98bd4c6780df12` (2026-12-22) |
 | Smithay local patch | `third_party/smithay/clarion-smithay.patch` |
 | Phase plan | `docs/niri-upstream-sync-2026-12-13.md` |
@@ -130,7 +130,13 @@ custom settings/performance tooling.
 1. **`debug { disable-pipewire-dmabuf; }`** — blocked on adding a PipeWire SHM
    screencast path. This is intentionally not a priority unless a real use case
    appears.
-2. **Phases 2–7 of the 2026-12-13 plan** — see
+2. **`xx-hotkey-v1`** (niri `c438d344`) — new experimental protocol, not ported
+   in the 2026-12-26 round. It needs its own consent/restricted-client policy
+   (the global must be hidden from restricted clients), a new activation-serial
+   path, and live hotkey smoke coverage; Clarion's Shell and Clavis consumers do
+   not use it yet. Port as a dedicated feature round before advertising the
+   global.
+3. **Phases 2–7 of the 2026-12-13 plan** — see
    `docs/niri-upstream-sync-2026-12-13.md`. The highest-value open items are the
    viewport gesture rewrite, `offscreen-fps`, XDG `Suspended`, fullscreen layer
    input ordering, `block-out-from kind="hide"`, and the spawnserver.
@@ -145,7 +151,7 @@ longer a gap.
 ```sh
 cd ../niri
 git fetch --all --tags
-git log --oneline 7f81a7f7..HEAD   # previous sync baseline is in Current pins
+git log --oneline 87b89442..HEAD   # previous sync baseline is in Current pins
 ```
 
 Record the new reference HEAD in this page before touching code. If upstream
@@ -262,5 +268,6 @@ that section is updated.
 
 | Date | Reference | Smithay | Branch HEAD | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-26 | niri `7ad955d7` | `907cdaa7` | `feat/gpui-standalone` | 31 upstream commits classified. Smithay vendor bump (winit beta.5, libdisplay-info 0.4, glam 0.34, cursor unbound-write fix, `drm_lease_state -> Option`, `lock_destroyed`), unmap-snapshot clear on mapped subsurface commits, GlobalShortcuts keyboard-only filter, absolute `XDG_RUNTIME_DIR`, `-restricted` Wayland socket, screenshot `send-notification`, `focus-panel-next/previous`, `wp_pointer_warp_v1`, periodic renderer cache sweep, empty-workspace view offset. `xx-hotkey-v1` deferred with a recorded reason. |
 | 2026-12-14 | niri `87b89442` | `2bfaac35` | `feat/gpui-standalone` | Phases 1–7 ported (46 commits, fast-forwarded from the temporary `upstream/smithay-2bfaac35` branch): Smithay vendor bump, key repeat, 9 behaviour fixes, gesture rewrite, action/config surface, lock-screen/IME, `block-out-from hide`, `drm-lease`, spawnserver. 86 upstream commits classified; live smoke recorded in `docs/niri-upstream-sync-2026-12-13.md` §10. |
 | 2026-11-17 | niri-edge `7c0b45e2` | `65aa86fa` | `f61c759` | 105 upstream commits classified; ext-image-copy, input/binds, InputTime, a11y, touchpad, pinch, restore-window and Smithay pin done. Only `disable-pipewire-dmabuf` remains intentionally open. |

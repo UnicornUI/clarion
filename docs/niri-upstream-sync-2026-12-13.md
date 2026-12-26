@@ -538,3 +538,73 @@ HDR（需 HDR 显示/内容）。这些不阻塞合入，记录为后续人工�
 Vulkan 管线、PipeWire DMA-BUF）；发生结构性分歧的 3 处（hide 落点、`focus=false` 原语、
 锁屏 IME 过滤）都按 Clarion 架构重写，并反向发现/修复了上游检查点不适合我们的问题。
 下一轮开始前先处理 11.4 的 1、2 两项（都是“自有特性没测到/没暴露”的问题，而非上游移植本身）。
+
+## 12. 2026-12-26 一轮（niri `7ad955d7`）
+
+参考 niri `main` `7ad955d7`（2026-12-24），基线 `87b89442`，共 31 个提交；Smithay
+从 `2bfaac35` 提到 niri 当前 pin `907cdaa7`。
+
+### 12.1 分类摘要
+
+- **N/A（文档/打包/Nix/wiki/default-config/图标）**：`a218f7e0`、`9c80f4c2`、`05a5f8d7`、
+  `db46c447`、`50438d69`、`7763706e`、`1c42182a`、`a39237aa`、`042784b7`、`dd622d1f`、
+  `dc43d1b9`、`5e10102d`、`f40fc5c9`、`5e0e288e`、`0c0f0195`、`e94de141`、`7ad955d7`。
+- **Smithay**：`a5ccae64`、`c30b0bfc`、`533214c0`（cursor 越界写修复、`drm-lease` None、
+  libdisplay-info 0.4、winit beta.5/tablet pad）→ 已随 vendor bump 与 API 适配落地。
+- **已移植**：`5737cb4d`（unmap snapshot 清理）、`9f38f682`（GlobalShortcuts 仅键盘）、
+  `bd5b30cc`（绝对 `XDG_RUNTIME_DIR`）、`0a7be692`（`-restricted` socket）、
+  `73f503ec`（截图 `send-notification`）、`34aa9f53`（`focus-panel-next/previous`）、
+  `d9656a7b`（`wp_pointer_warp_v1`）、`a5920c9c`（1s 定时器清扫 renderer cache）、
+  `c8c137d1`（空工作区首列 view offset）。
+- **延后**：`c438d344`（`xx-hotkey-v1`）。原因记录在
+  `docs/wiki/Development:-Upstream-Sync.md` 的剩余缺口：新协议需要独立的授权/受限客户端
+  策略、activation serial 路径与 live 热键冒烟，当前 Shell/Clavis 不消费，按独立功能轮
+  落地；本轮不在没有这些测试的情况下暴露全局。
+
+### 12.2 三问
+
+**Q1 设计理念是否相违背？**
+
+- Smithay 升级是上游对齐，不引入第二套渲染/输入模型；winit beta.5 的 `EventLoopAsFd`
+  包装照搬 Smithay 自身 backend。
+- 截图通知沿用 Clarion 的 `ScreenshotSaveOptions` 管道（上游是函数参数），portal 抓取
+  强制不通知；行为一致、落点不同。
+- renderer cache 清扫复用 Clarion 已有的 `sweep_renderer_textures`/winit import prune，
+  只把触发点接到 1s fallback timer；没有新增第三套缓存。
+- 绝对 `XDG_RUNTIME_DIR` 只拒绝相对路径，保留 Clarion 文档化的 temp 回退（上游直接失败），
+  属于安全语义对齐、不改变异常会话的可用性。
+- `-restricted` socket 复用既有 `ClientState.restricted` 语义，不新增过滤层。
+- `focus-panel` 与 `wp_pointer_warp` 直接对齐 niri，落点分别在 Clarion 的 layer focus
+  字段与 `contents_under`/`move_cursor`。
+- `xx-hotkey-v1` 延后：它改的是输入授权面而不是渲染/布局；在没有 consent 与受限客户端
+  策略验证前不接入。
+
+**Q2 迁移是否匹配当前设计？**
+
+- 改到的层次：config/IPC（schema 与 serde）、input/do_action、handlers（session lock、
+  pointer warp、GlobalShortcuts、xdg-activation 未接 xx-hotkey）、compositor 状态、
+  backend 清扫、layout/scrolling、screenshot UI/capture；`ScenePlan`、core 导航、
+  Stage/Expo 未动。
+- 没有绕过现有抽象：截图仍走 `ScreenshotSaveOptions`，cache 清扫仍走 backend 方法，
+  网络/窗口/输入仍用 Smithay 公开 API。
+- 副作用面已同步：`clarion-shell` 的截图动作构造、Spotlight、IPC 测试、layout 快照、
+  hardware tests 的 `open_native` 调用。
+
+**Q3 是否覆盖自有特性？**
+
+- Stage/Expo/Cube/MRU：本轮无场景/预览改动，不受影响；`hide` 结论沿用上一轮。
+- 设置应用：没有新配置项（截图 flag 是 bind/IPC 级，不是设置页项）。
+- Shell：截图命令显式传 `send_notification: true`，默认 UX 不变；通知仍由 compositor
+  在编码完成后发出。
+- 缓存：没有新增/删除 UI 层缓存；renderer cache 清扫是复用既有路径，避免 idle/关屏时
+  DMA-BUF 堆积。
+- 反向优化点：`focus-panel` 与截图 flag 都没有改动 core；`xx-hotkey` 延后避免把新全局
+  暴露给未验证的受限客户端。
+
+### 12.3 门禁
+
+- `cargo check --workspace --tests`：通过，无新增警告。
+- `cargo test --workspace`：**2638 passed / 0 failed / 202 ignored**（`clarion` lib
+  1301/198、`clarion-shell` 534/2、`clarion-config` schema 全部通过）。
+- `cargo build --locked --release -p clarion`：通过。
+- `python3 -m pytest -q scripts/test_vendor_records.py`：通过（Smithay rev/patch 记录）。
