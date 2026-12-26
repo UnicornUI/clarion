@@ -49,34 +49,20 @@ const APP_ID: &str = "io.github.clarion.Shell";
 const SPOTLIGHT_KEYSYM: u32 = 0x20;
 
 struct State {
-    manager: Option<XxHotkeyManagerV1>,
     triggered: Sender<()>,
 }
 
+// Required by `registry_queue_init`; the initial globals are read from its
+// GlobalList, and the Shell does not need to follow hotplug.
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(
-        state: &mut Self,
-        registry: &wl_registry::WlRegistry,
-        event: wl_registry::Event,
+        _state: &mut Self,
+        _registry: &wl_registry::WlRegistry,
+        _event: wl_registry::Event,
         _data: &GlobalListContents,
         _connection: &Connection,
-        qh: &QueueHandle<Self>,
+        _qh: &QueueHandle<Self>,
     ) {
-        if let wl_registry::Event::Global {
-            name,
-            interface,
-            version,
-        } = event
-        {
-            if interface == "xx_hotkey_manager_v1" {
-                state.manager = Some(registry.bind::<XxHotkeyManagerV1, _, _>(
-                    name,
-                    version.min(1),
-                    qh,
-                    (),
-                ));
-            }
-        }
     }
 }
 
@@ -102,7 +88,9 @@ impl Dispatch<XxHotkeyV1, ()> for State {
         _qh: &QueueHandle<Self>,
     ) {
         match event {
-            xx_hotkey_v1::Event::Bound => {}
+            xx_hotkey_v1::Event::Bound => {
+                eprintln!("clarion shell: Spotlight hotkey registered (Super+Space)");
+            }
             xx_hotkey_v1::Event::Denied { reason, message } => {
                 eprintln!("clarion shell: Spotlight hotkey denied ({reason:?}): {message}");
             }
@@ -143,19 +131,15 @@ pub(crate) fn start(triggered: Sender<()>) -> bool {
 
 fn run(triggered: Sender<()>) -> Result<()> {
     let connection = Connection::connect_to_env().context("连接 Wayland 失败")?;
-    let (_globals, mut queue) =
+    // `registry_queue_init` performs the initial registry roundtrip internally,
+    // so bind from its GlobalList instead of waiting for registry events.
+    let (globals, mut queue) =
         registry_queue_init::<State>(&connection).context("读取 Wayland globals 失败")?;
     let qh = queue.handle();
-    let mut state = State {
-        manager: None,
-        triggered,
-    };
-    queue.roundtrip(&mut state)?;
-
-    let manager = state
-        .manager
-        .clone()
+    let manager = globals
+        .bind::<XxHotkeyManagerV1, _, _>(&qh, 1..=1, ())
         .context("合成器未提供 xx_hotkey_manager_v1")?;
+    let mut state = State { triggered };
     manager.set_app_id(APP_ID.into());
     let hotkey = manager.create_hotkey(&qh, ());
     hotkey.set_description("Open Spotlight".into());
