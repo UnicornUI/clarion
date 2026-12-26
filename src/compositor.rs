@@ -3371,6 +3371,25 @@ impl Clarion {
                     });
                 })
                 .unwrap();
+
+            // A second, restricted socket for sandboxes: clients connecting to
+            // it never get privileged protocol globals.
+            let mut restricted_name = socket_name.to_string_lossy().into_owned();
+            restricted_name.push_str("-restricted");
+            match ListeningSocketSource::with_name(&restricted_name) {
+                Ok(restricted) => {
+                    event_loop
+                        .insert_source(restricted, move |client, _, state| {
+                            state.clarion.insert_client(NewClient {
+                                client,
+                                restricted: true,
+                                credentials_unknown: false,
+                            });
+                        })
+                        .unwrap();
+                }
+                Err(err) => warn!("error creating a restricted Wayland socket: {err:?}"),
+            }
             socket_name
         });
 
