@@ -76,9 +76,10 @@ use smithay::wayland::xdg_activation::{
     XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
 };
 
-use crate::compositor::{DndIcon, NewClient, State};
+use crate::compositor::{ClientState, DndIcon, NewClient, State};
 pub use crate::handlers::xdg_shell::KdeDecorationsModeState;
 use crate::input::click_grab::ClickGrab;
+use crate::input::has_bind_shadowing_xx_hotkey;
 use crate::layout::workspace::WorkspaceId;
 use crate::layout::{ActivateWindow, LayoutElement};
 use crate::protocols::ext_workspace::{self, ExtWorkspaceHandler, ExtWorkspaceManagerState};
@@ -89,6 +90,7 @@ use crate::protocols::gamma_control::{GammaControlHandler, GammaControlManagerSt
 use crate::protocols::mutter_x11_interop::MutterX11InteropHandler;
 use crate::protocols::output_management::{OutputManagementHandler, OutputManagementManagerState};
 use crate::protocols::screencopy::{Screencopy, ScreencopyHandler, ScreencopyManagerState};
+use crate::protocols::xx_hotkey::{XxHotkeyHandler, XxHotkeyManagerState};
 use crate::protocols::virtual_pointer::{
     VirtualPointerAxisEvent, VirtualPointerButtonEvent, VirtualPointerHandler,
     VirtualPointerInputBackend, VirtualPointerManagerState, VirtualPointerMotionAbsoluteEvent,
@@ -1052,7 +1054,17 @@ impl XdgActivationHandler for State {
             return true;
         }
 
-        false
+        // xx-hotkey serials don't require an enter: the client was activated by
+        // its own global hotkey.
+        let Some(client_id) = data.client_id else {
+            return false;
+        };
+        let dh = &self.clarion.display_handle;
+        let Ok(client_data) = dh.backend_handle().get_client_data(client_id) else {
+            return false;
+        };
+        let client_data = client_data.downcast_ref::<ClientState>().unwrap();
+        client_data.can_create_xx_hotkey_activation_token(serial)
     }
 
     fn request_activation(
@@ -1110,6 +1122,26 @@ impl OutputManagementHandler for State {
 }
 
 impl MutterX11InteropHandler for State {}
+
+impl XxHotkeyHandler for State {
+    fn xx_hotkey_manager_state(&mut self) -> &mut XxHotkeyManagerState {
+        &mut self.clarion.xx_hotkey_state
+    }
+
+    fn is_bound_by_compositor(&self, key: clarion_config::Key) -> bool {
+        let config = self.clarion.config.borrow();
+        #[cfg(feature = "dbus")]
+        let global_shortcuts = &self.clarion.global_shortcuts_portal_binds;
+        let mod_key = self.backend.mod_key(&config);
+        has_bind_shadowing_xx_hotkey(
+            &config,
+            #[cfg(feature = "dbus")]
+            global_shortcuts,
+            mod_key,
+            key,
+        )
+    }
+}
 
 impl TextInputActivation for State {}
 

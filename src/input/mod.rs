@@ -60,6 +60,7 @@ use crate::dbus::freedesktop_a11y::KbMonBlock;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::overview::OverviewCommand;
+use crate::protocols::xx_hotkey::XxHotkeyManagerState;
 use crate::ui::hotkey_overlay::HotkeyOverlay;
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
@@ -781,15 +782,13 @@ impl State {
                         &config,
                         &this.clarion.screenshot_ui,
                         &mut this.clarion.window_mru_ui,
+                        &this.clarion.xx_hotkey_state,
+                        #[cfg(feature = "dbus")]
+                        &this.clarion.global_shortcuts_portal_binds,
                         modifiers,
                     )
                     .filter(|_| !desktop_shortcut)
                     .collect();
-                    #[cfg(feature = "dbus")]
-                    let bindings: Vec<_> = bindings
-                        .into_iter()
-                        .chain(this.clarion.global_shortcuts_portal_binds.binds().iter())
-                        .collect();
 
                     should_intercept_key(
                         &mut this.clarion.suppressed_keys,
@@ -1324,6 +1323,18 @@ impl State {
             }
             #[cfg(not(feature = "dbus"))]
             Action::GlobalShortcutActivateAction(_) | Action::GlobalShortcutDeactivateAction(_) => {
+            }
+            Action::XxHotkeyPress(id) => {
+                let serial = SERIAL_COUNTER.next_serial();
+                self.clarion
+                    .xx_hotkey_state
+                    .press(id, serial, time.millis());
+            }
+            Action::XxHotkeyRelease(id) => {
+                let serial = SERIAL_COUNTER.next_serial();
+                self.clarion
+                    .xx_hotkey_state
+                    .release(id, serial, time.millis());
             }
             Action::Suspend => {
                 // Suspend may not deliver the key releases, so treat the held binds as released
@@ -4475,7 +4486,10 @@ impl State {
                 }
             }
 
-            if is_mru_open || self.clarion.mods_with_mouse_binds.contains(&modifiers) {
+            if is_mru_open
+                || self.clarion.mods_with_mouse_binds.contains(&modifiers)
+                || self.clarion.xx_hotkey_state.has_mouse_bind(modifiers)
+            {
                 if let Some(bind) = match button {
                     Some(MouseButton::Left) => Some(Trigger::MouseLeft),
                     Some(MouseButton::Right) => Some(Trigger::MouseRight),
@@ -4490,6 +4504,9 @@ impl State {
                         &config,
                         &self.clarion.screenshot_ui,
                         &mut self.clarion.window_mru_ui,
+                        &self.clarion.xx_hotkey_state,
+                        #[cfg(feature = "dbus")]
+                        &self.clarion.global_shortcuts_portal_binds,
                         modifiers,
                     );
                     find_configured_bind(bindings, mod_key, trigger, mods)
@@ -5039,6 +5056,9 @@ impl State {
                                 &config,
                                 &self.clarion.screenshot_ui,
                                 &mut self.clarion.window_mru_ui,
+                                &self.clarion.xx_hotkey_state,
+                                #[cfg(feature = "dbus")]
+                                &self.clarion.global_shortcuts_portal_binds,
                                 modifiers,
                             );
                             let bind_left = find_configured_bind(
@@ -5142,6 +5162,9 @@ impl State {
                             &config,
                             &self.clarion.screenshot_ui,
                             &mut self.clarion.window_mru_ui,
+                            &self.clarion.xx_hotkey_state,
+                            #[cfg(feature = "dbus")]
+                            &self.clarion.global_shortcuts_portal_binds,
                             modifiers,
                         );
                         let bind_up = find_configured_bind(
@@ -5304,6 +5327,9 @@ impl State {
                         &config,
                         &self.clarion.screenshot_ui,
                         &mut self.clarion.window_mru_ui,
+                        &self.clarion.xx_hotkey_state,
+                        #[cfg(feature = "dbus")]
+                        &self.clarion.global_shortcuts_portal_binds,
                         modifiers,
                     );
                     let bind_left = find_configured_bind(
@@ -5346,6 +5372,9 @@ impl State {
                         &config,
                         &self.clarion.screenshot_ui,
                         &mut self.clarion.window_mru_ui,
+                        &self.clarion.xx_hotkey_state,
+                        #[cfg(feature = "dbus")]
+                        &self.clarion.global_shortcuts_portal_binds,
                         modifiers,
                     );
                     let bind_up = find_configured_bind(
@@ -7549,10 +7578,40 @@ fn grab_allows_hot_corner(grab: &(dyn PointerGrab<State> + 'static)) -> bool {
 /// Returns an iterator over bindings.
 ///
 /// Includes dynamically populated bindings like the MRU UI.
+/// Whether a compositor bind uses exactly this trigger, which shadows a client
+/// hotkey committed through xx-hotkey.
+pub fn has_bind_shadowing_xx_hotkey(
+    config: &Config,
+    #[cfg(feature = "dbus")] global_shortcuts: &crate::dbus::gnome_shell::GlobalShortcutsPortalBinds,
+    mod_key: ModKey,
+    key: clarion_config::Key,
+) -> bool {
+    let recent_windows = &config.recent_windows;
+    let mru_binds = recent_windows.on.then_some(recent_windows.binds.iter());
+    let binds = config.binds.0.iter().chain(mru_binds.into_iter().flatten());
+    #[cfg(feature = "dbus")]
+    let binds = binds.chain(global_shortcuts.binds());
+
+    let normalize = |mut modifiers: clarion_config::Modifiers| {
+        if modifiers.contains(clarion_config::Modifiers::COMPOSITOR) {
+            modifiers |= mod_key.to_modifiers();
+        } else if modifiers.contains(mod_key.to_modifiers()) {
+            modifiers |= clarion_config::Modifiers::COMPOSITOR;
+        }
+        modifiers
+    };
+    let key_modifiers = normalize(key.modifiers);
+    binds.into_iter().any(|bind| {
+        bind.key.trigger == key.trigger && normalize(bind.key.modifiers) == key_modifiers
+    })
+}
+
 fn make_binds_iter<'a>(
     config: &'a Config,
     screenshot_ui: &'a ScreenshotUi,
     mru: &'a mut WindowMruUi,
+    hotkeys: &'a XxHotkeyManagerState,
+    #[cfg(feature = "dbus")] global_shortcuts: &'a crate::dbus::gnome_shell::GlobalShortcutsPortalBinds,
     mods: Modifiers,
 ) -> impl Iterator<Item = &'a Bind> + Clone {
     // Figure out the binds to use depending on whether the MRU is enabled and/or open.
@@ -7570,10 +7629,15 @@ fn make_binds_iter<'a>(
     // take precedence over general and MRU binds.
     let screenshot_binds = screenshot_ui.binds();
 
-    screenshot_binds
+    let binds = screenshot_binds
         .chain(general_binds)
         .chain(mru_binds)
-        .chain(mru_open_binds)
+        .chain(mru_open_binds);
+    // Binds requested by clients go last; GlobalShortcuts has user consent and
+    // therefore outranks xx-hotkey.
+    #[cfg(feature = "dbus")]
+    let binds = binds.chain(global_shortcuts.binds());
+    binds.chain(hotkeys.binds())
 }
 
 /// Resolve the settings binary for the compositor's spawn path, which normally
@@ -7754,6 +7818,39 @@ mod tests {
         assert!(state.clarion.bind_repeat_timer.is_none());
         f.state.server.dispatch();
         assert!(!f.clarion().hotkey_overlay.is_open());
+    }
+
+    #[test]
+    fn compositor_binds_shadow_client_hotkeys() {
+        let config = Config::parse_mem(r#"binds { Mod+Space { spawn "true"; }; }"#).unwrap();
+        let key = clarion_config::Key {
+            trigger: Trigger::Keysym(Keysym::space),
+            modifiers: Modifiers::SUPER,
+        };
+        #[cfg(feature = "dbus")]
+        let portal = crate::dbus::gnome_shell::GlobalShortcutsPortalBinds::new();
+        #[cfg(feature = "dbus")]
+        let shadowed = has_bind_shadowing_xx_hotkey(&config, &portal, ModKey::Super, key);
+        #[cfg(not(feature = "dbus"))]
+        let shadowed = has_bind_shadowing_xx_hotkey(&config, ModKey::Super, key);
+        assert!(shadowed, "the compositor bind owns Mod+Space");
+
+        let other = clarion_config::Key {
+            trigger: Trigger::Keysym(Keysym::space),
+            modifiers: Modifiers::CTRL,
+        };
+        #[cfg(feature = "dbus")]
+        let other_shadowed = has_bind_shadowing_xx_hotkey(&config, &portal, ModKey::Super, other);
+        #[cfg(not(feature = "dbus"))]
+        let other_shadowed = has_bind_shadowing_xx_hotkey(&config, ModKey::Super, other);
+        assert!(!other_shadowed, "a different modifier mask does not shadow");
+
+        let empty = Config::parse_mem("binds {}").unwrap();
+        #[cfg(feature = "dbus")]
+        let free = has_bind_shadowing_xx_hotkey(&empty, &portal, ModKey::Super, key);
+        #[cfg(not(feature = "dbus"))]
+        let free = has_bind_shadowing_xx_hotkey(&empty, ModKey::Super, key);
+        assert!(!free, "an unbound trigger is free for clients");
     }
 
     #[test]

@@ -70,7 +70,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, Display, DisplayHandle, Resource};
 use smithay::utils::{
     Buffer as BufferCoords, ClockSource, IsAlive as _, Logical, Monotonic, Physical, Point,
-    Rectangle, Scale, Size, Time, Transform, SERIAL_COUNTER,
+    Rectangle, Scale, Serial, Size, Time, Transform, SERIAL_COUNTER,
 };
 use smithay::wayland::background_effect::BackgroundEffectState;
 use smithay::wayland::commit_timing::{CommitTimerBarrierStateUserData, Timestamp};
@@ -154,6 +154,7 @@ use crate::protocols::ext_workspace::{self, ExtWorkspaceManagerState};
 use crate::protocols::foreign_toplevel::{self, ForeignToplevelManagerState};
 use crate::protocols::gamma_control::GammaControlManagerState;
 use crate::protocols::mutter_x11_interop::MutterX11InteropManagerState;
+use crate::protocols::xx_hotkey::XxHotkeyManagerState;
 use crate::protocols::output_management::OutputManagementManagerState;
 use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer, ScreencopyManagerState};
 use crate::protocols::virtual_pointer::VirtualPointerManagerState;
@@ -405,6 +406,7 @@ pub struct Clarion {
     pub gamma_control_manager_state: GammaControlManagerState,
     pub activation_state: XdgActivationState,
     pub mutter_x11_interop_state: MutterX11InteropManagerState,
+    pub xx_hotkey_state: XxHotkeyManagerState,
 
     // This will not work as is outside of tests, so it is gated with #[cfg(test)] for now. In
     // particular, shaders will need to learn about the single pixel buffer. Also, it must be
@@ -2168,6 +2170,24 @@ impl State {
             old_config.outputs = outputs;
         }
 
+        // Withdraw client hotkeys that the new config or portal binds shadow.
+        {
+            let config = &*old_config;
+            #[cfg(feature = "dbus")]
+            let global_shortcuts = &self.clarion.global_shortcuts_portal_binds;
+            self.clarion
+                .xx_hotkey_state
+                .revoke_bound_by_compositor(|key| {
+                    crate::input::has_bind_shadowing_xx_hotkey(
+                        config,
+                        #[cfg(feature = "dbus")]
+                        global_shortcuts,
+                        new_mod_key,
+                        key,
+                    )
+                });
+        }
+
         // Release the borrow.
         drop(old_config);
         self.backend
@@ -3323,6 +3343,13 @@ impl Clarion {
             .install_readback_source::<State>(&event_loop)
             .expect("could not register gamma reader completion source");
         let activation_state = XdgActivationState::new::<State>(&display_handle);
+        let xx_hotkey_state = XxHotkeyManagerState::new::<State, _>(&display_handle, |client| {
+            // No consent step exists for this protocol, so sandboxed/restricted
+            // clients must not see the global; they use the portal instead.
+            !client
+                .get_data::<ClientState>()
+                .is_some_and(|data| data.restricted)
+        });
         event_loop
             .insert_source(
                 Timer::from_duration(XDG_ACTIVATION_TOKEN_TIMEOUT),
@@ -3631,6 +3658,7 @@ impl Clarion {
             gamma_control_manager_state,
             activation_state,
             mutter_x11_interop_state,
+            xx_hotkey_state,
             #[cfg(test)]
             single_pixel_buffer_state,
 
@@ -3743,6 +3771,7 @@ impl Clarion {
             restricted,
             credentials_unknown,
             registration: self.clients.registration(),
+            xx_hotkey_serial: Mutex::new(None),
         });
 
         match self.display_handle.insert_client(client, data.clone()) {
@@ -10278,12 +10307,40 @@ pub struct ClientState {
     pub restricted: bool,
     /// We cannot retrieve this client's socket credentials.
     pub credentials_unknown: bool,
+    /// Serial and deadline for xdg-activation tokens minted from an xx-hotkey.
+    pub xx_hotkey_serial: Mutex<Option<(Serial, Instant)>>,
 }
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
     fn disconnected(&self, client_id: ClientId, _reason: DisconnectReason) {
         self.registration.disconnected(client_id);
+    }
+}
+
+impl ClientState {
+    pub fn can_create_xx_hotkey_activation_token(&self, serial: Serial) -> bool {
+        let mut guard = self.xx_hotkey_serial.lock().unwrap();
+        if let Some((first_serial, deadline)) = *guard {
+            if deadline <= Instant::now() {
+                *guard = None;
+                return false;
+            }
+            serial.is_no_older_than(&first_serial)
+        } else {
+            false
+        }
+    }
+
+    pub fn store_xx_hotkey_serial(&self, serial: Serial) {
+        let now = Instant::now();
+        let mut guard = self.xx_hotkey_serial.lock().unwrap();
+        let first_serial = match *guard {
+            // Keep the previous serial while its deadline has not passed yet.
+            Some((first_serial, deadline)) if now < deadline => first_serial,
+            _ => serial,
+        };
+        *guard = Some((first_serial, now + crate::handlers::XDG_ACTIVATION_TOKEN_TIMEOUT));
     }
 }
 

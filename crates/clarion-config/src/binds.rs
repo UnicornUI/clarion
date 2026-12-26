@@ -241,6 +241,10 @@ pub enum Action {
     GlobalShortcutActivateAction(u32),
     #[knuffel(skip)]
     GlobalShortcutDeactivateAction(u32),
+    #[knuffel(skip)]
+    XxHotkeyPress(u32),
+    #[knuffel(skip)]
+    XxHotkeyRelease(u32),
     DoScreenTransition(#[knuffel(property(name = "delay-ms"))] Option<u16>),
     #[knuffel(skip)]
     ConfirmScreenshot {
