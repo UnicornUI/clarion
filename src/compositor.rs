@@ -2476,7 +2476,12 @@ impl State {
             .notify_changes(new_config);
     }
 
-    pub fn open_screenshot_ui(&mut self, show_pointer: bool, path: Option<String>) {
+    pub fn open_screenshot_ui(
+        &mut self,
+        show_pointer: bool,
+        send_notification: bool,
+        path: Option<String>,
+    ) {
         if self.clarion.is_locked() || self.clarion.screenshot_ui.is_open() {
             return;
         }
@@ -2566,6 +2571,7 @@ impl State {
                 mixed_panels,
                 default_output,
                 show_pointer,
+                send_notification,
                 path,
             ))
         } else {
@@ -2582,11 +2588,11 @@ impl State {
                     crate::render_helpers::renderer::AnyRenderer::Gles(gles) => self
                         .clarion
                         .screenshot_ui
-                        .open(gles, screenshots, default_output, show_pointer, path),
+                        .open(gles, screenshots, default_output, show_pointer, send_notification, path),
                     crate::render_helpers::renderer::AnyRenderer::Native(native) => self
                         .clarion
                         .screenshot_ui
-                        .open_native(native, screenshots, default_output, show_pointer, path),
+                        .open_native(native, screenshots, default_output, show_pointer, send_notification, path),
                 })
         };
 
@@ -2624,14 +2630,20 @@ impl State {
         if !self.clarion.screenshot_ui.can_confirm() {
             return;
         }
-        let ScreenshotUi::Open { path, .. } = &self.clarion.screenshot_ui else {
+        let ScreenshotUi::Open {
+            path,
+            send_notification,
+            ..
+        } = &self.clarion.screenshot_ui
+        else {
             return;
         };
+        let send_notification = *send_notification;
         // Reserve capacity before rendering or submitting GPU work. Keep the
         // selection and explicit path available when preparation cannot start.
         let options = self
             .clarion
-            .screenshot_save_options(write_to_disk, path.clone());
+            .screenshot_save_options(write_to_disk, send_notification, path.clone());
         let permit = match self.clarion.screenshot_tasks.acquire() {
             Ok(permit) => permit,
             Err(error) => {
@@ -2851,6 +2863,7 @@ impl State {
             destination: Some((path, true)),
             publish_clipboard: false,
             is_preview: false,
+            send_notification: false,
             completion: reply,
         };
         let result = self
@@ -9000,6 +9013,7 @@ impl Clarion {
         output: &Output,
         write_to_disk: bool,
         include_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
     ) -> anyhow::Result<()>
     where
@@ -9010,7 +9024,7 @@ impl Clarion {
         for<'a> R::Framebuffer<'a>: Texture,
     {
         let permit = self.screenshot_tasks.acquire()?;
-        let options = self.screenshot_save_options(write_to_disk, path);
+        let options = self.screenshot_save_options(write_to_disk, send_notification, path);
         let (size, texture) = self.prepare_screenshot(renderer, output, include_pointer)?;
         let job = renderer.enqueue_pixels(
             &texture,
@@ -9109,6 +9123,7 @@ impl Clarion {
         mapped: &Mapped,
         write_to_disk: bool,
         show_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
     ) -> anyhow::Result<()>
     where
@@ -9124,6 +9139,7 @@ impl Clarion {
             mapped,
             write_to_disk,
             show_pointer,
+            send_notification,
             path,
             false,
         )
@@ -9137,6 +9153,7 @@ impl Clarion {
         mapped: &Mapped,
         write_to_disk: bool,
         show_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
         is_preview: bool,
     ) -> anyhow::Result<()>
@@ -9148,7 +9165,7 @@ impl Clarion {
         for<'a> R::Framebuffer<'a>: Texture,
     {
         let permit = self.screenshot_tasks.acquire()?;
-        let mut options = self.screenshot_save_options(write_to_disk, path);
+        let mut options = self.screenshot_save_options(write_to_disk, send_notification, path);
         options.publish_clipboard = !is_preview;
         options.is_preview = is_preview;
         let (size, texture) =
@@ -9209,6 +9226,7 @@ impl Clarion {
     fn screenshot_save_options(
         &self,
         write_to_disk: bool,
+        send_notification: bool,
         path_arg: Option<String>,
     ) -> crate::platform::capture::ScreenshotSaveOptions {
         let path = write_to_disk
@@ -9230,6 +9248,7 @@ impl Clarion {
             destination: path,
             publish_clipboard: true,
             is_preview: false,
+            send_notification,
             completion: Default::default(),
         }
     }
@@ -9245,6 +9264,8 @@ impl Clarion {
         let path = options.destination;
         let reply = options.completion;
         let publish_clipboard = options.publish_clipboard;
+        #[cfg(all(feature = "dbus", not(test)))]
+        let send_notification = options.send_notification;
         let is_preview = options.is_preview;
         let event_tx = if publish_clipboard || is_preview {
             let scene_epoch = scene_epoch.clone();
@@ -9326,7 +9347,7 @@ impl Clarion {
                     let _ = tx.send((publish_clipboard.then_some(buf), path_string));
                 }
                 #[cfg(all(feature = "dbus", not(test)))]
-                if publish_clipboard && scene_epoch.is_current() {
+                if publish_clipboard && send_notification && scene_epoch.is_current() {
                     if let Err(error) =
                         crate::utils::show_screenshot_notification(image_path.as_deref())
                     {

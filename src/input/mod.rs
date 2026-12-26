@@ -1411,7 +1411,7 @@ impl State {
                     }
                 });
             }
-            Action::ScreenshotScreen(write_to_disk, show_pointer, path) => {
+            Action::ScreenshotScreen(write_to_disk, show_pointer, send_notification, path) => {
                 let active = self.clarion.layout.active_output().cloned();
                 if let Some(active) = active {
                     self.backend
@@ -1419,13 +1419,21 @@ impl State {
                             let res = match renderer {
                                 crate::render_helpers::renderer::AnyRenderer::Gles(gles) => self
                                     .clarion
-                                    .screenshot(gles, &active, write_to_disk, show_pointer, path),
+                                    .screenshot(
+                                        gles,
+                                        &active,
+                                        write_to_disk,
+                                        show_pointer,
+                                        send_notification,
+                                        path,
+                                    ),
                                 crate::render_helpers::renderer::AnyRenderer::Native(native) => {
                                     self.clarion.screenshot(
                                         native,
                                         &active,
                                         write_to_disk,
                                         show_pointer,
+                                        send_notification,
                                         path,
                                     )
                                 }
@@ -1454,11 +1462,11 @@ impl State {
                 self.clarion.screenshot_ui.toggle_pointer();
                 self.clarion.queue_redraw_all();
             }
-            Action::Screenshot(show_cursor, path) => {
-                self.open_screenshot_ui(show_cursor, path);
+            Action::Screenshot(show_cursor, send_notification, path) => {
+                self.open_screenshot_ui(show_cursor, send_notification, path);
                 self.clarion.cancel_mru();
             }
-            Action::ScreenshotWindow(write_to_disk, show_pointer, path) => {
+            Action::ScreenshotWindow(write_to_disk, show_pointer, send_notification, path) => {
                 let focus = self.clarion.layout.focus_with_output();
                 if let Some((mapped, output)) = focus {
                     self.backend
@@ -1471,6 +1479,7 @@ impl State {
                                         mapped,
                                         write_to_disk,
                                         show_pointer,
+                                        send_notification,
                                         path,
                                     )
                                 }
@@ -1481,6 +1490,7 @@ impl State {
                                         mapped,
                                         write_to_disk,
                                         show_pointer,
+                                        send_notification,
                                         path,
                                     )
                                 }
@@ -1495,6 +1505,7 @@ impl State {
                 id,
                 write_to_disk,
                 show_pointer,
+                send_notification,
                 path,
                 is_preview,
             } => {
@@ -1512,6 +1523,7 @@ impl State {
                                         mapped,
                                         write_to_disk,
                                         show_pointer,
+                                        send_notification,
                                         path,
                                         is_preview,
                                     )
@@ -1523,6 +1535,7 @@ impl State {
                                         mapped,
                                         write_to_disk,
                                         show_pointer,
+                                        send_notification,
                                         path,
                                         is_preview,
                                     )
@@ -9016,7 +9029,7 @@ mod tests {
         f.init_gles_renderer();
         f.add_output(1, (320, 240));
         let state = f.clarion_state();
-        state.do_action(Action::Screenshot(false, None), false);
+        state.do_action(Action::Screenshot(false, true, None), false);
         assert!(state.clarion.screenshot_ui.is_open());
 
         // Unmodified keys have raw == modified. The raw symbol must still be available to the

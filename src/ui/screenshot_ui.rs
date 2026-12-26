@@ -81,6 +81,7 @@ pub enum ScreenshotUi {
         output_data: HashMap<Output, OutputData>,
         button: Button,
         show_pointer: bool,
+        send_notification: bool,
         open_anim: Animation,
         clock: Clock,
         config: Rc<RefCell<Config>>,
@@ -216,6 +217,7 @@ impl ScreenshotUi {
         screenshots: HashMap<Output, [OutputScreenshot; 3]>,
         default_output: Output,
         show_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
     ) -> bool {
         if screenshots.is_empty() {
@@ -295,6 +297,7 @@ impl ScreenshotUi {
             output_data,
             button: Button::Up,
             show_pointer,
+            send_notification,
             open_anim,
             clock: clock.clone(),
             config: config.clone(),
@@ -312,6 +315,7 @@ impl ScreenshotUi {
         screenshots: HashMap<Output, [OutputScreenshot; 3]>,
         default_output: Output,
         show_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
     ) -> bool {
         if screenshots.is_empty() {
@@ -391,6 +395,7 @@ impl ScreenshotUi {
             output_data,
             button: Button::Up,
             show_pointer,
+            send_notification,
             open_anim,
             clock: clock.clone(),
             config: config.clone(),
@@ -413,6 +418,7 @@ impl ScreenshotUi {
         panels: HashMap<Output, Option<(ScreenshotPanel, ScreenshotPanel)>>,
         default_output: Output,
         show_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
     ) -> bool {
         if screenshots.is_empty() {
@@ -483,6 +489,7 @@ impl ScreenshotUi {
             output_data,
             button: Button::Up,
             show_pointer,
+            send_notification,
             open_anim,
             clock: clock.clone(),
             config: config.clone(),
@@ -1824,7 +1831,7 @@ mod tests {
         let output = fixture.clarion_output(1);
         fixture
             .clarion_state()
-            .do_action(Action::Screenshot(false, None), false);
+            .do_action(Action::Screenshot(false, true, None), false);
         assert!(fixture.clarion().screenshot_ui.is_open());
         (fixture, output)
     }
@@ -1967,7 +1974,7 @@ mod tests {
         assert!(ui.close());
         fixture
             .clarion_state()
-            .do_action(Action::Screenshot(false, None), false);
+            .do_action(Action::Screenshot(false, true, None), false);
         assert_no_selection_overlay(&fixture.clarion().screenshot_ui, &output);
     }
 
@@ -2003,6 +2010,7 @@ mod tests {
                         output_data: HashMap::new(),
                         button: Button::Up,
                         show_pointer: true,
+                        send_notification: true,
                         open_anim,
                         clock: clock.clone(),
                         config: Rc::new(RefCell::new(Config::default())),

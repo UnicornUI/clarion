@@ -641,7 +641,7 @@ fn stage_move_grab_release_without_final_motion_respects_modal_priority() {
                     assert!(f.clarion().window_mru_ui.is_open());
                 }
                 _ => {
-                    f.clarion_state().open_screenshot_ui(false, None);
+                    f.clarion_state().open_screenshot_ui(false, true, None);
                     assert!(f.clarion().screenshot_ui.is_open());
                 }
             }

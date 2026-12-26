@@ -143,7 +143,7 @@ fn output_selection_window_pipeline(native: bool) {
         f.clarion().output_resized(&output);
         let path = files.path(&format!("output-{index}.png"));
         f.clarion_state().do_action(
-            Action::ScreenshotScreen(true, false, Some(path.to_string_lossy().into_owned())),
+            Action::ScreenshotScreen(true, false, true, Some(path.to_string_lossy().into_owned())),
             false,
         );
         let (w, h, bytes) = wait_png(&mut f, &path);
@@ -160,7 +160,7 @@ fn output_selection_window_pipeline(native: bool) {
 
         let path = files.path(&format!("selection-{index}.png"));
         f.clarion_state().do_action(
-            Action::Screenshot(false, Some(path.to_string_lossy().into_owned())),
+            Action::Screenshot(false, true, Some(path.to_string_lossy().into_owned())),
             false,
         );
         assert!(!f.clarion().screenshot_ui.has_selection());
@@ -222,7 +222,7 @@ fn output_selection_window_pipeline(native: bool) {
     f.double_roundtrip(client);
     let path = files.path("window.png");
     f.clarion_state().do_action(
-        Action::ScreenshotWindow(true, false, Some(path.to_string_lossy().into_owned())),
+        Action::ScreenshotWindow(true, false, true, Some(path.to_string_lossy().into_owned())),
         false,
     );
     let (w, h, bytes) = wait_png(&mut f, &path);
@@ -238,7 +238,7 @@ fn privacy_epoch_cancels_transfer(native: bool) {
     let mut f = fixture(native);
     let path = files.path("cancelled.png");
     f.clarion_state().do_action(
-        Action::ScreenshotScreen(true, false, Some(path.to_string_lossy().into_owned())),
+        Action::ScreenshotScreen(true, false, true, Some(path.to_string_lossy().into_owned())),
         false,
     );
     // A lock transition invalidates snapshots even if it ends again before the
@@ -295,6 +295,7 @@ fn window_preview_preserves_clipboard(native: bool) {
     f.clarion_state().do_action(
         Action::ScreenshotWindowById {
             id,
+            send_notification: true,
             write_to_disk: true,
             show_pointer: false,
             path: Some(path.to_string_lossy().into_owned()),

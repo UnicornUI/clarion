@@ -7667,6 +7667,7 @@ fn native_screenshot_selection_pixels_and_pointer() {
                 HashMap::from([(output.clone(), captures)]),
                 output.clone(),
                 show_pointer,
+                true,
                 None,
             ));
             assert!(!ui.has_selection());
@@ -7770,6 +7771,7 @@ fn native_screenshot_selection_survives_output_changes() {
             HashMap::from([(available.clone(), captures)]),
             failed.clone(),
             false,
+            true,
             None
         ));
         assert_eq!(ui.selection_output(), Some(&available));
@@ -7805,7 +7807,7 @@ fn native_screenshot_selection_survives_output_changes() {
             }
         }
         assert!(ui.close());
-        assert!(!ui.open_native(&mut renderer, HashMap::new(), failed.clone(), false, None));
+        assert!(!ui.open_native(&mut renderer, HashMap::new(), failed.clone(), false, true, None));
         assert!(!ui.is_open());
     }
 }

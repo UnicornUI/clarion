@@ -313,6 +313,11 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(short = 'p', long, action = clap::ArgAction::Set, default_value_t = true))]
         show_pointer: bool,
 
+        /// Whether to send a notification after capturing the screenshot.
+        #[serde(default = "default_true")]
+        #[cfg_attr(feature = "clap", arg(short = 'n', long, action = clap::ArgAction::Set, default_value_t = true))]
+        send_notification: bool,
+
         /// Path to save the screenshot to.
         ///
         /// The path must be absolute, otherwise an error is returned.
@@ -334,6 +339,11 @@ pub enum Action {
         #[serde(default = "default_true")]
         #[cfg_attr(feature = "clap", arg(short = 'p', long, action = clap::ArgAction::Set, default_value_t = true))]
         show_pointer: bool,
+
+        /// Whether to send a notification after capturing the screenshot.
+        #[serde(default = "default_true")]
+        #[cfg_attr(feature = "clap", arg(short = 'n', long, action = clap::ArgAction::Set, default_value_t = true))]
+        send_notification: bool,
 
         /// Path to save the screenshot to.
         ///
@@ -365,6 +375,11 @@ pub enum Action {
         #[serde(default)]
         #[cfg_attr(feature = "clap", arg(short = 'p', long, action = clap::ArgAction::Set, default_value_t = false))]
         show_pointer: bool,
+
+        /// Whether to send a notification after capturing the screenshot.
+        #[serde(default = "default_true")]
+        #[cfg_attr(feature = "clap", arg(short = 'n', long, action = clap::ArgAction::Set, default_value_t = true))]
+        send_notification: bool,
 
         /// Path to save the screenshot to.
         ///
@@ -2953,7 +2968,18 @@ mod tests {
             Action::ScreenshotScreen {
                 write_to_disk: true,
                 show_pointer: true,
+                send_notification: true,
                 path: None
+            }
+        ));
+
+        let screenshot: Action =
+            serde_json::from_str(r#"{"ScreenshotScreen":{"send_notification":false}}"#).unwrap();
+        assert!(matches!(
+            screenshot,
+            Action::ScreenshotScreen {
+                send_notification: false,
+                ..
             }
         ));
 

@@ -449,12 +449,14 @@ fn core_action(id: &str) -> Option<clarion_ipc::Action> {
         "screenshot.screen" => Ipc::ScreenshotScreen {
             write_to_disk: true,
             show_pointer: true,
+            send_notification: true,
             path: None,
         },
         "screenshot.window" => Ipc::ScreenshotWindow {
             id: None,
             write_to_disk: true,
             show_pointer: false,
+            send_notification: true,
             path: None,
             is_preview: false,
         },

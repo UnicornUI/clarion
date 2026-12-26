@@ -174,7 +174,7 @@ fn wait_target(fixture: &mut Fixture, expected: [u8; 4]) -> [u8; 4] {
 
 fn capture_pixel(fixture: &mut Fixture, path: &Path) -> [u8; 4] {
     fixture.clarion_state().do_action(
-        Action::ScreenshotScreen(true, false, Some(path.to_string_lossy().into_owned())),
+        Action::ScreenshotScreen(true, false, true, Some(path.to_string_lossy().into_owned())),
         false,
     );
     let deadline = Instant::now() + Duration::from_secs(10);

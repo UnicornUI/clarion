@@ -2508,17 +2508,20 @@ impl Host {
                             1 => CoreAction::ScreenshotScreen {
                                 write_to_disk: true,
                                 show_pointer: false,
+                                send_notification: true,
                                 path: None,
                             },
                             2 => CoreAction::ScreenshotWindow {
                                 id: None,
                                 write_to_disk: true,
                                 show_pointer: false,
+                                send_notification: true,
                                 path: None,
                                 is_preview: false,
                             },
                             _ => CoreAction::Screenshot {
                                 show_pointer: true,
+                                send_notification: true,
                                 path: None,
                             },
                         })

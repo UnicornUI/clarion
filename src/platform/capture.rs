@@ -63,6 +63,8 @@ pub(crate) struct ScreenshotSaveOptions {
     pub(crate) publish_clipboard: bool,
     /// Internal previews complete without changing the clipboard or alerting the user.
     pub(crate) is_preview: bool,
+    /// `send-notification=false` suppresses the desktop notification after a real capture.
+    pub(crate) send_notification: bool,
     pub(crate) completion: ScreenshotCompletion,
 }
 

@@ -252,18 +252,21 @@ pub enum Action {
     ScreenshotTogglePointer,
     Screenshot(
         #[knuffel(property(name = "show-pointer"), default = true)] bool,
+        #[knuffel(property(name = "send-notification"), default = true)] bool,
         // Path; not settable from knuffel
         Option<String>,
     ),
     ScreenshotScreen(
         #[knuffel(property(name = "write-to-disk"), default = true)] bool,
         #[knuffel(property(name = "show-pointer"), default = true)] bool,
+        #[knuffel(property(name = "send-notification"), default = true)] bool,
         // Path; not settable from knuffel
         Option<String>,
     ),
     ScreenshotWindow(
         #[knuffel(property(name = "write-to-disk"), default = true)] bool,
         #[knuffel(property(name = "show-pointer"), default = false)] bool,
+        #[knuffel(property(name = "send-notification"), default = true)] bool,
         // Path; not settable from knuffel
         Option<String>,
     ),
@@ -272,6 +275,7 @@ pub enum Action {
         id: u64,
         write_to_disk: bool,
         show_pointer: bool,
+        send_notification: bool,
         path: Option<String>,
         is_preview: bool,
     },
@@ -637,31 +641,37 @@ impl From<clarion_ipc::Action> for Action {
             clarion_ipc::Action::DoScreenTransition { delay_ms } => {
                 Self::DoScreenTransition(delay_ms)
             }
-            clarion_ipc::Action::Screenshot { show_pointer, path } => {
-                Self::Screenshot(show_pointer, path)
-            }
+            clarion_ipc::Action::Screenshot {
+                show_pointer,
+                send_notification,
+                path,
+            } => Self::Screenshot(show_pointer, send_notification, path),
             clarion_ipc::Action::ScreenshotScreen {
                 write_to_disk,
                 show_pointer,
+                send_notification,
                 path,
-            } => Self::ScreenshotScreen(write_to_disk, show_pointer, path),
+            } => Self::ScreenshotScreen(write_to_disk, show_pointer, send_notification, path),
             clarion_ipc::Action::ScreenshotWindow {
                 id: None,
                 write_to_disk,
                 show_pointer,
+                send_notification,
                 path,
                 is_preview: _,
-            } => Self::ScreenshotWindow(write_to_disk, show_pointer, path),
+            } => Self::ScreenshotWindow(write_to_disk, show_pointer, send_notification, path),
             clarion_ipc::Action::ScreenshotWindow {
                 id: Some(id),
                 write_to_disk,
                 show_pointer,
+                send_notification,
                 path,
                 is_preview,
             } => Self::ScreenshotWindowById {
                 id,
                 write_to_disk,
                 show_pointer,
+                send_notification,
                 path,
                 is_preview,
             },

@@ -1456,6 +1456,7 @@ mod lifecycle_tests {
                 path: path.map(str::to_owned),
                 write_to_disk,
                 show_pointer: false,
+                send_notification: true,
                 is_preview: true,
             };
             assert_eq!(validate_action(&action).is_ok(), accepted);
