@@ -3354,6 +3354,10 @@ impl Clarion {
                 |_, _, state| {
                     state.clarion.send_frame_callbacks_on_fallback_timer();
                     state.clarion.poll_idle();
+                    // Also sweep renderer caches here: with no rendering (idle
+                    // desktop, powered-off monitors) imported client buffers
+                    // would otherwise accumulate.
+                    state.backend.cleanup_texture_cache();
                     TimeoutAction::ToDuration(Duration::from_secs(1))
                 },
             )

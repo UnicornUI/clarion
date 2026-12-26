@@ -1155,6 +1155,11 @@ impl Tty {
     /// buffer stays resident for the life of the compositor.
     const TEXTURE_CLEANUP_FRAMES: u32 = 120;
 
+    /// Public entry for the periodic cache sweep from the fallback timer.
+    pub(crate) fn cleanup_texture_cache(&mut self) {
+        self.sweep_renderer_textures();
+    }
+
     fn sweep_renderer_textures(&mut self) {
         if self.texture_cleanup_countdown > 0 {
             self.texture_cleanup_countdown -= 1;

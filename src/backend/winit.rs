@@ -465,6 +465,19 @@ impl Winit {
         rv
     }
 
+    /// Drop renderer-side import caches while no frames are painted. DMA-BUFs
+    /// from clients keep arriving during idle or while monitors are off.
+    pub(crate) fn cleanup_texture_cache(&mut self) {
+        match &mut self.backend {
+            WinitBackend::Gles(backend) => {
+                if let Err(err) = backend.renderer().cleanup_texture_cache() {
+                    warn!("error sweeping the GLES texture cache: {err:?}");
+                }
+            }
+            WinitBackend::Native(native) => native.renderer.prune_import_caches(),
+        }
+    }
+
     pub(crate) fn redraw_is_deferred(&self) -> bool {
         self.last_attempt_deferred
     }

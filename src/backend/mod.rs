@@ -127,6 +127,17 @@ impl Backend {
     /// colour conversion and import textures behind until the next periodic
     /// sweep; trimming on destruction keeps a Shell restart from inheriting
     /// that memory.
+    /// Sweep renderer caches from the periodic fallback timer. Normally this
+    /// happens during rendering, but an idle or powered-off output paints
+    /// nothing while clients can still import new DMA-BUFs.
+    pub(crate) fn cleanup_texture_cache(&mut self) {
+        match self {
+            Self::Tty(tty) => tty.cleanup_texture_cache(),
+            Self::Winit(winit) => winit.cleanup_texture_cache(),
+            Self::Headless(_) => (),
+        }
+    }
+
     pub(crate) fn trim_after_surface_destroy(&mut self) {
         let Self::Tty(tty) = self else {
             return;
