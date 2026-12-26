@@ -48,6 +48,9 @@ as done unless new upstream work changes the same code.
   events into `do_action`; GNOME activation actions use the real event time.
 - `toggle-touchpad` action and `TouchpadToggled` IPC event.
 - `touchpad.pinch-sensitivity` + window rule `pinch-sensitivity`.
+- Client-managed global hotkeys via `xx-hotkey-v1` (unrestricted clients only; config and
+  portal binds shadow them; serials feed xdg-activation). The Shell's Spotlight
+  shortcut uses this path.
 - `restore-window` action (by id, or most recent on an output's active
   workspace).
 
@@ -130,12 +133,11 @@ custom settings/performance tooling.
 1. **`debug { disable-pipewire-dmabuf; }`** — blocked on adding a PipeWire SHM
    screencast path. This is intentionally not a priority unless a real use case
    appears.
-2. **`xx-hotkey-v1`** (niri `c438d344`) — new experimental protocol, not ported
-   in the 2026-12-26 round. It needs its own consent/restricted-client policy
-   (the global must be hidden from restricted clients), a new activation-serial
-   path, and live hotkey smoke coverage; Clarion's Shell and Clavis consumers do
-   not use it yet. Port as a dedicated feature round before advertising the
-   global.
+2. **`xx-hotkey-v1`** (niri `c438d344`) — ported after the 2026-12-26 round:
+   the compositor exposes the experimental global to unrestricted clients only,
+   shadows client hotkeys with config/portal binds, and accepts its serials for
+   xdg-activation. The GPUI Shell registers its Spotlight trigger
+   (`Super+Space`) through `clarion-shell/src/hotkeys.rs`.
 3. **Phases 2–7 of the 2026-12-13 plan** — see
    `docs/niri-upstream-sync-2026-12-13.md`. The highest-value open items are the
    viewport gesture rewrite, `offscreen-fps`, XDG `Suspended`, fullscreen layer
@@ -268,6 +270,6 @@ that section is updated.
 
 | Date | Reference | Smithay | Branch HEAD | Notes |
 | --- | --- | --- | --- | --- |
-| 2026-12-26 | niri `7ad955d7` | `907cdaa7` | `feat/gpui-standalone` | 31 upstream commits classified. Smithay vendor bump (winit beta.5, libdisplay-info 0.4, glam 0.34, cursor unbound-write fix, `drm_lease_state -> Option`, `lock_destroyed`), unmap-snapshot clear on mapped subsurface commits, GlobalShortcuts keyboard-only filter, absolute `XDG_RUNTIME_DIR`, `-restricted` Wayland socket, screenshot `send-notification`, `focus-panel-next/previous`, `wp_pointer_warp_v1`, periodic renderer cache sweep, empty-workspace view offset. `xx-hotkey-v1` deferred with a recorded reason. |
+| 2026-12-26 | niri `7ad955d7` | `907cdaa7` | `feat/gpui-standalone` | 31 upstream commits classified. Smithay vendor bump (winit beta.5, libdisplay-info 0.4, glam 0.34, cursor unbound-write fix, `drm_lease_state -> Option`, `lock_destroyed`), unmap-snapshot clear on mapped subsurface commits, GlobalShortcuts keyboard-only filter, absolute `XDG_RUNTIME_DIR`, `-restricted` Wayland socket, screenshot `send-notification`, `focus-panel-next/previous`, `wp_pointer_warp_v1`, periodic renderer cache sweep, empty-workspace view offset. `xx-hotkey-v1` ported and the Shell registers Spotlight (Super+Space) through it. |
 | 2026-12-14 | niri `87b89442` | `2bfaac35` | `feat/gpui-standalone` | Phases 1–7 ported (46 commits, fast-forwarded from the temporary `upstream/smithay-2bfaac35` branch): Smithay vendor bump, key repeat, 9 behaviour fixes, gesture rewrite, action/config surface, lock-screen/IME, `block-out-from hide`, `drm-lease`, spawnserver. 86 upstream commits classified; live smoke recorded in `docs/niri-upstream-sync-2026-12-13.md` §10. |
 | 2026-11-17 | niri-edge `7c0b45e2` | `65aa86fa` | `f61c759` | 105 upstream commits classified; ext-image-copy, input/binds, InputTime, a11y, touchpad, pinch, restore-window and Smithay pin done. Only `disable-pipewire-dmabuf` remains intentionally open. |

@@ -421,6 +421,21 @@ landing tail（`landing_ms`）内从右侧 40px 滑入，与 incoming 窗口落�
   `native_window.rs` 与上游一样用 `EventLoopAsFd` 包装并走 `pump_events_ext()`）。
   同类依赖升级失败时，先查上游 Smithay 对应改动并照搬，保持 fork diff 最小。
 
+## 客户端全局热键（xx-hotkey-v1）
+
+合成器实现了 wayland-protocols 实验提案 `xx-hotkey-v1`（`src/protocols/xx_hotkey.rs`，
+XML 在 `resources/xx-hotkey-v1.xml`）：客户端可注册自己的全局热键，合成器接受/拒绝/撤销，
+按下与松开都带 serial（可用于 xdg-activation），并且：
+
+- global 只对**非 restricted** 客户端暴露（没有 consent 流程，沙箱应用走 GlobalShortcuts portal）；
+- 用户 KDL `binds` 与 GlobalShortcuts portal 优先于客户端热键：`has_bind_shadowing_xx_hotkey`
+  按 trigger + 修饰键（`Mod` 归一化）判定，配置热重载会撤销被新配置遮蔽的热键；
+- 鼠标键必须带 Ctrl/Alt/Super，文本键没有修饰键会被拒绝，Compose/dead key 按 dead key 处理。
+
+Shell 通过 `clarion-shell/src/hotkeys.rs` 自己注册 Spotlight 的 **Super+Space**（客户端协议代码
+由同一份 XML 生成），收到 `triggered` 后走 `Action::Launcher`；因此不要再在 KDL 里为
+`Mod+Space` 写 `spawn clarion-shell-msg launcher`，否则合成器绑定会遮蔽 Shell 的注册。
+
 ## 参考实现与后续任务
 
 Clavis（`~/.config/quickshell/clavis`，Quickshell/QML）是 Shell 视觉与交互的参考

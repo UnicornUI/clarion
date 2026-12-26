@@ -556,10 +556,10 @@ Vulkan 管线、PipeWire DMA-BUF）；发生结构性分歧的 3 处（hide 落�
   `73f503ec`（截图 `send-notification`）、`34aa9f53`（`focus-panel-next/previous`）、
   `d9656a7b`（`wp_pointer_warp_v1`）、`a5920c9c`（1s 定时器清扫 renderer cache）、
   `c8c137d1`（空工作区首列 view offset）。
-- **延后**：`c438d344`（`xx-hotkey-v1`）。原因记录在
-  `docs/wiki/Development:-Upstream-Sync.md` 的剩余缺口：新协议需要独立的授权/受限客户端
-  策略、activation serial 路径与 live 热键冒烟，当前 Shell/Clavis 不消费，按独立功能轮
-  落地；本轮不在没有这些测试的情况下暴露全局。
+- **已追加移植**：`c438d344`（`xx-hotkey-v1`）。合成器实现协议（仅向非 restricted
+  客户端暴露 global、配置/portal 绑定遮蔽、serial 接入 xdg-activation）；GPUI Shell
+  通过 `clarion-shell/src/hotkeys.rs` 注册 Spotlight 的 `Super+Space`，触发后走
+  `Action::Launcher`。用户 KDL 里同 trigger 的绑定需移除，否则会按设计遮蔽 Shell 注册。
 
 ### 12.2 三问
 
@@ -576,13 +576,14 @@ Vulkan 管线、PipeWire DMA-BUF）；发生结构性分歧的 3 处（hide 落�
 - `-restricted` socket 复用既有 `ClientState.restricted` 语义，不新增过滤层。
 - `focus-panel` 与 `wp_pointer_warp` 直接对齐 niri，落点分别在 Clarion 的 layer focus
   字段与 `contents_under`/`move_cursor`。
-- `xx-hotkey-v1` 延后：它改的是输入授权面而不是渲染/布局；在没有 consent 与受限客户端
-  策略验证前不接入。
+- `xx-hotkey-v1` 已追加：它改的是输入授权面而不是渲染/布局；按上游策略隐藏给受限客户端、
+  配置/portal 绑定优先、serial 接入 xdg-activation。Shell 只注册自己的 Spotlight trigger，
+  不暴露其他能力。
 
 **Q2 迁移是否匹配当前设计？**
 
 - 改到的层次：config/IPC（schema 与 serde）、input/do_action、handlers（session lock、
-  pointer warp、GlobalShortcuts、xdg-activation 未接 xx-hotkey）、compositor 状态、
+  pointer warp、GlobalShortcuts、xx-hotkey 与 xdg-activation serial）、compositor 状态、
   backend 清扫、layout/scrolling、screenshot UI/capture；`ScenePlan`、core 导航、
   Stage/Expo 未动。
 - 没有绕过现有抽象：截图仍走 `ScreenshotSaveOptions`，cache 清扫仍走 backend 方法，
@@ -598,13 +599,14 @@ Vulkan 管线、PipeWire DMA-BUF）；发生结构性分歧的 3 处（hide 落�
   在编码完成后发出。
 - 缓存：没有新增/删除 UI 层缓存；renderer cache 清扫是复用既有路径，避免 idle/关屏时
   DMA-BUF 堆积。
-- 反向优化点：`focus-panel` 与截图 flag 都没有改动 core；`xx-hotkey` 延后避免把新全局
-  暴露给未验证的受限客户端。
+- 反向优化点：`focus-panel` 与截图 flag 都没有改动 core；`xx-hotkey` 按上游策略隐藏给
+  受限客户端，Shell 只注册自己的 Spotlight trigger，不把新全局变成通用能力。
 
 ### 12.3 门禁
 
 - `cargo check --workspace --tests`：通过，无新增警告。
-- `cargo test --workspace`：**2638 passed / 0 failed / 202 ignored**（`clarion` lib
-  1301/198、`clarion-shell` 534/2、`clarion-config` schema 全部通过）。
-- `cargo build --locked --release -p clarion`：通过。
+- `cargo test --workspace`：**2640 passed / 0 failed / 202 ignored**（`clarion` lib
+  1302/198、`clarion-shell` 534/2、`clarion-config` schema 全部通过）。
+- `cargo build --locked --release -p clarion -p clarion-shell`：通过（含 xx-hotkey
+  与 Shell 注册）。
 - `python3 -m pytest -q scripts/test_vendor_records.py`：通过（Smithay rev/patch 记录）。
