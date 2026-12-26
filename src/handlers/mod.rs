@@ -17,17 +17,21 @@ use smithay::backend::drm::DrmNode;
 use smithay::backend::input::{Event as _, InputEvent, KeyboardKeyEvent, TabletToolDescriptor};
 use smithay::desktop::{layer_map_for_output, utils, PopupKind, PopupManager, WindowSurfaceType};
 use smithay::input::dnd::{self, DnDGrab, DndGrabHandler, DndTarget};
-use smithay::input::pointer::{self, CursorIcon, CursorImageStatus, Focus, PointerHandle};
+use smithay::input::pointer::{
+    self, CursorIcon, CursorImageStatus, Focus, PointerGrab, PointerHandle,
+};
 use smithay::input::tablet::TabletSeatHandler;
 use smithay::input::{keyboard, Seat, SeatHandler, SeatState};
 use smithay::output::Output;
+use smithay::backend::renderer::utils::with_renderer_surface_state;
 use smithay::reexports::rustix::fs::{fcntl_setfl, OFlags};
 use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+use smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource;
 use smithay::utils::{Logical, Point, Rectangle, Serial, SERIAL_COUNTER};
-use smithay::wayland::compositor::{get_parent, with_states};
+use smithay::wayland::compositor::{get_parent, with_states, SubsurfaceCachedState};
 use smithay::wayland::dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier};
 use smithay::wayland::drm_lease::{
     DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
@@ -42,8 +46,9 @@ use smithay::wayland::keyboard_shortcuts_inhibit::{
 };
 use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{
-    with_pointer_constraint, ConstraintRemove, PointerConstraintsHandler,
+    with_pointer_constraint, ConstraintRemove, PointerConstraint, PointerConstraintsHandler,
 };
+use smithay::wayland::pointer_warp::PointerWarpHandler;
 use smithay::wayland::security_context::{
     SecurityContext, SecurityContextHandler, SecurityContextListenerSource,
 };
@@ -285,6 +290,128 @@ impl PointerConstraintsHandler for State {
             self.clarion.queue_redraw_all();
         }
     }
+}
+
+impl PointerWarpHandler for State {
+    fn warp_pointer(
+        &mut self,
+        surface: WlSurface,
+        pointer: WlPointer,
+        pos: Point<f64, Logical>,
+        serial: Serial,
+    ) {
+        let handle = self.clarion.seat.get_pointer().unwrap();
+        if self.clarion.tablet_cursor_location.is_some()
+            || PointerHandle::from_resource(&pointer).as_ref() != Some(&handle)
+            || handle.last_enter() != Some(serial)
+        {
+            return;
+        }
+
+        // Accept any surface in the subsurface tree of the pointer focus.
+        let Some(focused) = handle.current_focus() else {
+            return;
+        };
+        let (focused_root, focused_offset) = subsurface_root_and_offset(&focused);
+        let (target_root, target_offset) = subsurface_root_and_offset(&surface);
+        if focused_root != target_root {
+            return;
+        }
+
+        let Some(size) = with_renderer_surface_state(&surface, |s| s.surface_size()).flatten()
+        else {
+            return;
+        };
+        let size = size.to_f64();
+        if !(0. <= pos.x && pos.x < size.w && 0. <= pos.y && pos.y < size.h) {
+            return;
+        }
+
+        // ClickGrab pins the focus origin from the click and clients receive coordinates
+        // relative to it, so use that origin and click output during an implicit grab.
+        let click_start = handle
+            .with_grab(|_, grab| {
+                grab.downcast_ref::<ClickGrab<Self>>()
+                    .map(|grab| grab.start_data().clone())
+            })
+            .flatten();
+        let in_click_grab = click_start.is_some();
+        let (focus, ref_loc) = match click_start {
+            Some(start) => (start.focus, start.location),
+            None => {
+                let loc = handle.current_location();
+                (self.clarion.contents_under(loc).surface, loc)
+            }
+        };
+        let Some((_, focused_origin)) = focus.filter(|(focus, _)| *focus == focused) else {
+            return;
+        };
+        let target = focused_origin - focused_offset + target_offset + pos;
+
+        let under = self.clarion.contents_under(target);
+        let target_surface = under.surface.as_ref().map(|(surface, _)| surface);
+
+        // Do not warp outside an active pointer constraint.
+        let allowed = with_pointer_constraint(&focused, &handle, |constraint| {
+            let Some(constraint) = constraint.filter(|c| c.is_active()) else {
+                return true;
+            };
+            match &*constraint {
+                PointerConstraint::Locked(_) => false,
+                PointerConstraint::Confined(confine) => {
+                    // A confined surface can have an input-region hole that the region check
+                    // alone would miss; require the target to stay on the focused surface.
+                    if target_surface != Some(&focused) {
+                        return false;
+                    }
+                    let local = (target - focused_origin).to_i32_round();
+                    confine.region().is_none_or(|region| region.contains(local))
+                }
+            }
+        });
+        if !allowed {
+            return;
+        }
+
+        // Do not warp to a different output when part of a surface is off-screen.
+        let Some((ref_output, _)) = self.clarion.output_under(ref_loc) else {
+            return;
+        };
+        if under.output.as_ref() != Some(ref_output) {
+            return;
+        }
+
+        // Outside an implicit grab the warp changes pointer focus, so it must not land on
+        // another client, on compositor UI or outside the input region.
+        if !in_click_grab {
+            let Some(target_surface) = target_surface else {
+                return;
+            };
+            if target_surface.client() != focused.client() {
+                return;
+            }
+        }
+
+        self.move_cursor(target);
+    }
+}
+
+/// The root of the subsurface tree and the surface offset relative to it.
+fn subsurface_root_and_offset(surface: &WlSurface) -> (WlSurface, Point<f64, Logical>) {
+    let mut root = surface.clone();
+    let mut offset = Point::default();
+    while let Some(parent) = get_parent(&root) {
+        offset += with_states(&root, |states| {
+            states
+                .cached_state
+                .get::<SubsurfaceCachedState>()
+                .current()
+                .location
+                .to_f64()
+        });
+        root = parent;
+    }
+    (root, offset)
 }
 
 impl InputMethodHandler for State {
