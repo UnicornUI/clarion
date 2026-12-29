@@ -478,7 +478,7 @@ fn a_hover_leaving_mid_flip_keeps_the_velocity() {
     }
 
     let center = rect.loc + Point::from((rect.size.w / 2., rect.size.h / 2.));
-    assert!(ui.pointer_moved(&output, center));
+    assert!(ui.pointer_moved(&output, center, area(800.)));
     let start = clock.now_unadjusted();
     clock.set_unadjusted(start + Duration::from_millis(60));
     let before = ui
@@ -493,7 +493,7 @@ fn a_hover_leaving_mid_flip_keeps_the_velocity() {
     assert!(before > 0., "the flip is still rising: {before}");
 
     // Leaving the card mid-flip retargets to zero from the current value.
-    assert!(ui.pointer_moved(&output, Point::from((600., 600.))));
+    assert!(ui.pointer_moved(&output, Point::from((600., 600.)), area(800.)));
     let after = ui
         .outputs
         .borrow()
@@ -774,4 +774,50 @@ fn an_outgoing_flight_hands_off_only_when_it_reaches_the_card() {
         ..flight
     };
     assert!(!flight_landed(&incoming, 1., 1.));
+}
+
+#[test]
+fn rail_reveal_is_limited_to_the_working_area() {
+    // Top bar (40px) and Dock (40px) reserve the outer bands.
+    let area = Rectangle::new(Point::from((0., 40.)), Size::from((1280., 760.)));
+    assert!(!rail_should_reveal(
+        Point::from((1., 20.)),
+        area,
+        6.,
+        200.,
+        40.,
+        false
+    ));
+    assert!(rail_should_reveal(
+        Point::from((1., 100.)),
+        area,
+        6.,
+        200.,
+        40.,
+        false
+    ));
+    assert!(!rail_should_reveal(
+        Point::from((1., 820.)),
+        area,
+        6.,
+        200.,
+        40.,
+        true
+    ));
+    assert!(rail_should_reveal(
+        Point::from((150., 100.)),
+        area,
+        6.,
+        200.,
+        40.,
+        true
+    ));
+    assert!(!rail_should_reveal(
+        Point::from((300., 100.)),
+        area,
+        6.,
+        200.,
+        40.,
+        true
+    ));
 }

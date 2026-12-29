@@ -395,7 +395,10 @@ GTK/KDE 当前图标主题，系统主题切换后无需重启合成器或 Shell
 workspace 卡片为空时绘制一个可点击的纯色占位，不把空 workspace 从 rail 中隐藏；
 移出唯一窗口后只要该 workspace 仍被保留（例如命名 workspace），rail 显示空 + 卡是预期行为。
 新出现或重新出现的卡片由 `card_entries` 做约 280ms 的顶部淡入/下滑入场，拖拽把窗口移入或移出 workspace 时也适用。
-台前调度 rail 的槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
+台前调度 rail 的**唤出/保持区域限制在工作区（working area）内**：指针在顶栏或 Dock
+保留带里不会唤出，也不会让已展开的 rail 保持展开（`rail_should_reveal` 同时检查 x 与 y，
+x 以 `working_area.loc.x` 为基准）。rail 卡片本身只存在于工作区中部，不会占满屏幕高度。
+槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
 宽 workspace 的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
 卡片窗口内容来自 live toplevel 纹理；plate/占位/拖放 part 按静止尺寸缓存，hover/flight 只缩放
 四边形，圆角是 `tuning.radius`（16px）的 mesh 遮罩；遮罩用 `MeshVertex::local`（quad-local 0..1）

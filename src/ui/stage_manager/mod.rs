@@ -679,6 +679,37 @@ pub struct StageManagerUi {
     app_icons: RefCell<AppIconCache>,
 }
 
+/// Whether the pointer is inside the output's working area. The rail must not
+/// reveal from the top bar or the Dock strip: those areas belong to other
+/// surfaces, and an x-only check would make the strip's activation zone span
+/// the whole screen height.
+fn rail_pointer_in_area(pos: Point<f64, Logical>, area: Rectangle<f64, Logical>) -> bool {
+    area.size.w > 0.
+        && area.size.h > 0.
+        && pos.x >= area.loc.x
+        && pos.x <= area.loc.x + area.size.w
+        && pos.y >= area.loc.y
+        && pos.y <= area.loc.y + area.size.h
+}
+
+fn rail_should_reveal(
+    pos: Point<f64, Logical>,
+    area: Rectangle<f64, Logical>,
+    reveal_px: f64,
+    rail_right: f64,
+    close_pad: f64,
+    was_open: bool,
+) -> bool {
+    if !rail_pointer_in_area(pos, area) {
+        return false;
+    }
+    let reveal_edge = area.loc.x + reveal_px;
+    if pos.x <= reveal_edge {
+        return true;
+    }
+    was_open && pos.x <= rail_right.max(reveal_edge) + close_pad
+}
+
 impl StageManagerUi {
     pub fn new(clock: Clock) -> Self {
         Self::with_tuning(clock, StageRailTuning::default())
@@ -755,7 +786,12 @@ impl StageManagerUi {
     }
 
     /// The pointer moved inside `output`. Returns whether a redraw is needed.
-    pub fn pointer_moved(&mut self, output: &Output, pos: Point<f64, Logical>) -> bool {
+    pub fn pointer_moved(
+        &mut self,
+        output: &Output,
+        pos: Point<f64, Logical>,
+        area: Rectangle<f64, Logical>,
+    ) -> bool {
         let mut outputs = self.outputs.borrow_mut();
         let mut changed = false;
         let now = self.clock.now_unadjusted();
@@ -778,13 +814,14 @@ impl StageManagerUi {
             .or_insert_with(OutputState::new);
 
         let was_open = state.target > 0.5;
-        let should_open = if pos.x <= self.tuning.reveal_px {
-            true
-        } else if was_open {
-            pos.x <= state.rail_right.max(self.tuning.reveal_px) + self.tuning.close_pad
-        } else {
-            false
-        };
+        let should_open = rail_should_reveal(
+            pos,
+            area,
+            self.tuning.reveal_px,
+            state.rail_right,
+            self.tuning.close_pad,
+            was_open,
+        );
         if should_open {
             state.hide_at = None;
         } else if state.hide_at.is_none() && was_open {

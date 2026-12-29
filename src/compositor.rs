@@ -5591,7 +5591,11 @@ impl Clarion {
         pos: Point<f64, Logical>,
     ) -> bool {
         let mut changed = self.stage_manager_ui.tick();
-        changed |= self.stage_manager_ui.pointer_moved(output, pos);
+        let Some(area) = self.layout.monitor_for_output(output).map(|monitor| monitor.working_area())
+        else {
+            return changed;
+        };
+        changed |= self.stage_manager_ui.pointer_moved(output, pos, area);
         let drop_target = self
             .layout
             .interactive_move_is_active()
