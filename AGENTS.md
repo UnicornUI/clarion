@@ -398,6 +398,9 @@ workspace 卡片为空时绘制一个可点击的纯色占位，不把空 worksp
 台前调度 rail 的**唤出/保持区域限制在工作区（working area）内**：指针在顶栏或 Dock
 保留带里不会唤出，也不会让已展开的 rail 保持展开（`rail_should_reveal` 同时检查 x 与 y，
 x 以 `working_area.loc.x` 为基准）。rail 卡片本身只存在于工作区中部，不会占满屏幕高度。
+输入归属同样按卡片而不是整条左侧带：`StageManagerUi::covers` 只对可见卡片矩形返回 true，
+卡片上方/下方和卡片间隙的点击会正常落到下方窗口或桌面（`contents_under` 的
+`rail_covers` 也用它），滚轮也只在卡片上归 rail。
 槽位高度必须把 shear 投影额外高度计入（`rail::projected_extra`），否则
 宽 workspace 的卡片会重叠成一条；普通卡片按屏幕 y 排序绘制，滚动/展开动画期间冻结周期纹理刷新。
 卡片窗口内容来自 live toplevel 纹理；plate/占位/拖放 part 按静止尺寸缓存，hover/flight 只缩放

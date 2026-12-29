@@ -1445,12 +1445,19 @@ impl StageManagerUi {
 
     /// True when a position belongs to the rail surface, so window hit testing
     /// must not see what is beneath it.
+    /// Whether a point belongs to a visible thumbnail. Only the cards own
+    /// input; the empty left strip above and below them (and the gaps between
+    /// cards) must stay click-through to the windows and desktop below.
     pub fn covers(&self, output: &Output, pos: Point<f64, Logical>) -> bool {
         let outputs = self.outputs.borrow();
         let Some(state) = outputs.get(output) else {
             return false;
         };
-        state.reveal > 0.05 && pos.x <= state.rail_right.max(0.) + self.tuning.inset && pos.x >= 0.
+        state.reveal > 0.05
+            && state
+                .cards
+                .iter()
+                .any(|card| card.interactive && self.card_visual(card).contains(pos))
     }
 
     pub fn reveal_amount(&self, output: &Output) -> f64 {

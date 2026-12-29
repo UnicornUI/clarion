@@ -428,6 +428,60 @@ fn an_empty_workspace_placeholder_is_transparent_rounded_and_marked() {
 }
 
 #[test]
+fn rail_only_owns_input_over_its_cards() {
+    let mut clock = Clock::default();
+    let mut ui = StageManagerUi::new(clock.clone());
+    ui.update_config(false);
+    let output = Output::new(
+        "test".to_owned(),
+        smithay::output::PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: smithay::output::Subpixel::Unknown,
+            make: "test".into(),
+            model: "test".into(),
+            serial_number: String::new(),
+        },
+    );
+    let rect = Rectangle::new(Point::from((100., 100.)), size(160., 100.));
+    {
+        let mut outputs = ui.outputs.borrow_mut();
+        let state = outputs
+            .entry(output.clone())
+            .or_insert_with(OutputState::new);
+        state.reveal = 1.;
+        state.cards.push(StageRailCard {
+            core_id: 1,
+            workspace: Some(7),
+            members: Vec::new(),
+            front: None,
+            privacy: CardPrivacy::Normal,
+            slot_size: rect.size,
+            geometry: rect,
+            angle: 0.,
+            alpha: 1.,
+            drop_target: false,
+            interactive: true,
+            plate: false,
+        });
+    }
+
+    let center = rect.loc + Point::from((rect.size.w / 2., rect.size.h / 2.));
+    assert!(ui.covers(&output, center), "the thumbnail owns its rect");
+    assert!(
+        !ui.covers(&output, Point::from((center.x, 20.))),
+        "above the centred card the left strip is click-through"
+    );
+    assert!(
+        !ui.covers(&output, Point::from((300., center.y))),
+        "right of the card is click-through"
+    );
+    assert!(
+        !ui.covers(&output, Point::from((center.x, 260.))),
+        "below the card is click-through"
+    );
+}
+
+#[test]
 fn a_drop_target_placeholder_has_an_accent_border() {
     let width = 160;
     let height = 100;
