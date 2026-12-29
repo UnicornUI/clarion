@@ -5147,7 +5147,7 @@ mod error_banner_tests {
             host.service_event(services::Event::Error("菜单项目不可用".into()), cx);
         });
         host.read_with(cx, |host, _| assert!(host.error.is_some()));
-        cx.executor().advance_clock(Host::ERROR_BANNER);
+        cx.advance_clock(Host::ERROR_BANNER);
         cx.run_until_parked_with_frame();
         host.read_with(cx, |host, _| assert!(host.error.is_none()));
     }
@@ -5157,14 +5157,14 @@ mod error_banner_tests {
         let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
         let tick = Duration::from_millis(100);
         host.update(cx, |host, cx| host.show_error("第一次错误".into(), cx));
-        cx.executor().advance_clock(Host::ERROR_BANNER - tick);
+        cx.advance_clock(Host::ERROR_BANNER - tick);
         host.update(cx, |host, cx| host.show_error("第二次错误".into(), cx));
-        cx.executor().advance_clock(tick);
+        cx.advance_clock(tick);
         cx.run_until_parked_with_frame();
         host.read_with(cx, |host, _| {
             assert_eq!(host.error.as_deref(), Some("第二次错误"));
         });
-        cx.executor().advance_clock(Host::ERROR_BANNER);
+        cx.advance_clock(Host::ERROR_BANNER);
         cx.run_until_parked_with_frame();
         host.read_with(cx, |host, _| assert!(host.error.is_none()));
     }

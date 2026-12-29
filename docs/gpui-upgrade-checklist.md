@@ -130,14 +130,14 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 8. 把结论和测量数据补回本文件；未完成的改进留成带上下文的 TODO，不要只写
    “以后优化”。
 
-## 当前工作树的审查状态（2026-12-24）
+## 当前工作树的审查状态（2026-12-29）
 
 这里记录**当前未提交改动**对本文件三个问题的回答状态，避免把“检查清单”误当成
 “已经完成审查”。结论按改动组分开：
 
 | 改动组 | Q1 上游是否更优 | Q2 是否用 GPUI 统一路径 | Q3 缓存是否仍必要 | 状态 |
 | --- | --- | --- | --- | --- |
-| GPUI 同步到 `cdd4e3f8` | 部分：SVG atlas 几何限制和公开的 `ParsedSvg::intrinsic_size` 改善图标绘制；尚未迁移到 intrinsic-size 精确尺寸 | 是：Shell/Settings 使用 `App::svg_renderer()`、GPUI `image` 解码 | 上游缓存语义没有变化：`dock_image` 保留、`icons::image` 已删除；`artwork`/`file_icons` 仍待优化 | 三问已复查，剩余为长期优化 |
+| GPUI 同步到 `20a819b7` | 部分：SVG atlas 几何限制和公开的 `ParsedSvg::intrinsic_size` 改善图标绘制；尚未迁移到 intrinsic-size 精确尺寸 | 是：Shell/Settings 使用 `App::svg_renderer()`、GPUI `image` 解码 | 上游缓存语义没有变化：`dock_image` 保留、`icons::image` 已删除；`artwork`/`file_icons` 仍待优化 | 三问已复查，剩余为长期优化 |
 | SVG 渲染迁移 | 是：不再自己链接 resvg | 是：`SvgRenderer` + `image` feature | 是：Dock SVG 直接 `RenderImage`、trash 走 `dock_image`，不再维护 `Image` 缓存 | 基本完成 |
 | `image` feature 修复 | 不适用（这是 feature 开关） | 是：使用 GPUI `DefaultImageDecoder` | 不适用 | 已完成，有回归测试 |
 | 台前调度落地时序 | 不适用（合成器无 GPUI） | 不适用（合成器自己的 Animation） | 不适用 | 不在这三个问题的范围内 |
@@ -212,7 +212,7 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 在上游仍是私有/缺失。`0001`、`0005` 只做了上下文/import 适配。下次升级要重新
 核对上表，不能沿用“仍然需要”的结论。
 
-## 本次升级（0.2 → `cdd4e3f8`）的结论摘要
+## 本次升级（0.2 → `20a819b7`）的结论摘要
 
 - 已迁移 Shell/Settings 的 SVG 到 GPUI `SvgRenderer`，删除了自有 resvg 依赖；
   合成器因无 GPUI 仍保留同版本 `resvg 0.51`。
@@ -372,3 +372,43 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 - `cargo test --locked --offline --workspace`：通过（top-level lib 1299/198、
   `clarion-shell` 534/2、`clarion-settings` 25）。
 - release 构建/安装需要进行 UI 冒烟。
+
+
+## 2026-12-29 同步（`cdd4e3f8` → `20a819b7`）
+
+- 旧 rev `cdd4e3f8…`；新 rev `20a819b73dec78cdbbe7cdf08584f929d6a16b77`（上游 main，
+  2026-12-29）。tarball sha256 为
+  `67ae73717a3548a494c0f26e7fadcd39ad2334675a13eda1a7b631bf8fe35292`；`flake.nix`
+  使用同一份 SRI `sha256-Z65zcXo1SKSUwPJuf63NOa0jNGdaE+2hp7Yxv4/jUpI=`。
+- 8 个补丁原样 apply；`BASE`、`flake.nix`、`AGENTS.md`、`docs/gpui-fork.md` 已同步。
+- 适配：`PathPromptOptions.starting_directory`（壁纸目录/文件选择器）、
+  `TestAppContext::advance_clock`（替代 deprecated executor 扩展）、
+  `VisualTestContext` 的可变借用。
+
+### 三问结论
+
+**Q1：上游实现是否更优？**
+
+- `ObjectFit` 退化尺寸、窗口外 hover、远端 tooltip、SVG 显示尺寸、styled text
+  字体覆盖、列表滚动等修复会直接改善 Shell 绘制/交互，不需要自有实现。
+- `prompt_for_paths` 新增起始目录，Settings 已采用；这不仅修复编译，也让壁纸选择器
+  从当前目录开始，优于旧的平台默认。
+- 没有新的高优替代实现；8 个补丁仍需要。
+
+**Q2：是否用了 GPUI 统一路径？**
+
+- 路径选择使用新的 `starting_directory`，测试时钟使用 `TestAppContext::advance_clock`，
+  视觉测试上下文按新借用规则使用；没有新增自有路径。
+- 未修改补丁；没有新增 deprecated 调用。
+
+**Q3：旧缓存是否仍必要？**
+
+- 上游没有改变图片/SVG/atlas 缓存语义；`dock_image` 桶缓存、`icons::artwork`、
+  `file_icons` 预览/旋转缓存、`view::image_cache` 结论不变。
+- 没有新增或删除缓存；长期优化项不变。
+
+### 门禁
+
+- `cargo check --locked --offline --workspace`：通过。
+- `cargo test --locked --offline --workspace`：通过（top-level lib 1303/198、
+  `clarion-shell` 534/2、`clarion-settings` 25）。

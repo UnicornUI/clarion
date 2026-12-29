@@ -171,7 +171,7 @@ fn run_probe(root: PathBuf, layer: bool) -> Result<()> {
                     cx.background_executor().timer(Duration::from_millis(50)).await;
                 }
                 fs::write(root.join(format!("{kind}-focused")), b"keyboard focus confirmed")?;
-                let response = cx.update(|cx| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Private chooser probe".into()) }));
+                let response = cx.update(|cx| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, starting_directory: None, prompt: Some("Private chooser probe".into()) }));
                 let selected = response.await.context("chooser response channel closed")??;
                 ensure!(selected.is_none(), "fake chooser must cancel");
                 cx.update(|cx| window.update(cx, |_, window, _| window.refresh()))?;

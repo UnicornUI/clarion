@@ -4,7 +4,7 @@ Clarion does **not** vendor GPUI and does **not** depend on a long-lived fork.
 The build uses upstream [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
 at a pinned revision plus the small patch set in `third_party/gpui/`.
 
-- Upstream rev: `cdd4e3f8a47e338e8a0f0142f8072668e9612cc6` (main, 2026-12-24; crates.io latest release is still v0.3.0)
+- Upstream rev: `20a819b73dec78cdbbe7cdf08584f929d6a16b77` (main, 2026-12-29; crates.io latest release is still v0.3.0)
 - Branch/patch base record: `third_party/gpui/BASE`
 - Patch files: `third_party/gpui/*.patch`
 - Prepared checkout: `.gpui-src/` (gitignored, produced by the script)
@@ -68,6 +68,13 @@ Repeat for each branch. The fork's `main` must stay identical to upstream. Keep
 PR branches rebased; do not develop on the fork as a downstream.
 
 ## Recent upstream changes
+
+The 2026-12-29 sync (`20a819b7`) fixed `ObjectFit` bounds, pointer hover
+outside windows, far-edge tooltips, `prompt_for_paths` starting directories,
+SVG display-size fitting, styled-text font overrides and several platform/IO
+cases. Settings now passes `starting_directory` for wallpaper pickers; tests use
+`TestAppContext::advance_clock` and mutable visual contexts. The eight patches
+applied unchanged.
 
 The 2026-12-24 sync (`cdd4e3f8`) moved the scheduler onto the `Veykril/async-task`
 fork, deprecated driving the test scheduler through `BackgroundExecutor`, and

@@ -6571,10 +6571,13 @@ impl SettingsApp {
     }
 
     fn choose_wallpaper_dir(&mut self, cx: &mut Context<Self>) {
+        let starting_directory = (!self.prefs.wallpaper_dir.is_empty())
+            .then(|| PathBuf::from(&self.prefs.wallpaper_dir));
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
+            starting_directory,
             prompt: Some("选择壁纸目录".into()),
         });
         cx.spawn(async move |this, cx| {
@@ -6596,10 +6599,19 @@ impl SettingsApp {
     }
 
     fn choose_wallpaper_file(&mut self, cx: &mut Context<Self>) {
+        let starting_directory = if !self.prefs.wallpaper_dir.is_empty() {
+            Some(PathBuf::from(&self.prefs.wallpaper_dir))
+        } else {
+            self.wallpaper_current
+                .as_ref()
+                .and_then(|path| path.parent())
+                .map(Path::to_path_buf)
+        };
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
+            starting_directory,
             prompt: Some("选择壁纸".into()),
         });
         cx.spawn(async move |this, cx| {
