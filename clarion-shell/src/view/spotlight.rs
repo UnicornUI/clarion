@@ -614,7 +614,7 @@ pub(crate) fn command_symbol(id: &str) -> Option<&'static str> {
         "mode.commands" => "layers-button-symbolic",
         "system.lock" => "lock-symbolic",
         "system.power-off-monitors" | "system.power-on-monitors" => "video-display-symbolic",
-        "system.logout" => "exit-symbolic",
+        "system.logout" => "application-exit-rtl-symbolic",
         "system.suspend" => "system-suspend-symbolic",
         "system.reboot" => "system-reboot-symbolic",
         "system.shutdown" => "system-shutdown-symbolic",

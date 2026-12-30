@@ -67,7 +67,7 @@ impl ShellView {
                 format!("退出登录 “{}”…", host.user_name),
                 // The same mark Spotlight uses for `system.logout`, so the two
                 // ways out of the session read alike.
-                ("exit-symbolic", None),
+                ("application-exit-rtl-symbolic", None),
                 Action::System(SystemAction::Logout),
             ));
         menu.into_any_element()
