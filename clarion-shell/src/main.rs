@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One native desktop, one visual language, one GPUI event loop.
+mod allocator;
 mod app;
 mod backend;
 mod battery;
 mod desktop;
 mod desktop_editor;
+mod diagnostics;
 mod desktop_layout;
 mod desktop_icons;
 mod desktop_menu;
@@ -17,10 +19,13 @@ mod icons;
 mod image_cache;
 mod input;
 mod mime;
+mod panel_registry;
 mod polkit;
 mod power;
 mod preferences;
+mod regions;
 mod services;
+mod shell_commands;
 mod startup;
 mod system_info;
 mod view;
@@ -53,15 +58,8 @@ pub struct Options {
     pub no_wallpaper: bool,
 }
 
-fn limit_glibc_arenas() {
-    #[cfg(target_env = "gnu")]
-    unsafe {
-        libc::mallopt(libc::M_ARENA_MAX, 1);
-    }
-}
-
 fn main() -> anyhow::Result<()> {
-    limit_glibc_arenas();
+    allocator::configure();
     let options = Options::parse();
     if options.check {
         let env = std::env::vars().collect();

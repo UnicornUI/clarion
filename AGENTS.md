@@ -103,8 +103,33 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 
 ## Shell 代码地图
 
+- `clarion-shell/src/services/`：统一服务 runtime（`runtime.rs`，2 个
+  `clarion-svc-*` worker）、actor 契约（`actor.rs` 的 `next_wake`）和系统状态
+  actor（`system/` 下的 clock/backlight/audio/power/network/bluetooth/mpris/
+  trash/facts）。系统状态只通过 `SystemUpdate`/`SystemCommand` 进出；不要再恢复
+  `backend::system_worker` 或周期性调用 `wpctl`/`pactl`/`nmcli`/`bluetoothctl`/
+  `playerctl`/`brightnessctl`。新增领域时在 `system/mod.rs` 路由并让 Host 的
+  `apply_system_update` 处理补丁。阻塞客户端库保留命名线程
+  （`clarion-clipboard`、`clarion-audio-*`、`clarion-backlight`）。
+- `clarion-shell/src/shell_commands.rs`：命令 socket 的单一命令目录、参数解析与 JSON
+  视图（`commands`、`state`、`views`、`watchdog`、`config get/set`、
+  `volume`/`brightness`/`media`/`power`/`trash`/`facts`；旧面板命令、
+  `diagnostics`/`frames`/`views`/`memory`/`watchdog` 别名兼容保留）。`config`
+  走 `Preferences` JSON pointer 与 `apply_patch` 校验，`wallpaper_dir` 也是可补丁字段。
+  需要 UI/系统服务的
+  查询和动作经 `backend::Event::ShellCommand` 交给 `app/commands.rs` 的
+  `Host::shell_command`，错误统一为 `{"ok":false,"error":{code,message}}`。不要在
+  Python CLI 或 backend 再维护第二份命令表，也不要恢复旧 `system_worker`。
 - `clarion-shell/src/app.rs`：`Host`（唯一状态机）、`Action`（所有输入的入口）、
   `Panel`（面板种类）、`Host::open()/close()`、面板窗口的创建与输出选择。
+- `clarion-shell/src/panel_registry.rs`：内置面板注册表与 manifest（稳定 id、zone、
+  惰性 `PanelView` 类别、普通窗口角色、`PanelOpenEffects`、运行时 `enabled`）。
+  `Host` 持有 `PanelRegistry`，`Host::open` 在副作用和创建窗口/`ShellView` 之前检查
+  enabled；`Host::set_panel_enabled` 是后续加载开关的运行时入口，本轮不持久化也不暴露
+  设置 UI/IPC。`ViewState::panel_manifest` 供 `view.rs` 做顶层分发，具体内容渲染仍在
+  `view.rs`，布局仍在 `app/panels.rs`，关闭动画和命令映射保持原处。新增面板必须补
+  `Panel::manifest_id`、manifest 注册与测试；manifest 是面板类型级而非按输出，按输出
+  单独启用/禁用尚未实现。
 - `clarion-shell/src/app/panels.rs`：每个面板的 `placement()`（尺寸、锚点、arrow、
   frost 轮廓）。弹窗宽度/高度、边缘收拢都在这里。
 - `clarion-shell/src/view.rs`：`ShellView` 渲染各 `Surface`（`Bar`、`Dock`、`Panel`、
@@ -245,8 +270,12 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 - `clarion-shell/src/wallpaper_surface.rs`：壳进程内的轻量壁纸层。使用独立 Wayland 连接，
   为每个输出建 Background layer 的 `wl_shm` surface，输入 region 为空；图片解码后
   写入输出尺寸 buffer，提交后不保留像素。DesktopView 在 Bottom layer 且背景透明，
-  所以图标仍在壁纸上；壁纸过渡由这里的 CPU 像素帧完成，首次启动从黑色帧过渡，
-  静态时只保留一张输出尺寸 buffer。`WallpaperSurface::ready()` 只在所有输出都提交了
+  所以图标仍在壁纸上；静态时只保留一张输出尺寸 buffer。合成器 advertise
+  `wp_alpha_modifier_v1` 时，`Fade`（含随机选中的淡入）使用输出上方一个常驻透明
+  overlay surface：base 立即换新图，overlay 持有旧图并把 alpha multiplier 从 1
+  降到 0，逐帧只提交 alpha/damage，不再做全屏 CPU 像素合成；overlay 空闲时无 buffer。
+  其他过渡（wipe/滑动/grow）或对方合成器不支持 alpha-modifier 时仍走 CPU
+  `compose_frame`，首次启动从黑色过渡。`WallpaperSurface::ready()` 只在所有输出都提交了
   非过渡帧后才为真；Bar/Dock 必须等这个状态。合成器的 reduced-motion 初始化在输出
   建立时发送，不能放到 Host Ready 的首个 Dock 帧之后，否则会多一次全屏重绘。
 - `clarion-shell/src/desktop_icons.rs`：随包 PNG 图标（含 PNG 旋转）；`assets/icons/` 是
@@ -332,6 +361,26 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `Action::System(SystemAction)` → worker 的 `backend::Command::System`（`loginctl
   lock-session`/`terminate-session`，`systemctl suspend|reboot|poweroff`，超时 10s），
   弹窗随即关闭。测试用 `testing::capture_backend` 换掉真实 worker，绝不会真的关机。
+
+## 资源与诊断约束
+
+- `clarion-shell/src/allocator.rs`：glibc `M_ARENA_MAX=2`；Host 最后一次状态变化
+  30 秒后做一次性 `malloc_trim(0)` 然后重新 park（`scheduler::IDLE_TRIM_DELAY`）。
+- `window_options` 对真实 layer surface 设 `inactive_frame_interval: None`（layer
+  surface 不会 active，否则被压到 ~30fps）；preview 窗口保留默认节流。
+- 输出几何以合成器 `LogicalOutput` 为准，GPUI display bounds 只作兜底；`App::observe_displays`
+  在平台报告 display bounds/刷新变化时立即重跑 `reconcile_outputs`，不等 3 秒后端轮询。
+- `clarion-shell/tests/startup_budget.rs` 是 headless `--check --preview` 启动预算：不创建/
+  扫描 XDG 目录、2 秒内退出；面板 manifest 注册是纯元数据，普通固定文件夹不在启动时扫描。
+- `clarion-shell-msg {frames,views,memory}` JSON 诊断；`scripts/resource-check.py`
+  是只读空闲预算检查（CPU/PSS/RSS/线程/子进程；`nvidia-smi` 可用时加进程级
+  GPU 显存 ≤512 MiB）；`scripts/check_shell_durations.py`
+  对生产代码的 `Duration::from_millis` 字面量做 ratchet（基线在
+  `scripts/shell_durations_baseline.json`）。
+- `third_party/gpui/0001-glass-region.patch` 的 Wayland 后端会归一化并缓存
+  input/glass region，相同 region 不再创建 `wl_region`/commit；glass 变化直接
+  commit，不 `request_redraw`。改该补丁后跑 `scripts/test_vendor_records.py` 与
+  `scripts/prepare-gpui.py --force`。
 
 ## Shell 设计约束
 
@@ -495,7 +544,9 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   内联分段控件或一次性按钮。
 - 两条写入路径：Shell 偏好用 `change`/`toggle_row` → `preferences-patch`；
   合成器配置用 `common_change`/`common_toggle_row` → 350ms 防抖后台
-  `apply_common_settings`（一次只写一份）。
+  `apply_common_settings`（一次只写一份）。设置项审计测试要求 `Preferences`
+  序列化字段与 `PATCH_KEYS` 一致，`CommonSettings` 每个字段都在 `apply()` 的
+  `changed!/scalar!/pair!` 中出现；新增字段先补审计。
 - 新增页面：在 `nav.rs` 登记（有真实页面才设 `implemented: true`），在
   `SettingsApp::page` 分发；配置逻辑优先放进 `clarion-settings-core` 并补测试。
 - 静态资源统一在 `clarion-settings/assets/`：`clarion-settings.png` 供桌面入口与

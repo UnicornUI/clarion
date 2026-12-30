@@ -19,6 +19,171 @@ Shell 通过 Clarion IPC 接收桌面快照并发送动作，通过 layer-shell 
 正式桌面的全局命令继续发送到 `$XDG_RUNTIME_DIR/clarion-shell.sock`，兼容旧 Realand 名称。
 `resources/clarion-shell-msg` 保留裸行命令协议；安装器不会自动启动第二个 Shell 来执行命令。
 
+命令目录和参数解析由 Rust 侧 `shell_commands.rs` 统一生成：`clarion-shell-msg commands`
+返回带 `protocol: 1` 的 JSON 目录（每条命令含 `name`、`aliases`、`kind`、`usage`、参数类型
+及取值范围）。`state` 返回合并后的系统快照；`volume` / `brightness` / `media` / `power` /
+`trash` / `facts` 支持 `get` 与动作子命令，例如：
+
+```sh
+clarion-shell-msg volume get
+clarion-shell-msg volume set 42
+clarion-shell-msg brightness set 70
+clarion-shell-msg media play-pause
+clarion-shell-msg power profile balanced
+clarion-shell-msg power charge-limit 80
+clarion-shell-msg power suspend
+clarion-shell-msg trash get
+clarion-shell-msg facts get
+clarion-shell-msg config get /theme
+clarion-shell-msg config set /dock_size 56
+clarion-shell-msg watchdog
+```
+
+查询和动作返回单行 JSON；失败统一为
+`{"ok":false,"error":{"code":"...","message":"..."}}`。需要 UI 状态或系统服务的命令由
+socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性回复；`commands`、
+`frames`、`views`、`memory` 仍直接在 socket 线程回答。`clarion-shell-msg` 默认美化输出 JSON，`--json`
+输出原始单行，`ok` 仍用于兼容旧面板命令的静默确认；`preferences-patch`、`set-wallpaper` 和
+无参数裸行面板命令保持原有线协议。`media` 的 JSON 只报告 `has_art`，不把封面 PNG 字节塞进
+回复；`state` 不包含媒体二进制数据。
+
+`config get <path>` / `config set <path> <value>` 走 `Preferences` 的 JSON pointer：路径必须以 `/`
+开头（例如 `/theme`、`/dock_folders/0/display`），只允许修改序列化偏好里已经存在的字段；
+`set` 的值能解析为 JSON 时按布尔/数字/数组等提交，否则作为裸字符串。写入仍经过
+`Preferences::apply_patch` 与校验，再走同一套偏好发布/保存流程；`Preferences` 的序列化字段
+与 `PATCH_KEYS` 有审计测试，任何新设置项都必须可经补丁与 `config set` 修改（`wallpaper_dir`
+此前遗漏已补齐）；`clarion-settings-core` 的审计测试还要求 `CommonSettings` 每个字段都
+出现在 `apply()` 的 `changed!/scalar!/pair!` 中（`border_gradient_in` 曾漏写并已修复）。`watchdog` 由界面线程回答并返回 `last_tick_age_ms`，用于区分命令线程存活与
+界面线程卡住。
+
+## 面板注册表
+
+`clarion-shell/src/panel_registry.rs` 是所有内置面板的单一 manifest 表：
+`Panel::manifest_id()` 返回稳定 id（`apps`、`spotlight`、`notifications`、
+`controls`、`battery`、`preferences`、`screenshot`、`tray`、`dock`、`dock-trash`、
+`dock-folder`、`dock-folder-menu`、`dock-overflow`、`system`、`about`、`info`、
+`open-with`），manifest 记录 `zone`（Launcher/Bar/Dock/Desktop/Window）、惰性
+`view` 类别（Launchpad/Window/NotificationCenter/Menu/Popup）、可选的普通窗口角色
+（目前只有 Preferences 的标题与 `app_id`）以及 `PanelOpenEffects`（刷新目录、确保
+剪贴板、刷新机器信息、通知已读、托盘菜单请求、Dock 最近文档）。内置 manifest 与后
+续扩展共用 `PanelRegistry::register` 的查重/非空校验。
+
+`Host` 持有 `PanelRegistry`。`Host::open` 在做任何 `discard`、服务/后端请求或
+`open_window_sync` 之前检查 manifest 的 `enabled`：禁用面板静默不打开，且不关闭当前
+已打开面板；未注册面板显示错误横幅。`Host::set_panel_enabled(id, enabled, cx)` 更新
+运行时状态（目前不持久化、没有设置页/IPC 开关），禁用当前打开的面板时走正常
+`Host::close` 退场与清理。`ViewState::panel_manifest` 由 `Host::snapshot()` 从注册表
+解析，`view.rs` 用它的 `PanelView` 做顶层惰性分发与菜单圆角判断；具体面板内容的渲染
+仍在 `view.rs`，布局/render 细节仍在 `app/panels.rs`，关闭动画和命令映射也保持原处。
+注册阶段只存元数据，`ShellView` 仍只在打开时于 `open_window_sync` 内创建。
+
+面板 manifest 是面板类型级元数据，不绑定显示器；实际实例仍由 `Host::open` 选择
+`dispatch_output` 或当前输出，并按该输出尺寸布局。按输出分别启用/禁用尚未纳入本轮，
+当前 `enabled` 是全局状态。
+
+## 系统状态服务
+
+系统状态不再由一个轮询线程收集，而是统一在 `clarion-shell/src/services/`：
+
+- `runtime.rs`：一个 `async-executor`，两个 `clarion-svc-*` worker；zbus
+  session/system 连接共享，阻塞工作走 `unblock`。
+- `actor.rs`：统一的 `next_wake`（命令 / 去抖信号 / 低频 fallback）和
+  `signals_from` / `drain_signals` / `proxy` 辅助。
+- `system/`：`clock`、`backlight`、`audio`、`power`、`network`、`bluetooth`、
+  `mpris`、`trash`、`facts` 各一个 actor；`state.rs` 定义领域状态、
+  `SystemUpdate` 与 `SystemCommand`，`mod.rs` 是唯一路由。
+
+约束：
+
+- 真实状态一律来自 D-Bus、sysfs、PulseAudio 协议或 inotify；不要新增周期性
+  `wpctl`/`pactl`/`nmcli`/`bluetoothctl`/`playerctl`/`brightnessctl` 轮询。
+  一次性动作（清空废纸篓、远程封面 `curl`、会话动作）可以保留为命令。
+- 阻塞客户端库保留命名线程：`clarion-clipboard`、`clarion-audio-pulse`、
+  `clarion-audio-events`、`clarion-backlight`。其他 actor 跑在共享 runtime 上。
+- 新增领域时：在 `system/` 加 actor，实现 `Sender<Event>` + `Receiver<SystemCommand>`，
+  在 `system/mod.rs` 的路由里登记，并让 `Host::apply_system_update` 处理新的
+  `SystemUpdate`（包括 `Dirty` 位）。不要在 backend 里恢复 `system_worker`。
+- `SystemSnapshot` 仍是 UI 合并视图；领域补丁不能绕过 `SystemUpdate` 直接改 GPU/UI。
+- 信号订阅必须走 `actor::signals_from`：它先把 well-known name 解析成当前 owner 的
+  unique name 再建 match rule。zbus 的客户端匹配无法比较 well-known sender，而同一个
+  连接上的每个订阅都会收到「为别的订阅投递」的消息；用 well-known rule 订阅会让
+  power/network/bluetooth 互相唤醒，服务不在时还会退化成 catch-all。名字当前没有
+  owner 时订阅返回空流，靠 actor 的 fallback 刷新兜底（服务重启后最多一个 fallback
+  周期才恢复事件驱动）。
+- 诊断：`clarion-shell-msg frames` / `clarion-shell-msg views` /
+  `clarion-shell-msg memory`（JSON）。
+  `frames` 保留 240 帧环，报告 build/interval 分位数、FPS 与 jank。`views` 按
+  surface 汇总 `frames_last_second`、`age_ms`、`animating`、`build_ms` 分位数、
+  `interval_ms` 与尺寸/显存估算，用于找空闲仍在重绘或构建过慢的 view。
+  `memory` 的 `shell_surfaces` 列出每个 shell surface 的物理尺寸和
+  `estimated_swapchain_bytes`（按 4 张 RGBA swapchain 估算）；这是 4K 显存
+  预算的审计入口，不能把它当成驱动实际分配值。surface 关闭或输出移除时
+  对应记录会被丢弃，所以 `shell_surfaces` 只描述仍然存活的表面。
+  每 surface 预算（`width × height × 16`，与 `estimated_swapchain_bytes` 一致）：
+
+  | surface | 物理尺寸示例 | 4×RGBA 估算 |
+  | --- | --- | --- |
+  | desktop（4K） | 3840×2160 | 132,710,400 B（126.6 MiB） |
+  | desktop（3200×2000） | 3200×2000 | 102,400,000 B（97.7 MiB） |
+  | dock | 2970×247 | 11,737,440 B（11.2 MiB） |
+  | bar（4K） | 3840×40 | 2,457,600 B（2.3 MiB） |
+  | 内容尺寸面板 | 例如 420×520 | 3,494,400 B（3.3 MiB） |
+
+  2026-12-30 双输出空闲实测（HDMI-A-1 3840×2160 + eDP-2 3200×2000）：
+  `shell_surfaces` 合计 263,090,880 B（约 250.9 MiB），进程 PSS 约 182–215 MiB、
+  RSS 约 260–304 MiB；该会话走 NVIDIA 专有驱动，DRM fdinfo 不报告 `drm-memory-*`
+  （`gpu_memory_kib` 为 0）。`resource-check.py` 在 `nvidia-smi` 可用时查询目标
+  PID 的进程级 VRAM 并执行 512 MiB 预算：同一双输出空闲会话实测
+  `clarion-shell` 341 MiB（原始进程），比 swapchain 估算高约 90 MiB；由于
+  NVIDIA 不提供 per-surface fdinfo，本轮不据此移植旧 renderer 补丁（GPUI BASE
+  已有分块路径渲染），需要更细粒度测量时再决定。不要新增全输出 GPU 表面；
+  面板/OSD/通知保持内容尺寸。
+  `M_ARENA_MAX` A/B（同代码，重启后空闲 35 s 采样）：arena 1 PSS 178.4 MiB /
+  RSS 256.8 MiB，arena 2 PSS 181.9 MiB / RSS 260.3 MiB，线程同为 32、子进程 0；
+  保留 arena 2 以减少多 worker 分配争用。`diagnostics.rs` 的
+  `documented_swapchain_budget_table_and_thresholds` 测试把上表的前五类
+  4K/3200×2000/Dock/Bar/面板估算和 260 MiB 合计、160 MiB 单屏阈值固定下来；
+  驱动 fdinfo 在 i915 会话中只给出全 0 的 `drm-*` 计数，因此实际显存仍需在
+  报告 `drm-memory-*` 的驱动上复核。
+  同一份报告里的 `service_wakes` 按 actor 名给出唤醒次数和平均频率。空闲基准
+  （2026-12-30，双 4K 输出，整进程 ~1.6% CPU）：`bus` <1/s（只有 2s 托盘刷新和
+  真实事件）、`zbus` 10–25/s（共享连接 executor 的 tick，随托盘项数量和托盘
+  刷新那批 D-Bus 往返变化）、`network` 偶尔到 ~2/s（NetworkManager 自身的
+  PropertiesChanged），其余 actor 都低于 0.2/s（只有 fallback）。某个领域 actor
+  持续出现 1/s 以上就检查是否信号订阅串台（见下面 `signals_from` 的约束）。
+
+资源纪律补充：
+
+- Layer surface 永远拿不到 GPUI 的 active 状态，因此 `window_options` 对真实
+  layer surface 设置 `inactive_frame_interval: None`，Bar/Dock/Desktop 动画按输出
+  刷新率运行；`--preview` 普通窗口保留默认 inactive 节流。
+- 平台侧 `set_input_region` / `set_glass_region` 在 Wayland 后端按整像素质
+  region 归一化（排序、去重、剔除被包含矩形）并缓存 last-region，相同就完全不
+  创建 `wl_region`/commit；glass region 变化只提交一次表面状态，不再调用
+  `request_redraw`。圆角逐行展开在 Shell 的 `rounded_region` 中生成，平台默认
+  圆角也沿用逐行矩形。
+- glibc `M_ARENA_MAX` 设为 2（此前为 1）；Host 在最后一次状态变化 30 秒后做一次
+  性的 `malloc_trim(0)`，之后回到完全 park，不形成周期唤醒。
+- `python3 scripts/resource-check.py --seconds 5` 只读采样运行中的 Shell，
+  对空闲 CPU（默认 ≤5%）、PSS（≤384 MiB）、RSS（≤512 MiB）、线程数（≤48）、
+  子进程数（0）以及可用时的 NVIDIA 进程级 VRAM（≤512 MiB）给出退出码；可用
+  `--pid` 指定进程。
+- `python3 scripts/check_shell_durations.py` 对 `clarion-shell/src` 生产代码里的
+  `Duration::from_millis` 字面量做 ratchet（忽略测试模块与 `_tests.rs`），新增动画/
+  超时常量需同步更新 `scripts/shell_durations_baseline.json` 或改用命名常量。
+
+`services::bus` 的循环是**事件驱动**的：`commands`、托盘注册、owner 刷新、
+菜单重载四条 channel 用 `select_biased!` 等待，超时取
+`next_deadline`（2s 托盘刷新与最近一条通知过期时间的较小者），不再有 50ms
+固定 tick。壁纸线程（`wallpaper_surface.rs`）同样空闲时 `poll(-1)`，只有正在
+播放过渡时才按 25ms 出帧；`WallpaperSurface::set` 通过 eventfd 唤醒它。合成器注册
+`wp_alpha_modifier_v1` 后，Fade 过渡改由输出上方透明 overlay 的 alpha multiplier
+完成（base 换新图，overlay 旧图 1→0），只提交 alpha/damage，不再每帧整屏 CPU 合成；
+其他过渡或没有该协议时保留 CPU `compose_frame` 回退。GPUI display 变化通过
+`App::observe_displays` 立即触发 `reconcile_outputs`，输出尺寸仍以合成器
+`LogicalOutput` 为准，避免分数缩放后 GPUI bounds 缓存滞后。命令
+socket（`backend.rs`）用 `poll(POLLIN, 1000ms)` 等连接，不再每 20ms 空转。
+
 ## Dock 偏好迁移
 
 原生 Dock 在固定应用和运行应用之后，按最近使用顺序补充最多三个仍已安装的应用；

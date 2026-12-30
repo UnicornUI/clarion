@@ -381,10 +381,14 @@ impl ShellView {
                 brightness,
                 None,
                 move |value| {
-                    Action::Backend(backend::Command::SetOutputBrightness {
-                        output: output.clone(),
-                        value,
-                    })
+                    Action::Service(crate::services::Command::System(
+                        crate::services::system::SystemCommand::Backlight(
+                            crate::services::system::BacklightCommand::Set {
+                                output: output.clone(),
+                                value,
+                            },
+                        ),
+                    ))
                 },
                 dark,
                 p,
@@ -400,9 +404,19 @@ impl ShellView {
                 host.system.volume,
                 Some((
                     host.system.muted,
-                    Action::Backend(backend::Command::SetMuted(!host.system.muted)),
+                    Action::Service(crate::services::Command::System(
+                    crate::services::system::SystemCommand::Audio(
+                        crate::services::system::AudioCommand::SetMuted(!host.system.muted),
+                    ),
                 )),
-                |value| Action::Backend(backend::Command::SetVolume(value)),
+                )),
+                |value| {
+                    Action::Service(crate::services::Command::System(
+                        crate::services::system::SystemCommand::Audio(
+                            crate::services::system::AudioCommand::SetVolume(value),
+                        ),
+                    ))
+                },
                 dark,
                 p,
             ))
@@ -885,7 +899,12 @@ impl ShellView {
                 .hover(move |style| style.bg(hover_glass(p)))
                 .on_click(move |_, _, cx| {
                     host.update(cx, |host, cx| {
-                        host.handle(Action::Backend(backend::Command::Media(control)), cx)
+                        host.handle(
+                            Action::Service(crate::services::Command::System(
+                                crate::services::system::SystemCommand::Media(control),
+                            )),
+                            cx,
+                        )
                     })
                 });
         }
@@ -1731,7 +1750,7 @@ mod tests {
     ) {
         let (_root, host) = private_host(cx);
         host.update(cx, |host, cx| {
-            host.system.network = Box::new(crate::backend::NetworkSnapshot {
+            host.system.network = Box::new(crate::services::system::NetworkSnapshot {
                 network: Some("Home 5G".into()),
                 wireless: true,
                 bluetooth: Some("Keychron K8".into()),

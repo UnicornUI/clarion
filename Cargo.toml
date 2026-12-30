@@ -18,6 +18,12 @@ rust-version = "1.88"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
+async-executor = "1.14"
+futures = "0.3"
+async-lock = "3.4"
+blocking = "1.6"
+pulseaudio = "0.3"
+inotify = "0.11"
 bitflags = "2.13.1"
 clap = { version = "4.6.6", features = ["derive"] }
 insta = "1.48.0"

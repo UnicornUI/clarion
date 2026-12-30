@@ -37,7 +37,10 @@ Flutter、Material 界面与独立启动器均已退役，不提供可运行的�
 
 `clarion-shell-msg launcher`、`spotlight`、`control-center`、`notifications` 和 `close`
 继续使用运行时目录中的命令 socket，兼容 `realand-shell` 与 `realand-shell-msg` 命令。
-应用面板在 Shell 内创建，安装器不再安装 `clarion-launcher` 可执行文件。
+`clarion-shell-msg commands` 列出 Rust 侧生成的命令目录，`state` 以及
+`volume` / `brightness` / `media` / `power` / `trash` / `facts` 的查询和动作返回单行 JSON；
+`--json` 保留紧凑原始回复。应用面板在 Shell 内创建，安装器不再安装 `clarion-launcher`
+可执行文件。
 
 ## 验证
 

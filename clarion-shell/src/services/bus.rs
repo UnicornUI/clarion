@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use async_channel::{Receiver, Sender};
-use futures_lite::{future, StreamExt};
+use futures::FutureExt as _;
+use futures_lite::StreamExt;
 use zbus::message::Header;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 use zbus::{interface, Connection, Proxy};
@@ -665,6 +666,38 @@ async fn watcher_signal(connection: &Connection, name: &str, item: &str) {
     }
 }
 
+/// What interrupted the bus loop's wait.
+enum BusWake {
+    Command(Option<Command>),
+    Registration(Registration),
+    Refreshed,
+    Menu(String),
+    Timer,
+}
+
+/// The next moment the bus loop must wake on its own: the 2 s tray refresh or
+/// an earlier notification expiry. Commands and tray/notification events
+/// interrupt the wait, so this is a deadline rather than a poll interval.
+fn next_deadline(tick: Instant, notifications: &Notifications) -> Duration {
+    const TRAY_TICK: Duration = Duration::from_secs(2);
+    let now = Instant::now();
+    let mut wait = TRAY_TICK.saturating_sub(now.saturating_duration_since(tick));
+    let expiry = notifications
+        .state
+        .lock()
+        .unwrap()
+        .items
+        .values()
+        .filter(|item| item.active)
+        .filter_map(|item| item.expires)
+        .map(|due| due.saturating_duration_since(now))
+        .min();
+    if let Some(expiry) = expiry {
+        wait = wait.min(expiry);
+    }
+    wait.max(Duration::from_millis(1))
+}
+
 pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> Result<()> {
     // The supervisor starts this future at boot, but the session bus is only
     // touched once the Bar exists. The first command may be EnsureBus (the
@@ -677,10 +710,10 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
         return Ok(());
     }
     let mut deferred = (!matches!(first, Command::EnsureBus)).then_some(first);
-    let connection = zbus::connection::Builder::session()?
-        .method_timeout(Duration::from_millis(900))
-        .build()
-        .await?;
+    let connection = crate::services::runtime::connect(
+        zbus::connection::Builder::session()?.method_timeout(Duration::from_millis(900)),
+    )
+    .await?;
     let notifications = Notifications {
         state: Arc::new(Mutex::new(NotificationsState {
             items: HashMap::new(),
@@ -731,10 +764,14 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
         },
         "Clarion tray owners",
     );
+    // Re-queued registrations/menu reloads go back through the loop head, so
+    // there is exactly one place that applies them.
+    let requeue = watcher.pending.clone();
     let mut tick = Instant::now() - Duration::from_secs(3);
     notifications.snapshot();
     emit_tray(&events, &items);
     loop {
+        crate::diagnostics::service_wake("bus");
         while let Ok(registration) = pending.try_recv() {
             let key = format!("{}{}", registration.service, registration.path);
             if register(
@@ -848,11 +885,39 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
         let command = if let Some(command) = deferred.take() {
             Some(command)
         } else {
-            future::or(async { commands.recv().await.ok() }, async {
-                async_io::Timer::after(Duration::from_millis(50)).await;
-                None
-            })
-            .await
+            // Sleep until a command, a tray/notification wake, or the next
+            // deadline. This replaces a fixed 50 ms tick: idle cost is now the
+            // 2 s tray refresh plus real events.
+            let wait = next_deadline(tick, &notifications);
+            let wake = futures::select_biased! {
+                command = commands.recv().fuse() => BusWake::Command(command.ok()),
+                registration = pending.recv().fuse() => match registration {
+                    Ok(registration) => BusWake::Registration(registration),
+                    Err(_) => BusWake::Timer,
+                },
+                _ = refreshed.recv().fuse() => BusWake::Refreshed,
+                id = menu_reloaded.recv().fuse() => match id {
+                    Ok(id) => BusWake::Menu(id),
+                    Err(_) => BusWake::Timer,
+                },
+                _ = futures::FutureExt::fuse(async_io::Timer::after(wait)) => BusWake::Timer,
+            };
+            match wake {
+                BusWake::Command(command) => command,
+                BusWake::Registration(registration) => {
+                    let _ = requeue.try_send(registration);
+                    None
+                }
+                BusWake::Refreshed => {
+                    tick = Instant::now() - Duration::from_secs(3);
+                    None
+                }
+                BusWake::Menu(id) => {
+                    let _ = menu_reload.try_send(id);
+                    None
+                }
+                BusWake::Timer => None,
+            }
         };
         let Some(command) = command else {
             if commands.is_closed() {
@@ -1069,6 +1134,23 @@ mod tests {
             Event::Notifications(items) => items.iter().map(|item| item.id).collect(),
             other => panic!("unexpected event: {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_bus_wait_is_the_next_deadline_not_a_poll() {
+        let now = Instant::now();
+        let (notifications, _receiver) = self::notifications(vec![]);
+        assert!(
+            next_deadline(now, &notifications) > Duration::from_millis(1_900),
+            "an idle bus only needs the 2 s tray tick"
+        );
+
+        let mut soon = stored(1, false, 0);
+        soon.expires = Some(now + Duration::from_millis(400));
+        let (expiring, _receiver) = self::notifications(vec![soon]);
+        let wait = next_deadline(now, &expiring);
+        assert!(wait <= Duration::from_millis(400));
+        assert!(wait > Duration::from_millis(200));
     }
 
     #[test]

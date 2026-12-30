@@ -174,7 +174,7 @@ pub struct DockFolderPreference {
     pub descending: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Preferences {
     pub theme: String,
     pub accent: String,
@@ -652,6 +652,7 @@ impl Preferences {
         changed!(
             theme,
             accent,
+            wallpaper_dir,
             wallpaper_transition,
             wallpaper_transition_duration,
             reduce_motion,
@@ -717,6 +718,7 @@ impl Preferences {
         apply!(
             theme,
             accent,
+            wallpaper_dir,
             wallpaper_transition,
             wallpaper_transition_duration,
             reduce_motion,
@@ -764,6 +766,7 @@ impl Preferences {
 const PATCH_KEYS: &[&str] = &[
     "theme",
     "accent",
+    "wallpaper_dir",
     "wallpaper_transition",
     "wallpaper_transition_duration",
     "reduce_motion",
@@ -1318,6 +1321,28 @@ mod patch_tests {
         let mut merged = before.clone();
         merged.apply_patch(&patch).unwrap();
         assert_eq!(merged, after);
+    }
+
+    #[test]
+    fn every_serialized_preference_field_is_patchable() {
+        let json = serde_json::to_value(Preferences::default()).unwrap();
+        let fields: std::collections::BTreeSet<String> =
+            json.as_object().unwrap().keys().cloned().collect();
+        let patchable: std::collections::BTreeSet<String> =
+            PATCH_KEYS.iter().map(|key| (*key).to_owned()).collect();
+        assert_eq!(fields, patchable, "every preference must be reachable through apply_patch");
+    }
+
+    #[test]
+    fn wallpaper_directory_is_patchable_and_validated() {
+        let mut prefs = Preferences::default();
+        prefs
+            .apply_patch(&serde_json::json!({"wallpaper_dir": "/srv/wallpapers"}))
+            .unwrap();
+        assert_eq!(prefs.wallpaper_dir, "/srv/wallpapers");
+        assert!(prefs
+            .apply_patch(&serde_json::json!({"wallpaper_dir": "relative"}))
+            .is_err());
     }
 }
 

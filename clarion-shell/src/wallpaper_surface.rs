@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     io::Write,
-    os::fd::{AsFd, AsRawFd},
+    os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -23,6 +23,9 @@ use wayland_client::{
     },
     Connection, Dispatch, QueueHandle,
 };
+use wayland_protocols::wp::alpha_modifier::v1::client::{
+    wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1,
+};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 use crate::preferences::WallpaperTransition;
@@ -36,6 +39,8 @@ pub(crate) struct WallpaperSurface {
     tx: Sender<Command>,
     bands: Receiver<BarBand>,
     ready: Arc<AtomicBool>,
+    /// Wakes the wallpaper thread from `poll(-1)` when a command is queued.
+    wake: Option<Arc<OwnedFd>>,
 }
 
 impl WallpaperSurface {
@@ -49,10 +54,13 @@ impl WallpaperSurface {
         let (band_tx, bands) = async_channel::bounded(4);
         let ready = Arc::new(AtomicBool::new(false));
         let thread_ready = ready.clone();
+        let wake = event_fd();
+        let thread_wake = wake.clone();
         let thread = std::thread::Builder::new()
             .name("clarion-wallpaper".into())
             .spawn(move || {
-                if let Err(error) = run(environment, rx, band_tx, thread_ready.clone()) {
+                if let Err(error) = run(environment, rx, band_tx, thread_ready.clone(), thread_wake)
+                {
                     eprintln!("clarion wallpaper surface stopped: {error:#}");
                 }
                 thread_ready.store(true, Ordering::Release);
@@ -65,7 +73,13 @@ impl WallpaperSurface {
             transition,
             duration,
         });
-        Some(Self { tx, bands, ready })
+        ping(wake.as_deref());
+        Some(Self {
+            tx,
+            bands,
+            ready,
+            wake,
+        })
     }
 
     pub(crate) fn set(
@@ -79,6 +93,7 @@ impl WallpaperSurface {
             transition,
             duration,
         });
+        ping(self.wake.as_deref());
     }
 
     pub(crate) fn ready(&self) -> bool {
@@ -87,6 +102,38 @@ impl WallpaperSurface {
 
     pub(crate) fn take_band(&self) -> Option<BarBand> {
         self.bands.try_recv().ok()
+    }
+}
+
+/// The idle wake handle for the wallpaper thread. `None` when the kernel has
+/// no eventfd, in which case the loop keeps its fixed 25 ms cadence.
+fn event_fd() -> Option<Arc<OwnedFd>> {
+    let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+    (fd >= 0).then(|| Arc::new(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+fn ping(fd: Option<&OwnedFd>) {
+    let Some(fd) = fd else {
+        return;
+    };
+    let value: u64 = 1;
+    unsafe {
+        libc::write(
+            fd.as_raw_fd(),
+            &value as *const u64 as *const libc::c_void,
+            8,
+        );
+    }
+}
+
+fn drain(fd: &OwnedFd) {
+    let mut value: u64 = 0;
+    unsafe {
+        libc::read(
+            fd.as_raw_fd(),
+            &mut value as *mut u64 as *mut libc::c_void,
+            8,
+        );
     }
 }
 
@@ -122,6 +169,30 @@ struct WallpaperLayer {
     configured: bool,
     shown: bool,
     transition: Option<Transition>,
+    /// Persistent transparent surface above the base, used only during a
+    /// compositor alpha fade. It is created when `wp_alpha_modifier_v1` is
+    /// advertised and has no buffer attached while idle.
+    overlay: Option<FadeOverlay>,
+    compositor_fade: Option<CompositorFade>,
+}
+
+struct FadeOverlay {
+    surface: wl_surface::WlSurface,
+    layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    modifier: wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+    surface_id: u32,
+    width: u32,
+    height: u32,
+    scale: i32,
+    buffers: Vec<wl_buffer::WlBuffer>,
+    configured: bool,
+}
+
+struct CompositorFade {
+    started: Instant,
+    duration: Duration,
+    width: u32,
+    height: u32,
 }
 
 struct Transition {
@@ -138,6 +209,7 @@ struct State {
     compositor: wl_compositor::WlCompositor,
     shm: wl_shm::WlShm,
     layer_shell: zwlr_layer_shell_v1::ZwlrLayerShellV1,
+    alpha_modifier: Option<wp_alpha_modifier_v1::WpAlphaModifierV1>,
     qh: QueueHandle<State>,
     outputs: HashMap<u32, OutputState>,
     layers: HashMap<u32, WallpaperLayer>,
@@ -175,20 +247,20 @@ impl State {
         self.create_layer(id)
     }
 
-    fn create_layer(&mut self, output_id: u32) -> Result<()> {
-        let Some(output) = self.outputs.get(&output_id) else {
-            return Ok(());
-        };
-        let surface_id = self.next_surface;
-        self.next_surface = self.next_surface.wrapping_add(1);
+    fn create_layer_surface(
+        &self,
+        output: &wl_output::WlOutput,
+        scale: i32,
+        surface_id: u32,
+    ) -> (wl_surface::WlSurface, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1) {
         let surface = self.compositor.create_surface(&self.qh, ());
         let region = self.compositor.create_region(&self.qh, ());
         surface.set_input_region(Some(&region));
         region.destroy();
-        surface.set_buffer_scale(output.scale.max(1));
+        surface.set_buffer_scale(scale);
         let layer = self.layer_shell.get_layer_surface(
             &surface,
-            Some(&output.output),
+            Some(output),
             zwlr_layer_shell_v1::Layer::Background,
             WALLPAPER_NAMESPACE.into(),
             &self.qh,
@@ -204,6 +276,38 @@ impl State {
         layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::None);
         layer.set_size(0, 0);
         surface.commit();
+        (surface, layer)
+    }
+
+    fn create_layer(&mut self, output_id: u32) -> Result<()> {
+        let Some(output) = self.outputs.get(&output_id) else {
+            return Ok(());
+        };
+        let output_proxy = output.output.clone();
+        let scale = output.scale.max(1);
+        let surface_id = self.next_surface;
+        self.next_surface = self.next_surface.wrapping_add(1);
+        let (surface, layer) = self.create_layer_surface(&output_proxy, scale, surface_id);
+        let overlay = if let Some(manager) = self.alpha_modifier.clone() {
+            let overlay_id = self.next_surface;
+            self.next_surface = self.next_surface.wrapping_add(1);
+            let (overlay_surface, overlay_layer) =
+                self.create_layer_surface(&output_proxy, scale, overlay_id);
+            let modifier = manager.get_surface(&overlay_surface, &self.qh, ());
+            Some(FadeOverlay {
+                surface: overlay_surface,
+                layer: overlay_layer,
+                modifier,
+                surface_id: overlay_id,
+                width: 0,
+                height: 0,
+                scale,
+                buffers: Vec::new(),
+                configured: false,
+            })
+        } else {
+            None
+        };
         self.layers.insert(
             surface_id,
             WallpaperLayer {
@@ -212,11 +316,13 @@ impl State {
                 layer,
                 width: 0,
                 height: 0,
-                scale: output.scale,
+                scale,
                 buffers: Vec::new(),
                 configured: false,
                 shown: false,
                 transition: None,
+                overlay,
+                compositor_fade: None,
             },
         );
         Ok(())
@@ -276,6 +382,25 @@ impl State {
             .max(1);
         let width = layer.width * output_scale as u32;
         let height = layer.height * output_scale as u32;
+        let Some(new) = decode_wallpaper(new_path, width, height) else {
+            self.redraw_static(surface_id);
+            return;
+        };
+        let kind = resolved_transition(kind, new.len());
+        self.ready.store(false, Ordering::Release);
+        self.publish_band(&new, width, height);
+        if kind == WallpaperTransition::Fade
+            && self.start_compositor_fade(
+                surface_id,
+                old_path,
+                &new,
+                width,
+                height,
+                duration,
+            )
+        {
+            return;
+        }
         let old = match old_path {
             Some(path) => match decode_wallpaper(path, width, height) {
                 Some(pixels) => pixels,
@@ -286,13 +411,8 @@ impl State {
             },
             None => black_pixels(width, height),
         };
-        let Some(new) = decode_wallpaper(new_path, width, height) else {
-            self.redraw_static(surface_id);
-            return;
-        };
-        self.ready.store(false, Ordering::Release);
-        self.publish_band(&new, width, height);
         if let Some(layer) = self.layers.get_mut(&surface_id) {
+            detach_overlay(layer);
             layer.transition = Some(Transition {
                 old: Arc::new(old),
                 new: Arc::new(new),
@@ -306,14 +426,147 @@ impl State {
         self.render_transition(surface_id);
     }
 
+    fn start_compositor_fade(
+        &mut self,
+        surface_id: u32,
+        old_path: Option<&Path>,
+        new: &[u8],
+        width: u32,
+        height: u32,
+        duration: Duration,
+    ) -> bool {
+        let Some(layer) = self.layers.get(&surface_id) else {
+            return false;
+        };
+        let Some(overlay) = layer.overlay.as_ref() else {
+            return false;
+        };
+        if !overlay.configured || overlay.width == 0 || overlay.height == 0 {
+            return false;
+        }
+        let old_pixels = match old_path {
+            Some(path) => match decode_wallpaper(path, width, height) {
+                Some(pixels) => pixels,
+                None => return false,
+            },
+            None => black_pixels(width, height),
+        };
+        let output_scale = self
+            .outputs
+            .get(&surface_id_output(layer.output))
+            .map(|output| output.scale)
+            .unwrap_or(1)
+            .max(1);
+        let overlay_id = overlay.surface_id;
+        let Some(old_buffer) =
+            self.create_shm_buffer(overlay_id, width, height, &old_pixels)
+        else {
+            return false;
+        };
+        let Some(new_buffer) =
+            self.create_shm_buffer(surface_id, width, height, new)
+        else {
+            old_buffer.destroy();
+            return false;
+        };
+        let Some(layer) = self.layers.get_mut(&surface_id) else {
+            old_buffer.destroy();
+            new_buffer.destroy();
+            return false;
+        };
+        if let Some(overlay) = layer.overlay.as_mut() {
+            if overlay.scale != output_scale {
+                overlay.scale = output_scale;
+                overlay.surface.set_buffer_scale(output_scale);
+            }
+            overlay.surface.attach(Some(&old_buffer), 0, 0);
+            overlay
+                .surface
+                .damage_buffer(0, 0, width as i32, height as i32);
+            overlay.modifier.set_multiplier(u32::MAX);
+            overlay.surface.commit();
+            overlay.buffers.push(old_buffer);
+        }
+        if layer.scale != output_scale {
+            layer.scale = output_scale;
+            layer.surface.set_buffer_scale(output_scale);
+        }
+        layer.surface.attach(Some(&new_buffer), 0, 0);
+        layer
+            .surface
+            .damage_buffer(0, 0, width as i32, height as i32);
+        layer.surface.commit();
+        layer.buffers.push(new_buffer);
+        layer.shown = true;
+        layer.transition = None;
+        layer.compositor_fade = Some(CompositorFade {
+            started: Instant::now(),
+            duration,
+            width,
+            height,
+        });
+        true
+    }
+
     fn advance_transitions(&mut self) {
         let ids = self
             .layers
             .iter()
-            .filter_map(|(id, layer)| layer.transition.is_some().then_some(*id))
+            .filter_map(|(id, layer)| {
+                (layer.transition.is_some() || layer.compositor_fade.is_some())
+                    .then_some(*id)
+            })
             .collect::<Vec<_>>();
         for id in ids {
-            self.render_transition(id);
+            if self
+                .layers
+                .get(&id)
+                .is_some_and(|layer| layer.compositor_fade.is_some())
+            {
+                self.render_compositor_fade(id);
+            } else {
+                self.render_transition(id);
+            }
+        }
+    }
+
+    fn render_compositor_fade(&mut self, surface_id: u32) {
+        let Some(layer) = self.layers.get(&surface_id) else {
+            return;
+        };
+        let Some(fade) = layer.compositor_fade.as_ref() else {
+            return;
+        };
+        let progress = (fade.started.elapsed().as_secs_f32()
+            / fade.duration.as_secs_f32().max(0.001))
+        .clamp(0., 1.);
+        let width = fade.width;
+        let height = fade.height;
+        let done = progress >= 1.;
+        let mut finished = false;
+        if let Some(layer) = self.layers.get_mut(&surface_id) {
+            if let Some(overlay) = layer.overlay.as_mut() {
+                if done {
+                    overlay.surface.attach(None, 0, 0);
+                    overlay.surface.commit();
+                } else {
+                    overlay
+                        .modifier
+                        .set_multiplier(fade_multiplier(progress));
+                    overlay
+                        .surface
+                        .damage_buffer(0, 0, width as i32, height as i32);
+                    overlay.surface.commit();
+                }
+            }
+            if done {
+                layer.compositor_fade = None;
+                finished = true;
+            }
+        }
+        if finished {
+            self.update_ready();
+            trim_allocator();
         }
     }
 
@@ -353,11 +606,16 @@ impl State {
         let initial = self.path.is_some()
             && self.transition != WallpaperTransition::None
             && !self.duration.is_zero()
-            && self
-                .layers
-                .get(&surface_id)
-                .is_some_and(|layer| !layer.shown && layer.transition.is_none());
+            && self.layers.get(&surface_id).is_some_and(|layer| {
+                !layer.shown
+                    && layer.transition.is_none()
+                    && layer.compositor_fade.is_none()
+            });
         if let Some(layer) = self.layers.get(&surface_id) {
+            if layer.compositor_fade.is_some() {
+                self.render_compositor_fade(surface_id);
+                return;
+            }
             if layer.transition.is_some() {
                 self.render_transition(surface_id);
                 return;
@@ -366,11 +624,9 @@ impl State {
         if initial {
             let path = self.path.clone().unwrap();
             self.start_transition(surface_id, None, &path, self.transition, self.duration);
-            if self
-                .layers
-                .get(&surface_id)
-                .is_some_and(|layer| layer.transition.is_some())
-            {
+            if self.layers.get(&surface_id).is_some_and(|layer| {
+                layer.transition.is_some() || layer.compositor_fade.is_some()
+            }) {
                 return;
             }
         }
@@ -378,6 +634,10 @@ impl State {
     }
 
     fn redraw_static(&mut self, surface_id: u32) {
+        if let Some(layer) = self.layers.get_mut(&surface_id) {
+            layer.transition = None;
+            detach_overlay(layer);
+        }
         let Some(path) = self.path.clone() else {
             let Some(layer) = self.layers.get_mut(&surface_id) else {
                 return;
@@ -386,7 +646,7 @@ impl State {
             layer.surface.commit();
             return;
         };
-        let Some(layer) = self.layers.get_mut(&surface_id) else {
+        let Some(layer) = self.layers.get(&surface_id) else {
             return;
         };
         if !layer.configured || layer.width == 0 || layer.height == 0 {
@@ -397,10 +657,6 @@ impl State {
             .get(&surface_id_output(layer.output))
             .map(|output| output.scale)
             .unwrap_or(1);
-        if output_scale != layer.scale {
-            layer.scale = output_scale;
-            layer.surface.set_buffer_scale(output_scale);
-        }
         let width = layer.width * output_scale.max(1) as u32;
         let height = layer.height * output_scale.max(1) as u32;
         let Some(pixels) = decode_wallpaper(&path, width, height) else {
@@ -408,6 +664,18 @@ impl State {
             return;
         };
         self.publish_band(&pixels, width, height);
+        if let Some(layer) = self.layers.get_mut(&surface_id) {
+            if output_scale != layer.scale {
+                layer.scale = output_scale;
+                layer.surface.set_buffer_scale(output_scale);
+            }
+            if let Some(overlay) = layer.overlay.as_mut() {
+                if overlay.scale != output_scale {
+                    overlay.scale = output_scale;
+                    overlay.surface.set_buffer_scale(output_scale);
+                }
+            }
+        }
         self.attach_pixels(surface_id, width, height, &pixels);
         self.update_ready();
         drop(pixels);
@@ -415,10 +683,9 @@ impl State {
     }
 
     fn update_ready(&self) {
-        let ready = self
-            .layers
-            .values()
-            .all(|layer| layer.shown && layer.transition.is_none());
+        let ready = self.layers.values().all(|layer| {
+            layer.shown && layer.transition.is_none() && layer.compositor_fade.is_none()
+        });
         self.ready.store(ready, Ordering::Release);
     }
 
@@ -428,18 +695,17 @@ impl State {
         }
     }
 
-    fn attach_pixels(&mut self, surface_id: u32, width: u32, height: u32, pixels: &[u8]) {
+    fn create_shm_buffer(
+        &self,
+        surface_id: u32,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Option<wl_buffer::WlBuffer> {
         let stride = width as i32 * 4;
         let size = stride as usize * height as usize;
-        let Ok(mut file) = tempfile::tempfile() else {
-            return;
-        };
-        if file.write_all(pixels).is_err() {
-            return;
-        }
-        let Some(layer) = self.layers.get_mut(&surface_id) else {
-            return;
-        };
+        let mut file = tempfile::tempfile().ok()?;
+        file.write_all(pixels).ok()?;
         let pool = self
             .shm
             .create_pool(file.as_fd(), size as i32, &self.qh, ());
@@ -453,6 +719,17 @@ impl State {
             SurfaceId(surface_id),
         );
         pool.destroy();
+        Some(buffer)
+    }
+
+    fn attach_pixels(&mut self, surface_id: u32, width: u32, height: u32, pixels: &[u8]) {
+        let Some(buffer) = self.create_shm_buffer(surface_id, width, height, pixels) else {
+            return;
+        };
+        let Some(layer) = self.layers.get_mut(&surface_id) else {
+            buffer.destroy();
+            return;
+        };
         layer.surface.attach(Some(&buffer), 0, 0);
         layer
             .surface
@@ -461,6 +738,54 @@ impl State {
         layer.buffers.push(buffer);
         layer.shown = true;
     }
+}
+
+fn detach_overlay(layer: &mut WallpaperLayer) {
+    let active = layer.compositor_fade.take().is_some()
+        || layer
+            .overlay
+            .as_ref()
+            .is_some_and(|overlay| !overlay.buffers.is_empty());
+    if active {
+        if let Some(overlay) = layer.overlay.as_mut() {
+            overlay.surface.attach(None, 0, 0);
+            overlay.surface.commit();
+        }
+    }
+}
+
+fn destroy_layer(mut layer: WallpaperLayer) {
+    layer.layer.destroy();
+    layer.surface.destroy();
+    for buffer in layer.buffers.drain(..) {
+        buffer.destroy();
+    }
+    if let Some(mut overlay) = layer.overlay.take() {
+        overlay.modifier.destroy();
+        overlay.layer.destroy();
+        overlay.surface.destroy();
+        for buffer in overlay.buffers.drain(..) {
+            buffer.destroy();
+        }
+    }
+}
+
+fn resolved_transition(kind: WallpaperTransition, new_len: usize) -> WallpaperTransition {
+    if kind == WallpaperTransition::Random {
+        match (new_len >> 8) % 4 {
+            0 => WallpaperTransition::Fade,
+            1 => WallpaperTransition::Left,
+            2 => WallpaperTransition::Right,
+            _ => WallpaperTransition::Top,
+        }
+    } else {
+        kind
+    }
+}
+
+/// Alpha multiplier for a crossfade progress: opaque old at 0, transparent at 1.
+fn fade_multiplier(progress: f32) -> u32 {
+    ((1.0 - progress.clamp(0., 1.)) as f64 * f64::from(u32::MAX)).round() as u32
 }
 
 fn surface_id_output(id: OutputId) -> u32 {
@@ -492,10 +817,7 @@ fn decode_wallpaper(path: &Path, width: u32, height: u32) -> Option<Vec<u8>> {
 }
 
 fn trim_allocator() {
-    #[cfg(target_env = "gnu")]
-    unsafe {
-        libc::malloc_trim(0);
-    }
+    crate::allocator::trim_idle();
 }
 
 fn wallpaper_band(pixels: &[u8], width: u32, height: u32) -> Option<BarBand> {
@@ -546,16 +868,7 @@ fn compose_frame(
 ) -> Vec<u8> {
     let progress = progress.clamp(0., 1.);
     let mut out = old.to_vec();
-    let kind = if kind == WallpaperTransition::Random {
-        match (new.len() >> 8) % 4 {
-            0 => WallpaperTransition::Fade,
-            1 => WallpaperTransition::Left,
-            2 => WallpaperTransition::Right,
-            _ => WallpaperTransition::Top,
-        }
-    } else {
-        kind
-    };
+    let kind = resolved_transition(kind, new.len());
     match kind {
         WallpaperTransition::None => out.copy_from_slice(new),
         WallpaperTransition::Fade => {
@@ -627,6 +940,7 @@ fn run(
     commands: Receiver<Command>,
     band_tx: Sender<BarBand>,
     ready: Arc<AtomicBool>,
+    wake: Option<Arc<OwnedFd>>,
 ) -> Result<()> {
     let connection = Connection::connect_to_env().context("连接 Wayland 失败")?;
     let (globals, mut event_queue) =
@@ -641,10 +955,14 @@ fn run(
     let layer_shell = globals
         .bind::<zwlr_layer_shell_v1::ZwlrLayerShellV1, _, _>(&qh, 1..=4, ())
         .context("缺少 wlr-layer-shell")?;
+    let alpha_modifier = globals
+        .bind::<wp_alpha_modifier_v1::WpAlphaModifierV1, _, _>(&qh, 1..=1, ())
+        .ok();
     let mut state = State {
         compositor,
         shm,
         layer_shell,
+        alpha_modifier,
         qh,
         outputs: HashMap::new(),
         layers: HashMap::new(),
@@ -688,22 +1006,45 @@ fn run(
         let Some(fd) = fd else {
             continue;
         };
-        let mut pollfd = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let result = unsafe { libc::poll(&mut pollfd, 1, 25) };
+        // A running transition needs its 25 ms frame cadence; otherwise the
+        // thread sleeps until Wayland or a wallpaper command wakes it.
+        let animating = state.layers.values().any(|layer| {
+            layer.transition.is_some() || layer.compositor_fade.is_some()
+        });
+        let timeout = if wake.is_some() && !animating { -1 } else { 25 };
+        let mut pollfds = [
+            libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wake.as_ref().map_or(-1, |wake| wake.as_raw_fd()),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let count = if wake.is_some() { 2 } else { 1 };
+        let result = unsafe { libc::poll(pollfds.as_mut_ptr(), count, timeout) };
         if result < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
             break;
         }
-        if pollfd.revents & libc::POLLIN != 0 {
+        if pollfds[0].revents & libc::POLLIN != 0 {
             if let Some(guard) = guard {
                 guard.read().context("读取壁纸 Wayland 事件失败")?;
             }
             event_queue
                 .dispatch_pending(&mut state)
                 .context("分发壁纸 Wayland 事件失败")?;
+        }
+        if count == 2 && pollfds[1].revents & libc::POLLIN != 0 {
+            if let Some(wake) = wake.as_deref() {
+                drain(wake);
+            }
         }
     }
     Ok(())
@@ -741,11 +1082,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                     .collect::<Vec<_>>();
                 for layer in layers {
                     if let Some(surface) = state.layers.remove(&layer) {
-                        surface.layer.destroy();
-                        surface.surface.destroy();
-                        for buffer in surface.buffers {
-                            buffer.destroy();
-                        }
+                        destroy_layer(surface);
                     }
                 }
                 state.outputs.remove(&output);
@@ -800,19 +1137,53 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, SurfaceId> for State {
                 height,
             } => {
                 layer.ack_configure(serial);
+                let is_base = state.layers.contains_key(&id.0);
                 if let Some(surface) = state.layers.get_mut(&id.0) {
                     surface.width = width;
                     surface.height = height;
                     surface.configured = true;
+                } else {
+                    for surface in state.layers.values_mut() {
+                        if let Some(overlay) = surface.overlay.as_mut() {
+                            if overlay.surface_id == id.0 {
+                                overlay.width = width;
+                                overlay.height = height;
+                                overlay.configured = true;
+                                break;
+                            }
+                        }
+                    }
                 }
-                state.redraw(id.0);
+                if is_base {
+                    state.redraw(id.0);
+                }
             }
             zwlr_layer_surface_v1::Event::Closed => {
                 if let Some(surface) = state.layers.remove(&id.0) {
-                    surface.layer.destroy();
-                    surface.surface.destroy();
-                    for buffer in surface.buffers {
-                        buffer.destroy();
+                    destroy_layer(surface);
+                } else {
+                    let mut finished = false;
+                    for surface in state.layers.values_mut() {
+                        if surface
+                            .overlay
+                            .as_ref()
+                            .is_some_and(|overlay| overlay.surface_id == id.0)
+                        {
+                            if let Some(mut overlay) = surface.overlay.take() {
+                                overlay.modifier.destroy();
+                                overlay.layer.destroy();
+                                overlay.surface.destroy();
+                                for buffer in overlay.buffers.drain(..) {
+                                    buffer.destroy();
+                                }
+                            }
+                            surface.compositor_fade = None;
+                            finished = true;
+                            break;
+                        }
+                    }
+                    if finished {
+                        state.update_ready();
                     }
                 }
             }
@@ -834,6 +1205,15 @@ impl Dispatch<wl_buffer::WlBuffer, SurfaceId> for State {
             buffer.destroy();
             if let Some(surface) = state.layers.get_mut(&id.0) {
                 surface.buffers.retain(|candidate| candidate != buffer);
+            } else {
+                for surface in state.layers.values_mut() {
+                    if let Some(overlay) = surface.overlay.as_mut() {
+                        if overlay.surface_id == id.0 {
+                            overlay.buffers.retain(|candidate| candidate != buffer);
+                            break;
+                        }
+                    }
+                }
             }
         }
     }
@@ -845,3 +1225,57 @@ wayland_client::delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 wayland_client::delegate_noop!(State: ignore wl_surface::WlSurface);
 wayland_client::delegate_noop!(State: ignore wl_region::WlRegion);
 wayland_client::delegate_noop!(State: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
+wayland_client::delegate_noop!(State: ignore wp_alpha_modifier_v1::WpAlphaModifierV1);
+wayland_client::delegate_noop!(State: ignore wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fade_multiplier_spans_opaque_to_transparent() {
+        assert_eq!(fade_multiplier(0.), u32::MAX);
+        assert_eq!(fade_multiplier(1.), 0);
+        assert_eq!(fade_multiplier(0.5), u32::MAX / 2 + 1);
+        assert_eq!(fade_multiplier(-1.), u32::MAX);
+        assert_eq!(fade_multiplier(2.), 0);
+    }
+
+    #[test]
+    fn random_transition_resolves_from_the_new_frame_length() {
+        assert_eq!(
+            resolved_transition(WallpaperTransition::Random, 0),
+            WallpaperTransition::Fade
+        );
+        assert_eq!(
+            resolved_transition(WallpaperTransition::Random, 1 << 8),
+            WallpaperTransition::Left
+        );
+        assert_eq!(
+            resolved_transition(WallpaperTransition::Fade, 1 << 10),
+            WallpaperTransition::Fade
+        );
+    }
+
+    #[test]
+    fn a_queued_command_wakes_a_poll_with_no_timeout() {
+        let wake = event_fd().expect("Linux provides eventfd");
+        let read = wake.clone();
+        let waiter = std::thread::spawn(move || {
+            let mut pollfds = [libc::pollfd {
+                fd: read.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            }];
+            // The idle wallpaper loop polls with -1; a wallpaper change must
+            // still wake it through the eventfd.
+            let result = unsafe { libc::poll(pollfds.as_mut_ptr(), 1, 5_000) };
+            assert_eq!(result, 1, "the eventfd wakes the idle poll");
+            drain(&read);
+            pollfds[0].revents & libc::POLLIN != 0
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        ping(Some(&wake));
+        assert!(waiter.join().unwrap());
+    }
+}

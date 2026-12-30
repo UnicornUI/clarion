@@ -2792,8 +2792,8 @@ impl ShellView {
                 self.dock_motion.glass_regions.clear();
                 self.dock_motion.animation_active = false;
             }
-            window.set_glass_region(Some(&[]));
-            window.set_input_region(Some(&[]));
+            self.set_glass_region(window, &[]);
+            self.set_input_region(window, &[]);
             return div().size_full().into_any_element();
         }
         let mut frame = self.dock_frame(host, window, cx);
@@ -3008,8 +3008,8 @@ impl ShellView {
             self.dock_motion.glass_regions = glass.clone();
             self.dock_motion.animation_active = active;
         }
-        window.set_glass_region(Some(&glass));
-        window.set_input_region(Some(&regions));
+        self.set_glass_region(window, &glass);
+        self.set_input_region(window, &regions);
         if active {
             window.request_animation_frame();
         }

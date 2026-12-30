@@ -89,6 +89,7 @@ impl Probe {
             .and_then(|receiver| receiver.try_recv().ok())
         {
             match event {
+                crate::services::Event::System(_) => {}
                 Event::History {
                     entries,
                     paused,
@@ -246,7 +247,14 @@ fn step(steps: &mut Vec<&'static str>, name: &'static str) {
 #[test]
 fn preview_does_not_start_native_services() {
     let (events, receiver) = async_channel::unbounded();
-    let handle = start(events, true);
+    let handle = start(
+        events,
+        super::ServiceOptions {
+            preview: true,
+            environment: std::env::vars().collect(),
+            clock_seconds: false,
+        },
+    );
     let mut count = 0;
     while let Ok(event) = receiver.try_recv() {
         match event {
@@ -275,7 +283,14 @@ fn preview_does_not_start_native_services() {
 fn isolated_native_protocols() -> Result<()> {
     let root = isolated_root()?;
     let (events, receiver) = async_channel::unbounded();
-    let handle = start(events, false);
+    let handle = start(
+        events,
+        super::ServiceOptions {
+            preview: false,
+            environment: std::env::vars().collect(),
+            clock_seconds: false,
+        },
+    );
     let mut probe = Probe {
         receiver: Some(receiver),
         ..Probe::default()

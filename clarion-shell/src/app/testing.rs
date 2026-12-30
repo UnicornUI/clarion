@@ -13,7 +13,14 @@ pub(crate) fn test_host(
     })
     .unwrap();
     let (events, _receiver) = async_channel::unbounded();
-    let service = services::start(events, true);
+    let service = services::start(
+        events,
+        services::ServiceOptions {
+            preview: true,
+            environment: environment.clone(),
+            clock_seconds: false,
+        },
+    );
     let (desktop_actions, _desktop_events) = async_channel::unbounded();
     cx.new(|_| Host {
         prefs: Preferences::default(),
@@ -21,9 +28,8 @@ pub(crate) fn test_host(
         system: Default::default(),
         tiling_mode: clarion_ipc::TilingMode::Scrolling,
         power_profile_pending: None,
-        power_profile_epoch: 0,
         battery_charge_limit: None,
-        battery_charge_epoch: 0,
+        panel_registry: PanelRegistry::with_builtins(),
         catalog: Arc::new(catalog),
         launch_history: Arc::new(Default::default()),
         file_hits: Arc::default(),
@@ -118,6 +124,8 @@ pub(crate) fn test_host(
         dock_edge_hover: false,
         idle_since: Instant::now(),
         last_tick: Instant::now(),
+        scheduler_wake: None,
+        trim_due: None,
     })
 }
 

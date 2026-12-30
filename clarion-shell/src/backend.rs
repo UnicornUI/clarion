@@ -9,7 +9,7 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,28 +24,11 @@ use clarion_ipc::{
 
 use crate::power::PowerProfile;
 use crate::preferences::{Environment, Preferences};
+use crate::shell_commands::{self, CommandKind};
 
 const IPC_TIMEOUT: Duration = Duration::from_millis(900);
-const TOOL_TIMEOUT: Duration = Duration::from_millis(800);
 const LINE_LIMIT: usize = clarion_ipc::socket::MAX_LINE_BYTES;
-const PANEL_COMMANDS: &[&str] = &[
-    "spotlight",
-    "launcher",
-    "close",
-    "spaces",
-    "mission-control",
-    "control-center",
-    "quick-settings",
-    "battery",
-    "notifications",
-    "overview",
-    "clipboard",
-    "screenshot",
-    "preferences",
-    "wallpaper",
-    "reload-icons",
-    "reload",
-];
+const SHELL_REPLY_TIMEOUT: Duration = Duration::from_millis(1200);
 
 #[derive(Clone, Debug, Default)]
 pub struct DesktopSnapshot {
@@ -61,83 +44,9 @@ pub struct DesktopSnapshot {
     pub capabilities: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SystemSnapshot {
-    pub volume: Option<f64>,
-    pub muted: bool,
-    pub brightness: Option<f64>,
-    /// The averaged charge of the machine's system batteries, 0–1.
-    pub battery: Option<f64>,
-    /// What the batteries are doing, before the charge level folds in.
-    pub battery_status: BatteryStatus,
-    /// Full-charge capacity divided by design capacity. Battery wear, not the
-    /// current charge: 50% here means the pack holds half of its original Wh.
-    pub battery_health: Option<f64>,
-    /// Mains present. Inferred from a charging/full battery when the platform
-    /// exposes no AC device of its own.
-    pub ac_online: bool,
-    /// The active platform power profile, when the machine exposes one.
-    pub power_profile: Option<PowerProfile>,
-    /// The profiles this machine advertises, in canonical order.
-    pub power_profiles: Vec<PowerProfile>,
-    pub trash_full: bool,
-    pub clock: String,
-    pub date: String,
-    /// The local calendar day, so the notification center's month grid does
-    /// not have to parse the localized `date` label back into numbers.
-    pub today: Option<chrono::NaiveDate>,
-    /// Machine facts for the About card, collected once at worker start.
-    pub facts: crate::system_info::SystemFacts,
-    /// The active MPRIS player's metadata, when one is running.
-    pub media: Option<Box<MediaSnapshot>>,
-    /// The active network/Bluetooth connection, refreshed with the hardware
-    /// poll.
-    pub network: Box<NetworkSnapshot>,
-}
-
-/// The two connectivity rows at the top of the Control Center.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NetworkSnapshot {
-    /// SSID of the active Wi-Fi, or the connection name of an active wired
-    /// link. `None` means nothing is connected.
-    pub network: Option<String>,
-    pub wireless: bool,
-    /// The connected Bluetooth device's name, "已开启" when the adapter is on
-    /// without a device, or `None` when Bluetooth is off/unavailable.
-    pub bluetooth: Option<String>,
-}
-
-/// What the Control Center's media card shows. `playerctl` is the bridge; the
-/// shell never speaks MPRIS itself, matching the other tool-backed rows.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MediaSnapshot {
-    pub title: String,
-    pub artist: String,
-    pub playing: bool,
-    /// Elapsed time and track length in seconds, when the player reports them.
-    pub position: Option<f64>,
-    pub length: Option<f64>,
-    /// Cover art re-encoded to a small PNG, ready for GPUI's image cache.
-    pub art_png: Option<Vec<u8>>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MediaControl {
-    PlayPause,
-    Next,
-    Previous,
-}
-
-/// The kernel's `POWER_SUPPLY_STATUS`, reduced to the values the UI uses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum BatteryStatus {
-    #[default]
-    Unknown,
-    Charging,
-    Discharging,
-    NotCharging,
-    Full,
-}
+pub use crate::services::system::state::{
+    BatteryStatus, MediaControl, SystemSnapshot,
+};
 
 /// One pass over `/sys/class/power_supply`, kept separate from the snapshot so
 /// the bar, the popup and the tests read the same aggregation.
@@ -153,35 +62,29 @@ pub struct BatterySnapshot {
     pub charge_limit: Option<f64>,
 }
 
+pub struct CommandReply {
+    sender: mpsc::SyncSender<serde_json::Value>,
+}
+
+impl std::fmt::Debug for CommandReply {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("CommandReply").finish_non_exhaustive()
+    }
+}
+
+impl CommandReply {
+    fn new(sender: mpsc::SyncSender<serde_json::Value>) -> Self {
+        Self { sender }
+    }
+
+    pub(crate) fn send(self, value: serde_json::Value) {
+        let _ = self.sender.send(value);
+    }
+}
+
 #[derive(Debug)]
 pub enum Event {
     Desktop(DesktopSnapshot),
-    System(SystemSnapshot),
-    /// Machine facts are collected on demand instead of delaying startup.
-    SystemFacts(crate::system_info::SystemFacts),
-    /// The machine's power profile, kept out of the one-second `System`
-    /// heartbeat so a cached snapshot can never undo a fresh switch.
-    PowerProfile {
-        profile: Option<PowerProfile>,
-        profiles: Vec<PowerProfile>,
-        /// True for the read-back that immediately follows a user request;
-        /// false for the ordinary three-second poll.
-        settled: bool,
-        /// Monotonic stamp shared by both workers. A poll that started before
-        /// a switch finishes carries an older stamp and must not paint the old
-        /// mode back after the settled read-back.
-        epoch: u64,
-    },
-    /// The battery's charge ceiling, owned by its own event for the same
-    /// reason as the power profile: the one-second heartbeat may carry a
-    /// sample taken before a slider write finished.
-    BatteryChargeLimit {
-        /// 0–1, or `None` when the platform has no writable threshold.
-        limit: Option<f64>,
-        /// Unique sample stamp. Every poll and every read-back takes a fresh
-        /// one, so an older sample can never overwrite a newer value.
-        epoch: u64,
-    },
     Catalog(AppCatalog),
     Preferences(Preferences),
     /// A partial update from the standalone settings application. The UI
@@ -190,6 +93,11 @@ pub enum Event {
     Command(String),
     /// Apply one wallpaper selected from the settings app's history.
     SetWallpaper(PathBuf),
+    /// One system query or action that needs the UI state or service handle.
+    ShellCommand {
+        command: crate::shell_commands::ParsedCommand,
+        reply: CommandReply,
+    },
     Screenshot {
         path: Option<String>,
         is_preview: bool,
@@ -220,8 +128,6 @@ pub enum Command {
     OpenPath(PathBuf),
     /// Move one path to the desktop trash.
     Trash(PathBuf),
-    /// Empty the user's trash (`gio trash --empty`).
-    EmptyTrash,
     /// Show one local file in the desktop's quick previewer (GNOME Sushi, the
     /// previewer Nautilus itself opens on space).
     PreviewFile(PathBuf),
@@ -230,21 +136,7 @@ pub enum Command {
     OpenSettings,
     /// Open the settings application directly on one pane (`dock`, `appearance`, ...).
     OpenSettingsPane(String),
-    SetVolume(f64),
-    SetMuted(bool),
-    /// Drive the active MPRIS player through `playerctl`.
-    Media(MediaControl),
-    SetOutputBrightness {
-        output: String,
-        value: f64,
-    },
-    /// Switch the machine's ACPI/daemon power profile.
-    SetPowerProfile(PowerProfile),
-    /// Write the battery's charge ceiling, in percent (0–100).
-    SetBatteryChargeLimit(u8),
     RefreshCatalog,
-    /// Collect the About card's machine facts on first use.
-    RefreshSystemFacts,
     SavePreferences(Preferences),
     /// Count one successful application launch in the palette history.
     RecordLaunch(String),
@@ -309,28 +201,25 @@ impl Backend {
             None
         };
         let (commands, incoming) = mpsc::sync_channel(64);
-        let power_epoch = Arc::new(AtomicU64::new(0));
-        let charge_epoch = Arc::new(AtomicU64::new(0));
         {
             let options = options.clone();
             let events = events.clone();
             let alive = alive.clone();
-            let power_epoch = power_epoch.clone();
-            let charge_epoch = charge_epoch.clone();
             thread::Builder::new()
                 .name("clarion-shell-commands".into())
                 .spawn(move || {
-                    match Preferences::load(&options.environment, options.preview) {
-                        Ok(preferences) => emit(&events, Event::Preferences(preferences), &alive),
+                    let preferences = match Preferences::load(&options.environment, options.preview) {
+                        Ok(preferences) => preferences,
                         Err(error) => {
                             emit(
                                 &events,
                                 Event::Error(format!("读取桌面偏好设置失败：{error:#}")),
                                 &alive,
                             );
-                            emit(&events, Event::Preferences(Preferences::default()), &alive);
+                            Preferences::default()
                         }
-                    }
+                    };
+                    emit(&events, Event::Preferences(preferences), &alive);
                     load_catalog(&options.environment, &events, &alive);
                     while alive.load(Ordering::Relaxed) {
                         let command = match incoming.recv_timeout(Duration::from_millis(100)) {
@@ -343,8 +232,6 @@ impl Backend {
                             &options,
                             &events,
                             &alive,
-                            &power_epoch,
-                            &charge_epoch,
                         ) {
                             emit(
                                 &events,
@@ -362,15 +249,6 @@ impl Backend {
             thread::Builder::new()
                 .name("clarion-shell-desktop".into())
                 .spawn(move || desktop_worker(options, events, alive))?;
-        }
-        {
-            let events = events.clone();
-            let alive = alive.clone();
-            let power_epoch = power_epoch.clone();
-            let charge_epoch = charge_epoch.clone();
-            thread::Builder::new()
-                .name("clarion-shell-system".into())
-                .spawn(move || system_worker(options, events, alive, power_epoch, charge_epoch))?;
         }
         Ok((
             Self {
@@ -395,6 +273,10 @@ impl Drop for Backend {
         self.alive.store(false, Ordering::Relaxed);
     }
 }
+
+/// Idle poll interval for the command socket. Connections wake it at once;
+/// the timeout only lets a shutting-down shell notice `alive`.
+const COMMAND_POLL_MS: libc::c_int = 1000;
 
 fn emit(events: &Sender<Event>, mut event: Event, alive: &AtomicBool) {
     while alive.load(Ordering::Relaxed) {
@@ -538,6 +420,25 @@ fn read_line(stream: &mut UnixStream, limit: usize, deadline: Instant) -> Result
         bytes.extend_from_slice(&buffer[..count]);
     }
     bail!("IPC reply timed out")
+}
+
+/// Writes one JSON line reply; diagnostics are read-only and need no UI
+/// round trip, so the command thread answers them itself.
+fn write_json_line(stream: &mut UnixStream, value: serde_json::Value) {
+    let mut text = serde_json::to_vec(&value)
+        .unwrap_or_else(|_| br#"{"error":"report unavailable"}"#.to_vec());
+    text.push(b'\n');
+    let _ = stream.write_all(&text);
+}
+
+/// The report a diagnostics command asks for; `None` for panel commands.
+fn diagnostic_report(command: &str) -> Option<serde_json::Value> {
+    match command {
+        "frames" | "diagnostics frames" => Some(crate::diagnostics::frames_report()),
+        "views" | "diagnostics views" => Some(crate::diagnostics::views_report()),
+        "memory" | "diagnostics memory" => Some(crate::diagnostics::memory_report()),
+        _ => None,
+    }
 }
 
 fn send_request(stream: &mut UnixStream, request: &Request) -> Result<Response> {
@@ -727,13 +628,11 @@ fn perform(
     options: &Options,
     events: &Sender<Event>,
     alive: &AtomicBool,
-    power_epoch: &AtomicU64,
-    charge_epoch: &AtomicU64,
 ) -> Result<()> {
     if options.preview
         && !matches!(
             command,
-            Command::RefreshCatalog | Command::RefreshSystemFacts | Command::SavePreferences(_)
+            Command::RefreshCatalog | Command::SavePreferences(_)
         )
     {
         bail!("预览模式不执行桌面操作");
@@ -838,26 +737,6 @@ fn perform(
                 Duration::from_secs(4),
             )?;
         }
-        Command::EmptyTrash => {
-            // Emptying walks the whole trash and can take a while on a large
-            // one, so it runs off the command thread; the one-second system
-            // heartbeat repaints the Dock once the trash actually empties.
-            let environment = options.environment.clone();
-            let events = events.clone();
-            let _ = thread::Builder::new()
-                .name("clarion-empty-trash".into())
-                .spawn(move || {
-                    if let Err(error) = run_tool(
-                        "gio",
-                        &["trash", "--empty"],
-                        &environment,
-                        Duration::from_secs(120),
-                    ) {
-                        let _ = events
-                            .send_blocking(Event::Error(format!("清空废纸篓失败：{error:#}")));
-                    }
-                });
-        }
         Command::PreviewFile(path) => {
             anyhow::ensure!(
                 path.is_absolute() && !path.as_os_str().as_bytes().contains(&0),
@@ -913,113 +792,7 @@ fn perform(
                 }),
             )?;
         }
-        Command::SetVolume(value) => {
-            anyhow::ensure!(
-                value.is_finite() && (0. ..=1.).contains(&value),
-                "Invalid volume"
-            );
-            run_tool(
-                "wpctl",
-                &["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{value:.4}")],
-                &options.environment,
-                TOOL_TIMEOUT,
-            )?;
-        }
-        Command::SetMuted(muted) => {
-            run_tool(
-                "wpctl",
-                &[
-                    "set-mute",
-                    "@DEFAULT_AUDIO_SINK@",
-                    if muted { "1" } else { "0" },
-                ],
-                &options.environment,
-                TOOL_TIMEOUT,
-            )?;
-        }
-        Command::Media(control) => {
-            let command = match control {
-                MediaControl::PlayPause => "play-pause",
-                MediaControl::Next => "next",
-                MediaControl::Previous => "previous",
-            };
-            run_tool("playerctl", &[command], &options.environment, TOOL_TIMEOUT)?;
-        }
-        Command::SetOutputBrightness { output, value } => {
-            anyhow::ensure!(
-                value.is_finite() && (0. ..=1.).contains(&value) && output.len() <= 1024,
-                "Invalid output brightness"
-            );
-            let Response::Outputs(outputs) = request(&options.environment, Request::Outputs)?
-            else {
-                bail!("Cannot read display brightness");
-            };
-            let target = outputs
-                .get(&output)
-                .filter(|output| output.logical.is_some())
-                .context("Display is disconnected")?;
-            if target.hdr_active {
-                request(
-                    &options.environment,
-                    Request::Output {
-                        output,
-                        action: clarion_ipc::OutputAction::HdrBrightness {
-                            percent: (value * 100.).max(1.),
-                        },
-                    },
-                )?;
-            } else {
-                run_tool(
-                    "brightnessctl",
-                    &["--class=backlight", "set", &format!("{:.2}%", value * 100.)],
-                    &options.environment,
-                    TOOL_TIMEOUT,
-                )?;
-            }
-        }
-        Command::SetPowerProfile(profile) => {
-            let result = set_power_profile(profile, &options.environment);
-            // Everything polled before the switch is now stale. Bump the
-            // shared stamp, then read the platform back so the popup learns
-            // whether the switch actually took effect, even when the tool
-            // exits successfully but the daemon keeps the old profile.
-            let epoch = power_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            let (profile, profiles) =
-                power_profile_snapshot(Path::new("/sys/firmware/acpi"), &options.environment);
-            emit(
-                events,
-                Event::PowerProfile {
-                    profile,
-                    profiles,
-                    settled: true,
-                    epoch,
-                },
-                alive,
-            );
-            result?;
-        }
-        Command::SetBatteryChargeLimit(limit) => {
-            let result =
-                set_battery_charge_limit(Path::new("/sys/class/power_supply"), limit.min(100));
-            // Stamp the read-back after the write finished: a poll that began
-            // before this point carries an older stamp and cannot paint the
-            // old ceiling back over it.
-            let epoch = charge_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            let limit = battery_snapshot(Path::new("/sys/class/power_supply")).charge_limit;
-            emit(events, Event::BatteryChargeLimit { limit, epoch }, alive);
-            result?;
-        }
         Command::RefreshCatalog => load_catalog(&options.environment, events, alive),
-        Command::RefreshSystemFacts => {
-            let environment = options.environment.clone();
-            let events = events.clone();
-            let _ = std::thread::Builder::new()
-                .name("clarion-system-facts".into())
-                .spawn(move || {
-                    let facts = collect_system_facts(&environment);
-                    let _ = events.send_blocking(Event::SystemFacts(facts));
-                });
-        }
         Command::SavePreferences(preferences) => {
             preferences.save(&options.environment, options.preview)?;
             emit(events, Event::Preferences(preferences), alive);
@@ -1037,38 +810,12 @@ fn perform(
 /// unprivileged path every distribution ships. Kernels that expose the ACPI
 /// attribute directly are the fallback, which may require a writable profile
 /// (a udev rule or root-owned shell).
-fn set_power_profile(profile: PowerProfile, environment: &Environment) -> Result<()> {
-    if run_tool(
-        "powerprofilesctl",
-        &["set", profile.id()],
-        environment,
-        Duration::from_secs(3),
-    )
-    .is_ok()
-    {
-        return Ok(());
-    }
+pub(crate) fn set_power_profile(profile: PowerProfile) -> Result<()> {
     fs::write(
         Path::new("/sys/firmware/acpi/platform_profile"),
         profile.sysfs_name(),
     )
     .with_context(|| format!("无法切换到{}电源模式", profile.label()))
-}
-
-/// Read the ACPI platform profile, falling back to power-profiles-daemon.
-/// `powerprofilesctl list` carries both the active star and the available
-/// names, so one process call answers the whole question.
-fn power_profile_snapshot(
-    root: &Path,
-    environment: &Environment,
-) -> (Option<PowerProfile>, Vec<PowerProfile>) {
-    if let Some(snapshot) = crate::power::sysfs_snapshot(root) {
-        return snapshot;
-    }
-    match run_tool("powerprofilesctl", &["list"], environment, TOOL_TIMEOUT) {
-        Ok(text) => crate::power::parse_powerprofilesctl_list(&text),
-        Err(_) => (None, Vec::new()),
-    }
 }
 
 /// Run one of the session's power actions. `loginctl`/`systemctl` return once
@@ -1254,7 +1001,7 @@ fn desktop_file_in(applications: &Path, id: &str) -> Option<PathBuf> {
     clarion_app_catalog::entry::find(&id, &[applications.to_path_buf()])
 }
 
-fn run_tool(
+pub(crate) fn run_tool(
     program: &str,
     args: &[&str],
     environment: &Environment,
@@ -1332,7 +1079,7 @@ fn run_tool(
     }
 }
 
-fn collect_system_facts(environment: &Environment) -> crate::system_info::SystemFacts {
+pub(crate) fn collect_system_facts(environment: &Environment) -> crate::system_info::SystemFacts {
     let mut facts = crate::system_info::SystemFacts::collect(environment);
     // NVIDIA names the card in procfs, so hybrid laptops avoid launching a
     // tool at all. Other drivers get their marketing name from `lspci -mm`;
@@ -1350,307 +1097,41 @@ fn collect_system_facts(environment: &Environment) -> crate::system_info::System
     facts
 }
 
-fn system_worker(
-    options: Options,
-    events: Sender<Event>,
-    alive: Arc<AtomicBool>,
-    power_epoch: Arc<AtomicU64>,
-    charge_epoch: Arc<AtomicU64>,
-) {
-    let mut hardware = SystemSnapshot::default();
-    let mut media_art_cache: Option<(String, Option<Vec<u8>>)> = None;
-    let mut hardware_due = Instant::now();
-    while alive.load(Ordering::Relaxed) {
-        if !options.preview && Instant::now() >= hardware_due {
-            // Stamp the poll before it reads anything. A switch that finishes
-            // while this pass is running bumps the epoch past it.
-            let poll_epoch = power_epoch.load(Ordering::SeqCst);
-            // The charge-limit poll takes a fresh stamp: a write's read-back
-            // that completes later owns a newer one and wins.
-            let poll_charge_epoch = charge_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-            hardware.volume = None;
-            hardware.muted = false;
-            hardware.brightness = None;
-            if let Ok(value) = run_tool(
-                "wpctl",
-                &["get-volume", "@DEFAULT_AUDIO_SINK@"],
-                &options.environment,
-                TOOL_TIMEOUT,
-            ) {
-                hardware.volume = parse_volume(&value);
-                hardware.muted = value.contains("[MUTED]");
-            }
-            if let Ok(value) = run_tool(
-                "brightnessctl",
-                &["--class=backlight", "--machine-readable", "info"],
-                &options.environment,
-                TOOL_TIMEOUT,
-            ) {
-                hardware.brightness = value
-                    .split(',')
-                    .find_map(|item| {
-                        item.trim()
-                            .strip_suffix('%')
-                            .and_then(|number| number.parse::<f64>().ok())
-                    })
-                    .map(|value| (value / 100.).clamp(0., 1.));
-            }
-            let battery = battery_snapshot(Path::new("/sys/class/power_supply"));
-            hardware.battery = battery.percent;
-            hardware.battery_status = battery.status;
-            hardware.battery_health = battery.health;
-            hardware.ac_online = battery.ac_online;
-            let (profile, profiles) =
-                power_profile_snapshot(Path::new("/sys/firmware/acpi"), &options.environment);
-            hardware.power_profile = profile;
-            hardware.power_profiles = profiles.clone();
-            emit(
-                &events,
-                Event::PowerProfile {
-                    profile,
-                    profiles,
-                    settled: false,
-                    epoch: poll_epoch,
-                },
-                &alive,
-            );
-            // The charge ceiling has its own event so the one-second heartbeat
-            // can never overwrite a slider read-back with a stale sample.
-            emit(
-                &events,
-                Event::BatteryChargeLimit {
-                    limit: battery.charge_limit,
-                    epoch: poll_charge_epoch,
-                },
-                &alive,
-            );
-            let data = options
-                .environment
-                .get("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .or_else(|| {
-                    options
-                        .environment
-                        .get("HOME")
-                        .map(|home| PathBuf::from(home).join(".local/share"))
-                });
-            hardware.trash_full = data
-                .and_then(|data| fs::read_dir(data.join("Trash/files")).ok())
-                .is_some_and(|mut files| files.next().is_some());
-            hardware.media =
-                media_snapshot(&options.environment, &mut media_art_cache).map(Box::new);
-            *hardware.network = network_snapshot(&options.environment);
-            hardware_due = Instant::now() + Duration::from_secs(3);
-        }
-        let now = chrono::Local::now();
-        hardware.clock = now.format("%H:%M:%S").to_string();
-        let weekday = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-            [chrono::Datelike::weekday(&now).num_days_from_monday() as usize];
-        hardware.date = format!("{} {weekday}", now.format("%m月%d日"));
-        hardware.today = Some(now.date_naive());
-        emit(&events, Event::System(hardware.clone()), &alive);
-        wait_alive(&alive, Duration::from_secs(1));
-    }
-}
-
-/// Read the active MPRIS player through `playerctl`. No player exits non-zero,
-/// which reads as "nothing to show"; the card then keeps its idle state.
-fn media_snapshot(
+/// Sets one output's brightness. Returns `true` when the compositor handled
+/// it (HDR), `false` when the output uses the panel backlight.
+pub(crate) fn set_output_brightness(
     environment: &Environment,
-    art_cache: &mut Option<(String, Option<Vec<u8>>)>,
-) -> Option<MediaSnapshot> {
-    let output = run_tool(
-        "playerctl",
-        &[
-            "metadata",
-            "--format",
-            "{{status}}\u{1f}{{title}}\u{1f}{{artist}}\u{1f}{{mpris:artUrl}}\u{1f}{{position}}\u{1f}{{mpris:length}}",
-        ],
-        environment,
-        TOOL_TIMEOUT,
-    )
-    .ok()?;
-    let mut fields = output.trim_end().split('\u{1f}');
-    let status = fields.next()?.trim();
-    if status.is_empty() || status == "Stopped" {
-        return None;
-    }
-    let title = fields.next().unwrap_or_default().trim().to_owned();
-    let artist = fields.next().unwrap_or_default().trim().to_owned();
-    let art_url = fields.next().unwrap_or_default().trim();
-    let position = fields
-        .next()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(|micros| micros as f64 / 1_000_000.);
-    let length = fields
-        .next()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(|micros| micros as f64 / 1_000_000.);
-    let art_png = if art_url.is_empty() {
-        None
-    } else if let Some((cached_url, cached)) = art_cache.as_ref() {
-        if cached_url == art_url {
-            cached.clone()
-        } else {
-            let decoded = media_art(art_url, environment);
-            *art_cache = Some((art_url.to_owned(), decoded.clone()));
-            decoded
-        }
-    } else {
-        let decoded = media_art(art_url, environment);
-        *art_cache = Some((art_url.to_owned(), decoded.clone()));
-        decoded
+    output: &str,
+    value: f64,
+) -> Result<bool> {
+    anyhow::ensure!(
+        value.is_finite() && (0. ..=1.).contains(&value) && output.len() <= 1024,
+        "Invalid output brightness"
+    );
+    let Response::Outputs(outputs) = request(environment, Request::Outputs)? else {
+        bail!("Cannot read display brightness");
     };
-    Some(MediaSnapshot {
-        title,
-        artist,
-        playing: status == "Playing",
-        position,
-        length,
-        art_png,
-    })
-}
-
-/// Turn an MPRIS `mpris:artUrl` into a small PNG. Local files are read
-/// directly; http(s) covers are fetched with curl into a bounded temp file.
-fn media_art(url: &str, environment: &Environment) -> Option<Vec<u8>> {
-    let bytes = if url.starts_with("http://") || url.starts_with("https://") {
-        fetch_remote_art(url, environment)?
+    let target = outputs
+        .get(output)
+        .filter(|output| output.logical.is_some())
+        .context("Display is disconnected")?;
+    if target.hdr_active {
+        request(
+            environment,
+            Request::Output {
+                output: output.to_owned(),
+                action: clarion_ipc::OutputAction::HdrBrightness {
+                    percent: (value * 100.).max(1.),
+                },
+            },
+        )?;
+        Ok(true)
     } else {
-        let path = if let Some(rest) = url.strip_prefix("file://") {
-            let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-            PathBuf::from(percent_decode(rest))
-        } else if url.starts_with('/') {
-            PathBuf::from(url)
-        } else {
-            return None;
-        };
-        if fs::metadata(&path).ok()?.len() > 8 * 1024 * 1024 {
-            return None;
-        }
-        fs::read(&path).ok()?
-    };
-    let image = image::load_from_memory(&bytes).ok()?;
-    let thumbnail = image.thumbnail(256, 256);
-    let mut png = Vec::new();
-    thumbnail
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .ok()?;
-    Some(png)
-}
-
-fn fetch_remote_art(url: &str, environment: &Environment) -> Option<Vec<u8>> {
-    let path = std::env::temp_dir().join(format!("clarion-media-art-{}.img", std::process::id()));
-    let status = ProcessCommand::new("curl")
-        .args(["-sL", "--max-time", "3", "--max-filesize", "8388608", "-o"])
-        .arg(&path)
-        .arg("--")
-        .arg(url)
-        .env_clear()
-        .envs(environment)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()?;
-    if !status.success() {
-        let _ = fs::remove_file(&path);
-        return None;
+        Ok(false)
     }
-    let bytes = fs::read(&path).ok();
-    let _ = fs::remove_file(&path);
-    bytes
 }
 
-fn percent_decode(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
-            if let Some(byte) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-                out.push(byte);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// Read the active network and Bluetooth state through the usual desktop
-/// tools; a missing service simply leaves the row quiet.
-fn network_snapshot(environment: &Environment) -> NetworkSnapshot {
-    let mut snapshot = NetworkSnapshot::default();
-    // Read the active device connections rather than the Wi-Fi scan list: the
-    // scan reorders as access points appear, which made the pill flip between
-    // equally valid names. The connection name of the connected Wi-Fi is its
-    // current SSID; a wired link falls back to its profile name.
-    if let Ok(text) = run_tool(
-        "nmcli",
-        &["-t", "-f", "TYPE,STATE,CONNECTION", "device"],
-        environment,
-        TOOL_TIMEOUT,
-    ) {
-        let mut wireless = None;
-        let mut wired = None;
-        for line in text.lines() {
-            let mut parts = line.splitn(3, ':');
-            let kind = parts.next().unwrap_or_default();
-            let state = parts.next().unwrap_or_default();
-            let name = parts.next().unwrap_or_default().trim();
-            if state != "connected" || name.is_empty() {
-                continue;
-            }
-            match kind {
-                "wifi" => wireless = Some(name.replace("\\:", ":")),
-                "ethernet" => wired = Some(name.to_owned()),
-                _ => {}
-            }
-        }
-        snapshot.wireless = wireless.is_some();
-        snapshot.network = wireless.or(wired);
-    }
-    if let Ok(text) = run_tool(
-        "bluetoothctl",
-        &["devices", "Connected"],
-        environment,
-        TOOL_TIMEOUT,
-    ) {
-        snapshot.bluetooth = text.lines().find_map(|line| {
-            let mut parts = line.splitn(3, ' ');
-            parts.next()?; // "Device"
-            parts.next()?; // MAC address
-            let name = parts.next()?.trim();
-            (!name.is_empty()).then(|| name.to_owned())
-        });
-        if snapshot.bluetooth.is_none() {
-            if let Ok(text) = run_tool("bluetoothctl", &["show"], environment, TOOL_TIMEOUT) {
-                snapshot.bluetooth = text.lines().find_map(|line| {
-                    let powered = line.strip_prefix("Powered:")?.trim();
-                    (powered == "yes").then(|| "已开启".to_owned())
-                });
-            }
-        }
-    }
-    snapshot
-}
-
-fn parse_volume(value: &str) -> Option<f64> {
-    value
-        .strip_prefix("Volume:")?
-        .split_whitespace()
-        .next()?
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v >= 0.)
-        .map(|v| v.clamp(0., 1.))
-}
-
-fn battery_snapshot(root: &Path) -> BatterySnapshot {
+pub(crate) fn battery_snapshot(root: &Path) -> BatterySnapshot {
     let Ok(entries) = fs::read_dir(root) else {
         return BatterySnapshot::default();
     };
@@ -1782,7 +1263,7 @@ fn battery_charge_limit(dir: &Path) -> Option<f64> {
 /// Write the end threshold to the first battery that exposes a writable
 /// attribute. The caller re-reads the value afterwards so the popup shows what
 /// the firmware actually kept.
-fn set_battery_charge_limit(root: &Path, limit: u8) -> Result<()> {
+pub(crate) fn set_battery_charge_limit(root: &Path, limit: u8) -> Result<()> {
     let Ok(entries) = fs::read_dir(root) else {
         bail!("当前系统不支持电池充电阈值调节");
     };
@@ -1824,10 +1305,14 @@ fn set_battery_charge_limit(root: &Path, limit: u8) -> Result<()> {
     }
 }
 
+/// Sleeps for `duration` unless the shell is already shutting down.
+///
+/// Workers are detached and the process exits without joining them, so one
+/// sleep is enough. The previous 25 ms poll woke both background threads 40
+/// times a second forever just to read the flag.
 fn wait_alive(alive: &AtomicBool, duration: Duration) {
-    let end = Instant::now() + duration;
-    while alive.load(Ordering::Relaxed) && Instant::now() < end {
-        thread::sleep(Duration::from_millis(25));
+    if alive.load(Ordering::Relaxed) {
+        thread::sleep(duration);
     }
 }
 
@@ -1907,7 +1392,25 @@ impl CommandServer {
         thread::Builder::new()
             .name("clarion-shell-panel-commands".into())
             .spawn(move || {
+                // Wake on an incoming connection instead of polling `accept`
+                // every 20 ms; the timeout only exists to notice shutdown.
+                let mut pollfd = libc::pollfd {
+                    fd: listener.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
                 while alive.load(Ordering::Relaxed) {
+                    let ready = unsafe { libc::poll(&mut pollfd, 1, COMMAND_POLL_MS) };
+                    if ready < 0 {
+                        let error = std::io::Error::last_os_error();
+                        if error.kind() == std::io::ErrorKind::Interrupted {
+                            continue;
+                        }
+                        break;
+                    }
+                    if ready == 0 {
+                        continue;
+                    }
                     match listener.accept() {
                         Ok((mut stream, _)) => {
                             let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
@@ -1970,11 +1473,69 @@ impl CommandServer {
                                                 let _ = stream.write_all(b"invalid-wallpaper\n");
                                             }
                                         }
-                                    } else if PANEL_COMMANDS.contains(&command) {
-                                        emit(&events, Event::Command(command.into()), &alive);
-                                        let _ = stream.write_all(b"ok\n");
                                     } else {
-                                        let _ = stream.write_all(b"invalid-command\n");
+                                        match shell_commands::parse_command(command) {
+                                            Ok(parsed) => match parsed.kind {
+                                                CommandKind::Catalog => write_json_line(
+                                                    &mut stream,
+                                                    shell_commands::catalog(),
+                                                ),
+                                                CommandKind::Diagnostic => {
+                                                    if let Some(report) =
+                                                        diagnostic_report(parsed.name)
+                                                    {
+                                                        write_json_line(&mut stream, report);
+                                                    } else {
+                                                        write_json_line(
+                                                            &mut stream,
+                                                            shell_commands::api_error(
+                                                                "report-unavailable",
+                                                                "诊断报告不可用",
+                                                            ),
+                                                        );
+                                                    }
+                                                }
+                                                CommandKind::Panel => {
+                                                    emit(
+                                                        &events,
+                                                        Event::Command(parsed.name.into()),
+                                                        &alive,
+                                                    );
+                                                    let _ = stream.write_all(b"ok\n");
+                                                }
+                                                CommandKind::Query | CommandKind::Action => {
+                                                    let (reply, received) = mpsc::sync_channel(1);
+                                                    emit(
+                                                        &events,
+                                                        Event::ShellCommand {
+                                                            command: parsed,
+                                                            reply: CommandReply::new(reply),
+                                                        },
+                                                        &alive,
+                                                    );
+                                                    match received
+                                                        .recv_timeout(SHELL_REPLY_TIMEOUT)
+                                                    {
+                                                        Ok(value) => {
+                                                            write_json_line(&mut stream, value)
+                                                        }
+                                                        Err(_) => write_json_line(
+                                                            &mut stream,
+                                                            shell_commands::api_error(
+                                                                "ui-timeout",
+                                                                "Shell 界面未及时响应",
+                                                            ),
+                                                        ),
+                                                    }
+                                                }
+                                            },
+                                            Err(error) if error.code == "unknown-command" => {
+                                                let _ = stream.write_all(b"invalid-command\n");
+                                            }
+                                            Err(error) => {
+                                                write_json_line(&mut stream, error.json());
+                                            }
+                                        }
                                     }
                                 }
                                 None => {
@@ -1982,9 +1543,7 @@ impl CommandServer {
                                 }
                             }
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(20))
-                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                         Err(_) => break,
                     }
                 }
@@ -2007,6 +1566,26 @@ impl Drop for CommandServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn diagnostics_commands_are_answered_with_their_report() {
+        assert!(diagnostic_report("frames").unwrap()["total_frames"].is_u64());
+        assert!(diagnostic_report("diagnostics frames").is_some());
+        assert!(diagnostic_report("views").unwrap()["views"].is_array());
+        assert!(diagnostic_report("diagnostics views").is_some());
+        assert!(diagnostic_report("memory").unwrap()["smaps"].is_object());
+        assert!(diagnostic_report("diagnostics memory").unwrap()["threads"].is_u64());
+        assert!(diagnostic_report("spotlight").is_none());
+    }
+    #[test]
+    fn a_shutting_down_worker_does_not_sleep() {
+        let alive = AtomicBool::new(false);
+        let started = Instant::now();
+        wait_alive(&alive, Duration::from_secs(2));
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "a detached worker must not wait for its next poll when the shell is exiting"
+        );
+    }
     #[test]
     fn battery_snapshot_ignores_peripheral_and_absent_batteries() {
         let directory = tempfile::tempdir().unwrap();
@@ -2350,31 +1929,7 @@ mod tests {
             preview: false,
             command_server: false,
         };
-        let (tx, _) = async_channel::bounded(8);
-        let alive = AtomicBool::new(true);
-        let power_epoch = AtomicU64::new(0);
-        let charge_epoch = AtomicU64::new(0);
-        assert!(perform(
-            Command::SetVolume(f64::NAN),
-            &options,
-            &tx,
-            &alive,
-            &power_epoch,
-            &charge_epoch
-        )
-        .is_err());
-        assert!(perform(
-            Command::SetOutputBrightness {
-                output: "fixture-output".into(),
-                value: 2.
-            },
-            &options,
-            &tx,
-            &alive,
-            &power_epoch,
-            &charge_epoch
-        )
-        .is_err());
+        assert!(set_output_brightness(&options.environment, "fixture-output", 2.).is_err());
         let before = Instant::now();
         assert!(run_tool(
             "/bin/sleep",
@@ -2384,8 +1939,6 @@ mod tests {
         )
         .is_err());
         assert!(before.elapsed() < Duration::from_secs(1));
-        assert_eq!(parse_volume("Volume: 0.42 [MUTED]"), Some(0.42));
-        assert_eq!(parse_volume("Volume: NaN"), None);
     }
     #[test]
     fn command_server_is_private_locked_and_cleans_only_its_own_socket() {
@@ -2420,6 +1973,62 @@ mod tests {
         assert!(!path.exists());
     }
     #[test]
+    fn command_server_round_trips_system_json_through_the_ui_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let env: Environment = [(
+            "XDG_RUNTIME_DIR".into(),
+            dir.path().to_string_lossy().into_owned(),
+        )]
+        .into();
+        let (tx, rx) = async_channel::bounded(8);
+        let alive = Arc::new(AtomicBool::new(true));
+        let server = CommandServer::bind(&env, tx, alive.clone()).unwrap();
+
+        let mut stream = UnixStream::connect(&server.path).unwrap();
+        stream.write_all(b"volume get\n").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            if let Ok(Event::ShellCommand { command, reply }) = rx.try_recv() {
+                assert_eq!(command.id, crate::shell_commands::CommandId::VolumeGet);
+                assert_eq!(command.name, "volume get");
+                reply.send(serde_json::json!({
+                    "ok": true,
+                    "volume": {"available": true, "percent": 42.0, "muted": false}
+                }));
+                let line = read_line(&mut stream, 4096, deadline).unwrap();
+                let reply: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                assert_eq!(reply["ok"], true);
+                assert_eq!(reply["volume"]["percent"], 42.0);
+                break;
+            }
+            assert!(Instant::now() < deadline, "UI request was not emitted");
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(stream);
+
+        let mut stream = UnixStream::connect(&server.path).unwrap();
+        stream.write_all(b"volume set 999\n").unwrap();
+        let line = read_line(&mut stream, 4096, Instant::now() + Duration::from_secs(1)).unwrap();
+        let error: serde_json::Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(error["ok"], false);
+        assert_eq!(error["error"]["code"], "out-of-range");
+        drop(stream);
+
+        let mut stream = UnixStream::connect(&server.path).unwrap();
+        stream.write_all(b"commands\n").unwrap();
+        let line = read_line(&mut stream, 65536, Instant::now() + Duration::from_secs(1)).unwrap();
+        let catalog: serde_json::Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(catalog["protocol"], 1);
+        assert!(catalog["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|command| command["name"] == "volume set"));
+
+        alive.store(false, Ordering::Relaxed);
+        drop(server);
+    }
+    #[test]
     fn preview_never_connects_or_invokes_desktop_commands() {
         let options = Options {
             environment: Environment::new(),
@@ -2428,15 +2037,11 @@ mod tests {
         };
         let (tx, _) = async_channel::bounded(8);
         let alive = AtomicBool::new(true);
-        let power_epoch = AtomicU64::new(0);
-        let charge_epoch = AtomicU64::new(0);
         assert!(perform(
             Command::Action(Action::CloseWindow { id: Some(123) }),
             &options,
             &tx,
             &alive,
-            &power_epoch,
-            &charge_epoch
         )
         .is_err());
         assert!(
@@ -2497,22 +2102,6 @@ mod tests {
             preview_location(&directory.path().join("missing.png"), &environment).is_err(),
             "a preview never opens a path that is not there"
         );
-    }
-
-    #[test]
-    fn media_art_urls_decode_to_png_thumbnails() {
-        assert_eq!(percent_decode("a%20b%2Fc"), "a b/c");
-        let directory = tempfile::tempdir().unwrap();
-        let cover = directory.path().join("cover with space.png");
-        image::RgbaImage::from_pixel(8, 8, image::Rgba([20, 80, 100, 255]))
-            .save(&cover)
-            .unwrap();
-        let url = format!("file://{}", cover.display().to_string().replace(' ', "%20"));
-        let environment = Environment::new();
-        let png = media_art(&url, &environment).expect("a local cover decodes");
-        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
-        assert!(media_art("ftp://example.com/cover.png", &environment).is_none());
-        assert!(media_art("file:///missing/cover.png", &environment).is_none());
     }
 
     #[test]

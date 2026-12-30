@@ -7,6 +7,7 @@ use crate::{
         DockFolderPreference, DockPosition, FolderDisplay, FolderLayout, FolderSort,
         LauncherPresentation, Preferences, WallpaperTransition,
     },
+    panel_registry::{PanelManifest, PanelRegistry},
     services,
     view::{ShellView, SpotlightMenuSnapshot, Surface},
     Options,
@@ -22,10 +23,50 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod commands;
 #[cfg(test)]
 mod dock_folder_tests;
 mod dock_folders;
 pub(crate) mod panels;
+mod scheduler;
+
+/// Surfaces a state change can require repainting. A change updates every
+/// surface's cached snapshot (cheap `Arc` clone) but only notifies the ones
+/// whose pixels actually use the changed data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Dirty(u8);
+
+impl Dirty {
+    pub(crate) const BAR: Self = Self(1 << 0);
+    pub(crate) const DOCK: Self = Self(1 << 1);
+    pub(crate) const DESKTOP: Self = Self(1 << 2);
+    pub(crate) const PANELS: Self = Self(1 << 3);
+    pub(crate) const TOASTS: Self = Self(1 << 4);
+    pub(crate) const OSD: Self = Self(1 << 5);
+    pub(crate) const ALL: Self = Self((1 << 6) - 1);
+
+    pub(crate) fn contains(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    pub(crate) fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    pub(crate) fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+/// The surfaces an action can change. Everything else keeps the full fan-out;
+/// pointer hover in the Dock is the one high-frequency action whose effect is
+/// confined to the Dock.
+fn action_dirty(action: &Action) -> Dirty {
+    match action {
+        Action::DockHover { .. } | Action::DockEdgeHover(_) => Dirty::DOCK,
+        _ => Dirty::ALL,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Panel {
@@ -75,6 +116,31 @@ pub enum Panel {
         path: PathBuf,
         apps: Vec<OpenWithApp>,
     },
+}
+
+impl Panel {
+    /// Stable kebab-case id used by the in-process panel registry.
+    pub(crate) fn manifest_id(&self) -> &'static str {
+        match self {
+            Panel::Apps => "apps",
+            Panel::Spotlight => "spotlight",
+            Panel::Notifications => "notifications",
+            Panel::Controls => "controls",
+            Panel::Battery => "battery",
+            Panel::Preferences => "preferences",
+            Panel::Screenshot => "screenshot",
+            Panel::Tray(_) => "tray",
+            Panel::Dock(_) => "dock",
+            Panel::DockTrash => "dock-trash",
+            Panel::DockFolder { .. } => "dock-folder",
+            Panel::DockFolderMenu { .. } => "dock-folder-menu",
+            Panel::DockOverflow { .. } => "dock-overflow",
+            Panel::System => "system",
+            Panel::About => "about",
+            Panel::Info { .. } => "info",
+            Panel::OpenWith { .. } => "open-with",
+        }
+    }
 }
 
 /// One row of the native "open with" chooser.
@@ -431,6 +497,8 @@ pub struct ViewState {
     pub collapsing_menus: Vec<i32>,
     pub error: Option<String>,
     pub panel: Option<Panel>,
+    /// Manifest of the currently open panel, resolved from the Host registry.
+    pub panel_manifest: Option<PanelManifest>,
     /// The bar's clipboard button opened Spotlight directly on its clipboard
     /// page. Every other launcher entry clears it before opening.
     pub spotlight_clipboard: bool,
@@ -541,14 +609,10 @@ pub struct Host {
     /// The profile the user just picked, kept until the worker reads the
     /// platform back. Stale heartbeat snapshots cannot undo it meanwhile.
     power_profile_pending: Option<PowerProfile>,
-    /// Highest power-profile stamp accepted. Polls that began before a switch
-    /// stay below it, so they cannot repaint the old mode after the read-back.
-    power_profile_epoch: u64,
-    /// The battery's charge ceiling, owned by the dedicated event so the
-    /// heartbeat cannot undo a slider write with a stale sample.
+    /// The battery's charge ceiling, settled by the power actor's read-back.
     battery_charge_limit: Option<f64>,
-    /// Highest charge-limit stamp accepted, same rule as the profile epoch.
-    battery_charge_epoch: u64,
+    /// In-process registry of panel manifests and their runtime enabled flags.
+    panel_registry: PanelRegistry,
     pub catalog: Arc<AppCatalog>,
     pub launch_history: Arc<LaunchHistory>,
     pub file_hits: Arc<Vec<FileHit>>,
@@ -703,6 +767,10 @@ pub struct Host {
     /// suspended (system sleep or a stopped session), so the first tick after
     /// resuming repaints every surface once.
     last_tick: Instant,
+    /// Wakes the deadline loop when state that may change `next_wake` changes.
+    scheduler_wake: Option<async_channel::Sender<()>>,
+    /// One-shot allocator trim deadline after the last host state change.
+    trim_due: Option<Instant>,
 }
 
 pub fn run(options: Options) -> anyhow::Result<()> {
@@ -716,7 +784,14 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         command_server: !preview,
     })?;
     let (service_tx, service_rx) = async_channel::bounded(128);
-    let service = services::start(service_tx, preview);
+    let service = services::start(
+        service_tx,
+        services::ServiceOptions {
+            preview,
+            environment: environment.clone(),
+            clock_seconds: prefs.clock_show_seconds,
+        },
+    );
     let (desktop_actions, desktop_events) = async_channel::bounded(32);
     let auto_hidden = prefs.dock_auto_hide;
     gpui_platform::application()
@@ -743,15 +818,15 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 )
             };
             let launch_history = Arc::new(LaunchHistory::load(&environment));
+            let (scheduler_wake, scheduler_wake_rx) = async_channel::bounded(1);
             let host = cx.new(|_| Host {
                 prefs,
                 desktop: Default::default(),
                 system: Default::default(),
                 tiling_mode: clarion_ipc::TilingMode::Scrolling,
                 power_profile_pending: None,
-                power_profile_epoch: 0,
                 battery_charge_limit: None,
-                battery_charge_epoch: 0,
+                panel_registry: PanelRegistry::with_builtins(),
                 catalog: Arc::new(AppCatalog::default()),
                 launch_history,
                 file_hits: Arc::default(),
@@ -838,6 +913,8 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 dock_edge_hover: false,
                 idle_since: Instant::now(),
                 last_tick: Instant::now(),
+                scheduler_wake: Some(scheduler_wake.clone()),
+                trim_due: None,
             });
             host.update(cx, |host, cx| {
                 host.current_wallpaper = startup_wallpaper.clone();
@@ -882,11 +959,34 @@ pub fn run(options: Options) -> anyhow::Result<()> {
             .detach();
             let retained = host.downgrade();
             cx.spawn(async move |cx| loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(150))
-                    .await;
-                if retained.update(cx, |host, cx| host.tick(cx)).is_err() {
-                    break;
+                let now = Instant::now();
+                let next = match retained.update(cx, |host, cx| {
+                    host.tick_at(now, cx);
+                    host.next_wake(Instant::now())
+                }) {
+                    Ok(next) => next,
+                    Err(_) => break,
+                };
+                let executor = cx.background_executor();
+                match next {
+                    // Sleep until the first periodic deadline, but wake early
+                    // when a state change makes the loop owe other work.
+                    Some(at) => {
+                        let wait = at.saturating_duration_since(Instant::now());
+                        let timer = async move {
+                            executor.timer(wait).await;
+                        };
+                        let wake = async {
+                            let _ = scheduler_wake_rx.recv().await;
+                        };
+                        futures_lite::future::or(timer, wake).await;
+                    }
+                    // Nothing is due: park until Host state changes.
+                    None => {
+                        if scheduler_wake_rx.recv().await.is_err() {
+                            break;
+                        }
+                    }
                 }
             })
             .detach();
@@ -900,6 +1000,16 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                         break;
                     }
                 }
+            })
+            .detach();
+            // GPUI's display cache can lag a compositor scale/bounds change
+            // (for example fractional scaling). Re-run output reconciliation
+            // from the compositor-authoritative logical geometry as soon as
+            // the platform reports a display change, instead of waiting for
+            // the next backend poll.
+            let retained = host.downgrade();
+            cx.observe_displays(move |_event, cx| {
+                let _ = retained.update(cx, |host, cx| host.reconcile_outputs(cx));
             })
             .detach();
             // Event-loop lifetime is owned by this entity, including when output
@@ -991,6 +1101,10 @@ impl Host {
             collapsing_menus: self.collapsing_menus.clone(),
             error: self.error.clone(),
             panel: self.panel.clone(),
+            panel_manifest: self
+                .panel
+                .as_ref()
+                .and_then(|panel| self.panel_manifest(panel)),
             osd: self.osd.clone(),
             spotlight_clipboard: self.spotlight_clipboard,
             panel_output: self.panel_output.clone(),
@@ -1177,7 +1291,10 @@ impl Host {
         // The one-second system heartbeat changes the clock, battery and
         // network, none of which the Dock paints. Only the trash state is
         // Dock-relevant; leave the Dock's frame alone for the rest.
-        let mut dock_dirty = true;
+        let dirty = match &event {
+            backend::Event::Desktop(_) => Dirty::DOCK.union(Dirty::PANELS),
+            _ => Dirty::ALL,
+        };
         match event {
             backend::Event::Desktop(snapshot) => {
                 let old_dock_windows = match &self.panel {
@@ -1240,81 +1357,6 @@ impl Host {
                 self.place_preferences();
                 self.targets();
             }
-            backend::Event::SystemFacts(facts) => {
-                self.system.facts = facts;
-                self.changed(cx);
-            }
-            backend::Event::System(mut snapshot) => {
-                let previous_volume = self.system.volume;
-                let previous_muted = self.system.muted;
-                let previous_brightness = self.system.brightness;
-                let trash_changed = snapshot.trash_full != self.system.trash_full;
-                dock_dirty = trash_changed;
-                if !self.prefs.clock_show_seconds {
-                    snapshot.clock.truncate(5);
-                }
-                // Facts are loaded on demand and the heartbeat carries the
-                // worker's empty default; keep the loaded card alive.
-                if snapshot.facts == crate::system_info::SystemFacts::default()
-                    && self.system.facts != crate::system_info::SystemFacts::default()
-                {
-                    snapshot.facts = self.system.facts.clone();
-                }
-                // Power profiles have their own event. The one-second
-                // heartbeat can carry a snapshot cached before a switch, so it
-                // must never be allowed to paint the old mode back.
-                if !self.system.power_profiles.is_empty() || self.system.power_profile.is_some() {
-                    snapshot.power_profile = self.system.power_profile;
-                    snapshot.power_profiles = self.system.power_profiles.clone();
-                }
-                if snapshot == self.system {
-                    return;
-                }
-                self.system = snapshot;
-                if let (Some(before), Some(current)) = (previous_volume, self.system.volume) {
-                    if (before - current).abs() > 0.0005 || self.system.muted != previous_muted {
-                        self.show_osd(OsdKind::Volume, current, self.system.muted, cx);
-                    }
-                }
-                if let (Some(before), Some(current)) = (previous_brightness, self.system.brightness)
-                {
-                    if (before - current).abs() > 0.0005 {
-                        self.show_osd(OsdKind::Brightness, current, false, cx);
-                    }
-                }
-            }
-            backend::Event::PowerProfile {
-                profile,
-                profiles,
-                settled,
-                epoch,
-            } => {
-                if epoch < self.power_profile_epoch {
-                    // A poll that started before the latest switch finished.
-                    return;
-                }
-                // While a switch is in flight, ignore a poll that still sees
-                // the old profile. The explicit read-back (`settled`) always
-                // wins, including when the switch failed.
-                let waiting = self.power_profile_pending;
-                if settled || waiting.is_none() || waiting == profile {
-                    self.power_profile_epoch = epoch;
-                    self.system.power_profile = profile;
-                    self.system.power_profiles = profiles;
-                    if settled || waiting == profile {
-                        self.power_profile_pending = None;
-                    }
-                }
-            }
-            backend::Event::BatteryChargeLimit { limit, epoch } => {
-                // Polls and write read-backs each take a fresh stamp, so the
-                // newest sample always wins.
-                if epoch <= self.battery_charge_epoch {
-                    return;
-                }
-                self.battery_charge_epoch = epoch;
-                self.battery_charge_limit = limit;
-            }
             backend::Event::Preferences(prefs) => {
                 if !self.local_preferences && self.prefs != prefs {
                     let structural = dock_layout_changed(&self.prefs, &prefs);
@@ -1345,39 +1387,7 @@ impl Host {
                 }
             }
             backend::Event::PreferencesPatch(patch) => {
-                let mut next = self.prefs.clone();
-                if next.apply_patch(&patch).is_ok() && next != self.prefs {
-                    let structural = dock_layout_changed(&self.prefs, &next);
-                    let auto_hide_enabled = next.dock_auto_hide && !self.prefs.dock_auto_hide;
-                    if !next.dock_auto_hide {
-                        self.auto_hidden = false;
-                    } else if auto_hide_enabled {
-                        self.auto_hidden = true;
-                        self.idle_since = Instant::now();
-                    }
-                    if next.reduce_motion != self.prefs.reduce_motion {
-                        self.core(CoreAction::SetReducedMotion {
-                            enabled: next.reduce_motion,
-                            platform: false,
-                            initialize_only: false,
-                        });
-                    }
-                    let presentation = launcher_presentation_changed(&self.prefs, &next);
-                    let wallpaper_dir = self.prefs.wallpaper_dir != next.wallpaper_dir;
-                    self.prefs = next;
-                    if wallpaper_dir {
-                        self.invalidate_wallpaper_scan();
-                    }
-                    self.save(cx);
-                    if structural {
-                        self.rebuild_dock(cx);
-                    }
-                    let reopened = presentation && self.reopen_launcher(cx);
-                    if !structural && !reopened {
-                        self.changed(cx);
-                    }
-                    self.targets();
-                }
+                let _ = self.apply_preferences_patch(&patch, cx);
             }
             backend::Event::Catalog(catalog) => {
                 let catalog = Arc::new(catalog);
@@ -1415,6 +1425,10 @@ impl Host {
                 }
                 _ => {}
             },
+            backend::Event::ShellCommand { command, reply } => {
+                let response = self.shell_command(&command, cx);
+                reply.send(response);
+            }
             backend::Event::SetWallpaper(path) => {
                 self.current_wallpaper = Some(path.clone());
                 self.sync_wallpaper_surface(Some(path.clone()));
@@ -1435,9 +1449,28 @@ impl Host {
             }
             backend::Event::Error(error) => self.show_error(error, cx),
         }
-        self.changed_inner(cx, dock_dirty);
+        self.changed_inner(cx, dirty);
     }
-    fn service_event(&mut self, event: services::Event, cx: &mut Context<Self>) {
+    pub(crate) fn service_event(&mut self, event: services::Event, cx: &mut Context<Self>) {
+        let dirty = match &event {
+            services::Event::Notifications(_) => {
+                Dirty::BAR.union(Dirty::PANELS).union(Dirty::TOASTS)
+            }
+            services::Event::Tray(_) => Dirty::BAR.union(Dirty::PANELS),
+            services::Event::History { .. } => Dirty::PANELS,
+            services::Event::TrayMenu { .. } => Dirty::PANELS,
+            services::Event::AuthRequest(_)
+            | services::Event::AuthPrompt { .. }
+            | services::Event::AuthInfo { .. }
+            | services::Event::AuthError { .. }
+            | services::Event::AuthFailed { .. }
+            | services::Event::AuthClosed { .. }
+            | services::Event::AuthStatus(_) => Dirty::PANELS,
+            services::Event::Error(_) => {
+                Dirty::BAR.union(Dirty::PANELS).union(Dirty::TOASTS)
+            }
+            services::Event::System(_) => Dirty::ALL,
+        };
         match event {
             services::Event::Notifications(items) => {
                 let new = items
@@ -1546,13 +1579,156 @@ impl Host {
                 }
             }
             services::Event::Error(error) => self.show_error(error, cx),
+            services::Event::System(update) => {
+                self.apply_system_update(update, cx);
+                return;
+            }
         }
-        self.changed_inner(cx, false);
+        self.changed_inner(cx, dirty);
     }
+    /// Applies one domain patch from the unified system service.
+    fn apply_system_update(
+        &mut self,
+        update: crate::services::system::SystemUpdate,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::services::system::{apply, SystemUpdate};
+        let previous_volume = self.system.volume;
+        let previous_muted = self.system.muted;
+        let previous_brightness = self.system.brightness;
+        let mut dirty = Dirty::ALL;
+
+        match update {
+            SystemUpdate::Audio(audio) => {
+                apply(&mut self.system, SystemUpdate::Audio(audio));
+                dirty = Dirty::BAR.union(Dirty::PANELS).union(Dirty::OSD);
+                if let (Some(before), Some(current)) = (previous_volume, self.system.volume) {
+                    if (before - current).abs() > 0.0005 || self.system.muted != previous_muted {
+                        self.show_osd(OsdKind::Volume, current, self.system.muted, cx);
+                    }
+                }
+            }
+            SystemUpdate::Backlight(backlight) => {
+                apply(&mut self.system, SystemUpdate::Backlight(backlight));
+                dirty = Dirty::BAR.union(Dirty::PANELS).union(Dirty::OSD);
+                if let (Some(before), Some(current)) =
+                    (previous_brightness, self.system.brightness)
+                {
+                    if (before - current).abs() > 0.0005 {
+                        self.show_osd(OsdKind::Brightness, current, false, cx);
+                    }
+                }
+            }
+            SystemUpdate::Power(power) => {
+                let before = self.system.clone();
+                // A poll that began before a switch must not paint the old
+                // profile back; the settled read-back always wins.
+                let keep_profile = !power.settled
+                    && self.power_profile_pending.is_some()
+                    && self.power_profile_pending != power.profile;
+                apply(
+                    &mut self.system,
+                    SystemUpdate::Power(power.clone()),
+                );
+                if keep_profile {
+                    self.system.power_profile = before.power_profile;
+                    self.system.power_profiles = before.power_profiles.clone();
+                }
+                self.battery_charge_limit = power.charge_limit;
+                if power.settled || self.power_profile_pending == power.profile {
+                    self.power_profile_pending = None;
+                }
+                if before != self.system || power.settled {
+                    dirty = Dirty::BAR.union(Dirty::PANELS);
+                }
+            }
+            SystemUpdate::Network(_) | SystemUpdate::Bluetooth(_) => {
+                apply(&mut self.system, update);
+                dirty = Dirty::BAR.union(Dirty::PANELS);
+            }
+            SystemUpdate::Media(_) => {
+                apply(&mut self.system, update);
+                dirty = Dirty::PANELS;
+            }
+            SystemUpdate::Clock(_) => {
+                apply(&mut self.system, update);
+                if !self.prefs.clock_show_seconds {
+                    self.system.clock.truncate(5);
+                }
+                dirty = Dirty::BAR.union(Dirty::PANELS);
+            }
+            SystemUpdate::Trash(full) => {
+                self.system.trash_full = full;
+                dirty = Dirty::DOCK;
+            }
+            SystemUpdate::Facts(facts) => {
+                self.system.facts = facts;
+                dirty = Dirty::PANELS;
+            }
+        }
+        self.changed_only(dirty, cx);
+    }
+
+    /// Applies one validated preference patch, publishing the side effects
+    /// shared by the settings bridge and the `config set` command.
+    fn apply_preferences_patch(
+        &mut self,
+        patch: &serde_json::Value,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<bool> {
+        let mut next = self.prefs.clone();
+        next.apply_patch(patch)?;
+        if next == self.prefs {
+            return Ok(false);
+        }
+        let structural = dock_layout_changed(&self.prefs, &next);
+        let auto_hide_enabled = next.dock_auto_hide && !self.prefs.dock_auto_hide;
+        if !next.dock_auto_hide {
+            self.auto_hidden = false;
+        } else if auto_hide_enabled {
+            self.auto_hidden = true;
+            self.idle_since = Instant::now();
+        }
+        if next.reduce_motion != self.prefs.reduce_motion {
+            self.core(CoreAction::SetReducedMotion {
+                enabled: next.reduce_motion,
+                platform: false,
+                initialize_only: false,
+            });
+        }
+        let presentation = launcher_presentation_changed(&self.prefs, &next);
+        let wallpaper_dir = self.prefs.wallpaper_dir != next.wallpaper_dir;
+        self.prefs = next;
+        if wallpaper_dir {
+            self.invalidate_wallpaper_scan();
+        }
+        self.save(cx);
+        if structural {
+            self.rebuild_dock(cx);
+        }
+        let reopened = presentation && self.reopen_launcher(cx);
+        if !structural && !reopened {
+            self.changed(cx);
+        }
+        self.targets();
+        Ok(true)
+    }
+
     pub fn changed(&mut self, cx: &mut Context<Self>) {
-        self.changed_inner(cx, true);
+        self.changed_inner(cx, Dirty::ALL);
     }
-    fn changed_inner(&mut self, cx: &mut Context<Self>, notify_dock: bool) {
+    /// Repaints only the surfaces that use the changed data.
+    fn changed_only(&mut self, dirty: Dirty, cx: &mut Context<Self>) {
+        self.changed_inner(cx, dirty);
+    }
+    /// Nudges the deadline loop after state that can change `next_wake`.
+    /// A full channel already carries a wake; dropping the extra is fine.
+    fn wake_scheduler(&self) {
+        if let Some(wake) = &self.scheduler_wake {
+            let _ = wake.try_send(());
+        }
+    }
+    fn changed_inner(&mut self, cx: &mut Context<Self>, dirty: Dirty) {
         if let Some(surface) = &self.wallpaper_surface {
             while let Some(band) = surface.take_band() {
                 self.bar_band = Some(band);
@@ -1565,21 +1741,27 @@ impl Host {
         self.revision = self.revision.wrapping_add(1);
         cx.notify();
         let state = Arc::new(self.snapshot());
+        let needs_metrics = dirty.contains(Dirty::DOCK) || dirty.contains(Dirty::DESKTOP);
         for view in self.outputs.values() {
-            let metrics = self.dock_metrics(view.width, view.height);
-            let thickness = metrics.thickness;
+            let metrics = needs_metrics.then(|| self.dock_metrics(view.width, view.height));
+            let thickness = metrics.as_ref().map_or(0., |metrics| metrics.thickness);
             let dock_gap = if self.prefs.dock_position == DockPosition::Bottom {
                 crate::app::panels::DOCK_EDGE_GAP
             } else {
                 0.
             };
-            let dimensions = size(
-                px(metrics.surface_width),
-                px(metrics.surface_height + dock_gap),
-            );
+            let dimensions = metrics.as_ref().map(|metrics| {
+                size(
+                    px(metrics.surface_width),
+                    px(metrics.surface_height + dock_gap),
+                )
+            });
             if let Some(bar) = view.bar {
                 let _ = bar.update(cx, |v, window, cx| {
                     v.state = state.clone();
+                    if !dirty.contains(Dirty::BAR) {
+                        return;
+                    }
                     let desired = size(px(view.width), px(self.prefs.bar_height as f32));
                     if window.viewport_size() != desired {
                         window.resize(desired);
@@ -1600,6 +1782,9 @@ impl Host {
                     self.prefs.wallpaper_transition
                 };
                 let _ = desktop.update(cx, |desktop, _, cx| {
+                    if !dirty.contains(Dirty::DESKTOP) {
+                        return;
+                    }
                     desktop.set_appearance(self.prefs.surface_appearance(), cx);
                     desktop.set_accent(crate::view::accent_color(&self.prefs.accent), cx);
                     desktop.set_wallpaper_transition(
@@ -1632,6 +1817,12 @@ impl Host {
             if let Some(dock) = view.dock {
                 let _ = dock.update(cx, |v, window, cx| {
                     v.state = state.clone();
+                    if !dirty.contains(Dirty::DOCK) {
+                        return;
+                    }
+                    let Some(dimensions) = dimensions else {
+                        return;
+                    };
                     let resized = window.viewport_size() != dimensions;
                     if resized {
                         window.resize(dimensions);
@@ -1641,9 +1832,7 @@ impl Host {
                     } else {
                         thickness.round() + 8.
                     }));
-                    if notify_dock || resized {
-                        cx.notify();
-                    }
+                    cx.notify();
                 });
             }
         }
@@ -1679,6 +1868,9 @@ impl Host {
                 });
             let _ = popup.update(cx, |v, window, cx| {
                 v.state = state.clone();
+                if !dirty.contains(Dirty::PANELS) {
+                    return;
+                }
                 if let Some(desired) = dynamic_size {
                     if window.viewport_size() != desired {
                         window.resize(desired);
@@ -1690,13 +1882,17 @@ impl Host {
         if let Some(toast) = self.toast {
             let _ = toast.update(cx, |v, _, cx| {
                 v.state = state.clone();
-                cx.notify()
+                if dirty.contains(Dirty::TOASTS) {
+                    cx.notify()
+                }
             });
         }
         if let Some(osd) = self.osd_window {
             let _ = osd.update(cx, |v, _, cx| {
                 v.state = state.clone();
-                cx.notify()
+                if dirty.contains(Dirty::OSD) {
+                    cx.notify()
+                }
             });
         }
         if let Some(menu) = self.menu {
@@ -1704,7 +1900,9 @@ impl Host {
             // just like the launcher under it.
             let _ = menu.update(cx, |v, _, cx| {
                 v.state = state.clone();
-                cx.notify()
+                if dirty.contains(Dirty::PANELS) {
+                    cx.notify()
+                }
             });
         }
         if let Some(menu) = self.spotlight_menu {
@@ -1712,7 +1910,9 @@ impl Host {
             // and let its trigger state settle after the window lands.
             let _ = menu.update(cx, |v, _, cx| {
                 v.state = state.clone();
-                cx.notify()
+                if dirty.contains(Dirty::PANELS) {
+                    cx.notify()
+                }
             });
         }
         if let Some(window) = self.auth_window {
@@ -1721,9 +1921,16 @@ impl Host {
             // surface.
             let _ = window.update(cx, |v, _, cx| {
                 v.state = state.clone();
-                cx.notify()
+                if dirty.contains(Dirty::PANELS) {
+                    cx.notify()
+                }
             });
         }
+        // Any state change proves the event loop is alive: the first tick
+        // after it must not treat the previous gap as a resume repaint.
+        self.last_tick = Instant::now();
+        self.trim_due = Some(Instant::now() + scheduler::IDLE_TRIM_DELAY);
+        self.wake_scheduler();
     }
     /// Debounce a palette query, then walk the home directory off the UI
     /// thread. Results carry the generation they were requested under, so a
@@ -1901,6 +2108,7 @@ impl Host {
         });
     }
     fn apply(&mut self, action: Action, cx: &mut Context<Self>) {
+        let mut dirty = action_dirty(&action);
         self.idle_since = Instant::now();
         match action {
             Action::DockHover { output, hovered } => {
@@ -1913,6 +2121,8 @@ impl Host {
                 if hovered && self.auto_hidden {
                     self.auto_hidden = false;
                     self.reconcile_docks(cx);
+                    // The revealed Dock changes the Desktop's reserved edge.
+                    dirty = dirty.union(Dirty::DESKTOP);
                 }
             }
             Action::DockEdgeHover(hovered) => {
@@ -1920,6 +2130,7 @@ impl Host {
                 if hovered && self.auto_hidden {
                     self.auto_hidden = false;
                     self.reconcile_docks(cx);
+                    dirty = dirty.union(Dirty::DESKTOP);
                 }
             }
             Action::DoNotDisturb(value) => {
@@ -1952,7 +2163,11 @@ impl Host {
             }
             Action::EmptyTrash => {
                 self.close(cx);
-                let _ = self.backend.send(backend::Command::EmptyTrash);
+                let _ = self.service.try_send(services::Command::System(
+                    crate::services::system::SystemCommand::Trash(
+                        crate::services::system::TrashCommand::Empty,
+                    ),
+                ));
             }
             Action::FolderClosing {
                 output,
@@ -2320,6 +2535,34 @@ impl Host {
             }
             Action::Core(action) => self.core(action),
             Action::Service(command) => {
+                use crate::services::system::{
+                    AudioCommand, BacklightCommand, SystemCommand,
+                };
+                // Control-center moves show the overlay immediately; the
+                // service's next read then confirms the value without a
+                // second overlay.
+                if let services::Command::System(system) = &command {
+                    match system {
+                        SystemCommand::Audio(AudioCommand::SetVolume(value)) => {
+                            self.system.volume = Some(value.clamp(0., 1.));
+                            self.show_osd(OsdKind::Volume, *value, self.system.muted, cx);
+                        }
+                        SystemCommand::Audio(AudioCommand::SetMuted(muted)) => {
+                            self.system.muted = *muted;
+                            self.show_osd(
+                                OsdKind::Volume,
+                                self.system.volume.unwrap_or(0.),
+                                *muted,
+                                cx,
+                            );
+                        }
+                        SystemCommand::Backlight(BacklightCommand::Set { value, .. }) => {
+                            self.system.brightness = Some(value.clamp(0., 1.));
+                            self.show_osd(OsdKind::Brightness, *value, false, cx);
+                        }
+                        _ => {}
+                    }
+                }
                 self.service.send(command);
             }
             Action::MenuExpand(id) => {
@@ -2346,30 +2589,6 @@ impl Host {
                 }
             }
             Action::Backend(command) => {
-                // Control-center moves should show the overlay immediately;
-                // the worker's next hardware poll would otherwise arrive a
-                // few seconds late. Keep the optimistic value in the snapshot
-                // so that poll does not raise a second overlay for it.
-                match &command {
-                    backend::Command::SetVolume(value) => {
-                        self.system.volume = Some(value.clamp(0., 1.));
-                        self.show_osd(OsdKind::Volume, *value, self.system.muted, cx);
-                    }
-                    backend::Command::SetMuted(muted) => {
-                        self.system.muted = *muted;
-                        self.show_osd(
-                            OsdKind::Volume,
-                            self.system.volume.unwrap_or(0.),
-                            *muted,
-                            cx,
-                        );
-                    }
-                    backend::Command::SetOutputBrightness { value, .. } => {
-                        self.system.brightness = Some(value.clamp(0., 1.));
-                        self.show_osd(OsdKind::Brightness, *value, false, cx);
-                    }
-                    _ => {}
-                }
                 let _ = self.backend.send(command);
             }
             Action::Theme(theme) => {
@@ -2549,32 +2768,26 @@ impl Host {
                     && self.system.power_profile != Some(profile)
                 {
                     self.power_profile_pending = Some(profile);
-                    if self
-                        .backend
-                        .send(backend::Command::SetPowerProfile(profile))
-                        .is_err()
-                    {
-                        // The queue refused the request, so no read-back will
-                        // ever settle it.
-                        self.power_profile_pending = None;
-                    }
+                    let _ = self.service.try_send(services::Command::System(
+                        crate::services::system::SystemCommand::Power(
+                            crate::services::system::PowerCommand::SetProfile(profile),
+                        ),
+                    ));
                 }
             }
             Action::BatteryChargeLimit(limit) => {
                 // Only meaningful where the platform exposes a writable
                 // end threshold; the popup hides the slider otherwise.
                 let limit = limit.min(100);
-                if let Some(before) = self.battery_charge_limit {
-                    // Move the thumb at once; the worker's read-back settles
+                if self.battery_charge_limit.is_some() {
+                    // Move the thumb at once; the service's read-back settles
                     // the value the firmware actually kept.
                     self.battery_charge_limit = Some(f64::from(limit) / 100.);
-                    if self
-                        .backend
-                        .send(backend::Command::SetBatteryChargeLimit(limit))
-                        .is_err()
-                    {
-                        self.battery_charge_limit = Some(before);
-                    }
+                    let _ = self.service.try_send(services::Command::System(
+                        crate::services::system::SystemCommand::Power(
+                            crate::services::system::PowerCommand::SetChargeLimit(limit),
+                        ),
+                    ));
                 }
             }
             Action::System(action) => {
@@ -2585,10 +2798,15 @@ impl Host {
             }
         }
         self.targets();
-        self.changed(cx);
+        self.changed_only(dirty, cx);
     }
     fn save(&mut self, cx: &mut Context<Self>) {
         self.local_preferences = true;
+        let _ = self.service.try_send(services::Command::System(
+            crate::services::system::SystemCommand::SetClockSeconds(
+                self.prefs.clock_show_seconds,
+            ),
+        ));
         self.prefs_save_generation = self.prefs_save_generation.wrapping_add(1);
         let generation = self.prefs_save_generation;
         let host = cx.entity().downgrade();
@@ -2864,7 +3082,7 @@ impl Host {
             return;
         }
         self.error = None;
-        self.changed_inner(cx, false);
+        self.changed_inner(cx, Dirty::ALL.without(Dirty::DOCK));
     }
     /// Weld off an in-flight exit so at most one fade waits for its release.
     /// Carry the user's open submenus onto a refreshed menu. An owner that
@@ -2945,45 +3163,114 @@ impl Host {
         self.save(cx);
         self.close(cx);
     }
-    fn open(&mut self, panel: Panel, cx: &mut Context<Self>) {
-        self.discard(cx);
-        if let Panel::Tray(id) = &panel {
-            self.service.send(services::Command::GetMenu(id.clone()));
+    pub(crate) fn panel_manifest(&self, panel: &Panel) -> Option<PanelManifest> {
+        self.panel_registry
+            .manifest(panel.manifest_id())
+            .copied()
+    }
+
+    pub(crate) fn panel_enabled(&self, panel: &Panel) -> bool {
+        self.panel_registry.is_enabled(panel.manifest_id())
+    }
+
+    /// Updates one panel's runtime enabled flag. Disabling the panel that is
+    /// currently open closes it through the normal close path so exit
+    /// animations and cleanup still run. Returns whether `id` exists.
+    #[allow(dead_code)] // Runtime loading API for tests and future settings/IPC.
+    pub(crate) fn set_panel_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.panel_registry.set_enabled(id, enabled) {
+            return false;
         }
-        if panel == Panel::Apps || panel == Panel::Spotlight {
+        if !enabled
+            && !self.panel_exit
+            && self
+                .panel
+                .as_ref()
+                .is_some_and(|panel| panel.manifest_id() == id)
+        {
+            self.close(cx);
+        }
+        true
+    }
+
+    fn run_panel_open_effects(
+        &mut self,
+        panel: &Panel,
+        manifest: PanelManifest,
+        hover_popup: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let effects = manifest.open_effects;
+        if effects.request_tray_menu {
+            if let Panel::Tray(id) = panel {
+                self.service.send(services::Command::GetMenu(id.clone()));
+            }
+        }
+        if effects.refresh_catalog {
             let _ = self.backend.send(backend::Command::RefreshCatalog);
         }
-        if panel == Panel::Spotlight && self.spotlight_clipboard {
+        if effects.ensure_clipboard && self.spotlight_clipboard {
             self.service.send(services::Command::EnsureClipboard);
         }
-        if panel == Panel::About {
-            let _ = self.backend.send(backend::Command::RefreshSystemFacts);
+        if effects.refresh_facts {
+            let _ = self.service.try_send(services::Command::System(
+                crate::services::system::SystemCommand::Facts,
+            ));
         }
-        if panel == Panel::Notifications {
+        if effects.notifications_opened {
             self.service.send(services::Command::MarkRead);
             // The persistent column replaces its transient banner; otherwise
             // the banner covers the first notification for its remaining timeout.
             self.toasts.clear();
             self.close_toast_window(cx);
         }
+        // The click menu offers the app's own recent documents and projects.
+        // They are read when the menu opens, so a changed history is visible
+        // on the next right-click without a watcher.
+        self.dock_recents = if effects.load_dock_recents && !hover_popup {
+            match panel {
+                Panel::Dock(id) => self
+                    .catalog
+                    .get(id)
+                    .map(|app| {
+                        Arc::new(clarion_app_catalog::recent::for_app(
+                            app,
+                            &self.environment,
+                        ))
+                    })
+                    .unwrap_or_default(),
+                _ => Arc::new(Vec::new()),
+            }
+        } else {
+            Arc::new(Vec::new())
+        };
+    }
+
+    fn open(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        let Some(manifest) = self.panel_manifest(&panel) else {
+            self.show_error(
+                format!("无法打开面板：未注册的面板 {}", panel.manifest_id()),
+                cx,
+            );
+            return;
+        };
+        if !self.panel_enabled(&panel) {
+            return;
+        }
         let hover_popup = self.dock_hover_popup && matches!(&panel, Panel::Dock(_));
+        self.discard(cx);
+        self.run_panel_open_effects(&panel, manifest, hover_popup, cx);
         // The preview flag belongs to the Dock panel that opened; any other
         // opener consumes it so a stale flag cannot revive a preview later.
         self.dock_hover_popup = hover_popup;
         if !hover_popup {
             self.dock_hover_tile = false;
         }
-        // The click menu offers the app's own recent documents and projects.
-        // They are read when the menu opens, so a changed history is visible
-        // on the next right-click without a watcher.
-        self.dock_recents = match (&panel, hover_popup) {
-            (Panel::Dock(id), false) => self
-                .catalog
-                .get(id)
-                .map(|app| Arc::new(clarion_app_catalog::recent::for_app(app, &self.environment)))
-                .unwrap_or_default(),
-            _ => Arc::new(Vec::new()),
-        };
         self.panel = Some(panel);
         // A popup opened from a bar or Dock belongs to that surface's monitor;
         // keyboard focus may still sit on a different output.
@@ -3007,6 +3294,12 @@ impl Host {
         }
         let kind = Surface::Panel;
         let placement = panels::placement(&state, self.panel.as_ref().unwrap(), w, h);
+        debug_assert_eq!(
+            placement.normal,
+            manifest.window.is_some(),
+            "{} placement.normal must agree with its window manifest",
+            manifest.id
+        );
         let bounds = if placement.normal {
             Bounds::centered(display, placement.bounds.size, cx)
         } else {
@@ -3029,16 +3322,16 @@ impl Host {
             placement.margins,
             Layer::Overlay,
         );
-        if placement.normal {
+        if let Some(role) = manifest.window {
             options.kind = WindowKind::Normal;
             options.is_movable = true;
             options.is_minimizable = true;
-            options.app_id = Some("io.github.clarion.DesktopPreferences".into());
+            options.app_id = Some(role.app_id.into());
         }
         let host = cx.entity();
         match cx.open_window_sync(options, move |window, cx| {
-            if placement.normal {
-                window.set_window_title("桌面与程序坞");
+            if let Some(role) = manifest.window {
+                window.set_window_title(role.title);
                 let close_host = host.downgrade();
                 let window_id = window.window_handle().window_id();
                 window.on_window_should_close(cx, move |_, cx| {
@@ -3178,7 +3471,7 @@ impl Host {
     /// launcher or settings panel the user was working in.
     fn show_auth(&mut self, cx: &mut Context<Self>) {
         if self.auth_window.is_some() {
-            self.changed_inner(cx, false);
+            self.changed_inner(cx, Dirty::ALL.without(Dirty::DOCK));
             return;
         }
         let output = self.active_output();
@@ -3229,7 +3522,7 @@ impl Host {
                     window.activate_window();
                     view.focus(window, cx);
                 });
-                self.changed_inner(cx, false);
+                self.changed_inner(cx, Dirty::ALL.without(Dirty::DOCK));
             }
             Err(error) => {
                 self.auth = None;
@@ -3265,7 +3558,7 @@ impl Host {
             let _ = previous.update(cx, |_, window, _| window.activate_window());
         }
         if removed {
-            self.changed_inner(cx, false);
+            self.changed_inner(cx, Dirty::ALL.without(Dirty::DOCK));
         }
         removed
     }
@@ -3940,21 +4233,24 @@ impl Host {
     fn reconcile_outputs(&mut self, cx: &mut Context<Self>) {
         let displays = cx.displays();
         let requested = self.options.output_name.clone();
+        // GPUI can expose duplicate or stale displays (for example once per
+        // GPU). Once the compositor has published its outputs, only displays
+        // whose UUID maps to a real output get a surface; unmatched displays
+        // used to become `output-DisplayId(...)` ghosts that each held a
+        // full-output swapchain.
+        let known_outputs = !self.desktop.outputs.is_empty();
         let mut live = vec![];
         for display in displays {
-            let name = self
-                .desktop
-                .outputs
-                .keys()
-                .find(|name| {
-                    display.uuid().ok()
-                        == Some(uuid::Uuid::new_v5(
-                            &uuid::Uuid::NAMESPACE_DNS,
-                            name.as_bytes(),
-                        ))
-                })
-                .cloned()
-                .unwrap_or_else(|| format!("output-{:?}", display.id()));
+            let name = output_name_for_display(
+                display.uuid().ok(),
+                self.desktop.outputs.keys().map(String::as_str),
+            )
+            .or_else(|| {
+                (!known_outputs).then(|| format!("output-{:?}", display.id()))
+            });
+            let Some(name) = name else {
+                continue;
+            };
             if requested.as_deref().is_some_and(|r| r != name) {
                 continue;
             }
@@ -4239,6 +4535,7 @@ impl Host {
         .ok()
     }
     fn remove_output(&mut self, name: &str, cx: &mut Context<Self>) {
+        crate::diagnostics::forget_output(name);
         self.desktop_ready_outputs.remove(name);
         self.dock_hover_outputs.remove(name);
         self.dock_hover = !self.dock_hover_outputs.is_empty();
@@ -4336,9 +4633,16 @@ impl Host {
         )
         .ok()
     }
+    #[cfg(test)]
     fn tick(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let resumed = now.duration_since(self.last_tick) > Duration::from_secs(2);
+        self.tick_at(Instant::now(), cx);
+    }
+    fn tick_at(&mut self, now: Instant, cx: &mut Context<Self>) {
+        if self.trim_due.is_some_and(|due| now >= due) {
+            self.trim_due = None;
+            crate::allocator::trim_idle();
+        }
+        let resumed = now.saturating_duration_since(self.last_tick) > scheduler::RESUME_GAP;
         self.last_tick = now;
         if resumed {
             // The compositor may have re-armed pointer focus, scales or layer
@@ -4354,13 +4658,14 @@ impl Host {
             && !self.auto_hidden
             && !self.dock_hover
             && self.panel.is_none()
-            && self.idle_since.elapsed() > Duration::from_millis(850)
+            && now.saturating_duration_since(self.idle_since) > scheduler::DOCK_AUTOHIDE_DELAY
         {
             self.auto_hidden = true;
             self.changed(cx);
         }
-        self.launches
-            .retain(|_, started| started.elapsed() < Duration::from_secs(1));
+        self.launches.retain(|_, started| {
+            now.saturating_duration_since(*started) < scheduler::LAUNCH_MEMORY
+        });
         if !self.ready
             && self
                 .outputs
@@ -4389,11 +4694,34 @@ impl Host {
         if self
             .options
             .quit_after
-            .is_some_and(|seconds| self.idle_since.elapsed() > Duration::from_secs(seconds))
+            .is_some_and(|seconds| {
+                now.saturating_duration_since(self.idle_since) > Duration::from_secs(seconds)
+            })
         {
             cx.quit();
         }
     }
+
+    /// The first instant periodic work is due, or `None` when the scheduler
+    /// can park until a state change wakes it.
+    fn next_wake(&self, now: Instant) -> Option<Instant> {
+        scheduler::wake_deadline(
+            &scheduler::WakeInputs {
+                targets_pending: self.targets_pending,
+                ready: self.ready,
+                dock_auto_hide: self.prefs.dock_auto_hide,
+                auto_hidden: self.auto_hidden,
+                dock_hover: self.dock_hover,
+                panel_open: self.panel.is_some(),
+                idle_since: self.idle_since,
+                launch: self.launches.values().min().copied(),
+                quit_after: self.options.quit_after,
+                trim_due: self.trim_due,
+            },
+            now,
+        )
+    }
+
     fn reconcile_docks(&mut self, cx: &mut Context<Self>) {
         let keys = self.outputs.keys().cloned().collect::<Vec<_>>();
         for name in keys {
@@ -4568,6 +4896,21 @@ fn notify_ready() {
 }
 // The compositor's logical geometry is authoritative after a mode/scale change;
 // a toolkit display cache may retain the first advertised dimensions.
+/// Maps a GPUI display UUID to a compositor output name. `None` means this
+/// display has no matching output (a duplicate/stale GPUI display).
+fn output_name_for_display<'a>(
+    uuid: Option<uuid::Uuid>,
+    outputs: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let uuid = uuid?;
+    outputs
+        .into_iter()
+        .find(|name| {
+            uuid == uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, name.as_bytes())
+        })
+        .map(str::to_owned)
+}
+
 fn output_dimensions(
     logical: Option<clarion_ipc::LogicalOutput>,
     fallback: Size<Pixels>,
@@ -4616,7 +4959,7 @@ pub(crate) fn window_options(
     margins: Option<(Pixels, Pixels, Pixels, Pixels)>,
     layer: Layer,
 ) -> WindowOptions {
-    WindowOptions {
+    let mut options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
         kind: if preview {
@@ -4651,7 +4994,13 @@ pub(crate) fn window_options(
         is_minimizable: false,
         app_id: Some("io.github.clarion.Shell".into()),
         ..Default::default()
+    };
+    if !preview {
+        // Layer surfaces never receive keyboard focus, so GPUI sees them as
+        // inactive forever and would cap animations at ~30 fps.
+        options.inactive_frame_interval = None;
     }
+    options
 }
 
 struct ShellAssets;
@@ -5171,6 +5520,224 @@ mod error_banner_tests {
 }
 
 #[cfg(test)]
+mod panel_registry_tests {
+    use ::core::prelude::v1::test;
+
+    use super::*;
+    use crate::app::testing;
+    use crate::panel_registry::{PanelOpenEffects, PanelView, PanelZone};
+
+    fn sample_panels() -> Vec<Panel> {
+        vec![
+            Panel::Apps,
+            Panel::Spotlight,
+            Panel::Notifications,
+            Panel::Controls,
+            Panel::Battery,
+            Panel::Preferences,
+            Panel::Screenshot,
+            Panel::Tray("tray-fixture".into()),
+            Panel::Dock("app.desktop".into()),
+            Panel::DockTrash,
+            Panel::DockFolder {
+                root: PathBuf::from("/tmp/folder"),
+            },
+            Panel::DockFolderMenu {
+                path: PathBuf::from("/tmp/folder"),
+            },
+            Panel::DockOverflow {
+                ids: vec!["app.desktop".into()],
+                icon_size: 48,
+            },
+            Panel::System,
+            Panel::About,
+            Panel::Info {
+                path: Some(PathBuf::from("/tmp/info.txt")),
+                title: "info".into(),
+                rows: vec![("kind".into(), "file".into())],
+            },
+            Panel::OpenWith {
+                path: PathBuf::from("/tmp/info.txt"),
+                apps: Vec::new(),
+            },
+        ]
+    }
+
+    #[test]
+    fn every_panel_variant_has_a_unique_builtin_manifest() {
+        let registry = PanelRegistry::with_builtins();
+        let ids: HashSet<_> = sample_panels()
+            .iter()
+            .map(Panel::manifest_id)
+            .collect();
+        assert_eq!(ids.len(), 17);
+        assert_eq!(registry.manifests().count(), ids.len());
+        for panel in sample_panels() {
+            let id = panel.manifest_id();
+            let manifest = registry
+                .manifest(id)
+                .unwrap_or_else(|| panic!("missing manifest for {id}"));
+            assert_eq!(manifest.id, id);
+            assert!(registry.is_enabled(id));
+        }
+    }
+
+    #[test]
+    fn manifest_table_matches_the_documented_zones_views_and_effects() {
+        let registry = PanelRegistry::with_builtins();
+        let expected = [
+            (Panel::Apps, "apps", PanelZone::Launcher, PanelView::Launchpad),
+            (Panel::Spotlight, "spotlight", PanelZone::Launcher, PanelView::Popup),
+            (Panel::Notifications, "notifications", PanelZone::Bar, PanelView::NotificationCenter),
+            (Panel::Controls, "controls", PanelZone::Bar, PanelView::Popup),
+            (Panel::Battery, "battery", PanelZone::Bar, PanelView::Popup),
+            (Panel::Preferences, "preferences", PanelZone::Window, PanelView::Window),
+            (Panel::Screenshot, "screenshot", PanelZone::Bar, PanelView::Popup),
+            (Panel::Tray("id".into()), "tray", PanelZone::Bar, PanelView::Menu),
+            (Panel::Dock("id".into()), "dock", PanelZone::Dock, PanelView::Menu),
+            (Panel::DockTrash, "dock-trash", PanelZone::Dock, PanelView::Menu),
+            (Panel::DockFolder { root: PathBuf::from("/tmp/f") }, "dock-folder", PanelZone::Dock, PanelView::Menu),
+            (Panel::DockFolderMenu { path: PathBuf::from("/tmp/f") }, "dock-folder-menu", PanelZone::Dock, PanelView::Menu),
+            (Panel::DockOverflow { ids: Vec::new(), icon_size: 48 }, "dock-overflow", PanelZone::Dock, PanelView::Menu),
+            (Panel::System, "system", PanelZone::Bar, PanelView::Menu),
+            (Panel::About, "about", PanelZone::Bar, PanelView::Popup),
+            (Panel::Info { path: None, title: String::new(), rows: Vec::new() }, "info", PanelZone::Desktop, PanelView::Popup),
+            (Panel::OpenWith { path: PathBuf::from("/tmp/f"), apps: Vec::new() }, "open-with", PanelZone::Desktop, PanelView::Popup),
+        ];
+        for (panel, id, zone, view) in expected {
+            let manifest = registry.manifest(panel.manifest_id()).unwrap();
+            assert_eq!(manifest.id, id);
+            assert_eq!(manifest.zone, zone, "{id} zone");
+            assert_eq!(manifest.view, view, "{id} view");
+        }
+        let preferences = registry.manifest("preferences").unwrap();
+        let window = preferences.window.expect("preferences is a normal window");
+        assert_eq!(window.title, "桌面与程序坞");
+        assert_eq!(window.app_id, "io.github.clarion.DesktopPreferences");
+        assert!(registry.manifest("battery").unwrap().window.is_none());
+        assert!(registry.manifest("apps").unwrap().open_effects.refresh_catalog);
+        let spotlight = registry.manifest("spotlight").unwrap();
+        assert!(spotlight.open_effects.refresh_catalog);
+        assert!(spotlight.open_effects.ensure_clipboard);
+        assert!(registry.manifest("notifications").unwrap().open_effects.notifications_opened);
+        assert!(registry.manifest("about").unwrap().open_effects.refresh_facts);
+        assert!(registry.manifest("tray").unwrap().open_effects.request_tray_menu);
+        assert!(registry.manifest("dock").unwrap().open_effects.load_dock_recents);
+        assert_eq!(registry.manifest("controls").unwrap().open_effects, PanelOpenEffects::NONE);
+    }
+
+    #[gpui::test]
+    fn placement_normal_agrees_with_window_manifest(cx: &mut TestAppContext) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        let registry = PanelRegistry::with_builtins();
+        let state = host.read_with(cx, |host, _| host.snapshot());
+        for panel in sample_panels() {
+            let placement = panels::placement(&state, &panel, 1440., 900.);
+            let manifest = registry.manifest(panel.manifest_id()).unwrap();
+            assert_eq!(
+                placement.normal,
+                manifest.window.is_some(),
+                "{} placement.normal vs manifest.window",
+                manifest.id
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn disabled_panel_is_not_opened_and_does_not_disturb_the_current_panel(
+        cx: &mut TestAppContext,
+    ) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        let backend = cx.update(|cx| testing::capture_backend(&host, cx));
+        let service = cx.update(|cx| testing::capture_service(&host, cx));
+        host.update(cx, |host, cx| {
+            host.prefs.reduce_motion = true;
+            host.open(Panel::Battery, cx);
+            let popup = host.popup.expect("battery opened");
+            assert_eq!(host.panel, Some(Panel::Battery));
+            assert!(host.set_panel_enabled("apps", false, cx));
+            assert!(host.set_panel_enabled("about", false, cx));
+            assert!(!host.set_panel_enabled("missing-panel", false, cx));
+            host.open(Panel::Apps, cx);
+            assert_eq!(host.panel, Some(Panel::Battery));
+            assert_eq!(host.popup.map(|window| window.window_id()), Some(popup.window_id()));
+            host.open(Panel::About, cx);
+            assert_eq!(host.panel, Some(Panel::Battery));
+            assert_eq!(host.popup.map(|window| window.window_id()), Some(popup.window_id()));
+        });
+        assert!(backend.try_recv().is_err(), "disabled open sends no backend command");
+        assert!(service.try_recv().is_err(), "disabled open sends no service command");
+    }
+
+    #[gpui::test]
+    fn disabling_the_open_panel_closes_it_and_reenabling_allows_opening(
+        cx: &mut TestAppContext,
+    ) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        host.update(cx, |host, cx| {
+            host.prefs.reduce_motion = true;
+            host.open(Panel::Battery, cx);
+            assert_eq!(host.panel, Some(Panel::Battery));
+            assert!(host.set_panel_enabled("battery", false, cx));
+            assert!(host.panel.is_none());
+            assert!(host.popup.is_none());
+            host.open(Panel::Battery, cx);
+            assert!(host.panel.is_none());
+            assert!(host.set_panel_enabled("battery", true, cx));
+            host.open(Panel::Battery, cx);
+            assert_eq!(host.panel, Some(Panel::Battery));
+            assert!(host.popup.is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn snapshot_carries_the_open_panel_manifest(cx: &mut TestAppContext) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        host.update(cx, |host, cx| {
+            host.prefs.reduce_motion = true;
+            assert!(host.snapshot().panel_manifest.is_none());
+            for (panel, id, view) in [
+                (Panel::System, "system", PanelView::Menu),
+                (Panel::Spotlight, "spotlight", PanelView::Popup),
+                (Panel::Battery, "battery", PanelView::Popup),
+                (Panel::Preferences, "preferences", PanelView::Window),
+            ] {
+                host.open(panel, cx);
+                let state = host.snapshot();
+                let manifest = state.panel_manifest.expect("open panel manifest");
+                assert_eq!(manifest.id, id);
+                assert_eq!(manifest.view, view);
+                host.close(cx);
+                assert!(host.snapshot().panel_manifest.is_none());
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod idle_trim_tests {
+    use ::core::prelude::v1::test;
+
+    use super::*;
+    use crate::app::testing;
+
+    #[gpui::test]
+    fn idle_trim_clears_after_running_and_activity_reschedules_it(cx: &mut TestAppContext) {
+        let host = cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        host.update(cx, |host, cx| {
+            host.trim_due = Some(Instant::now() - Duration::from_millis(1));
+            host.tick_at(Instant::now(), cx);
+            assert!(host.trim_due.is_none(), "the one-shot trim deadline is cleared");
+            host.changed(cx);
+            assert!(
+                host.trim_due.is_some(),
+                "new host activity schedules another idle trim"
+            );
+        });
+    }
+}
+
+#[cfg(test)]
 mod preferences_placement_tests {
     use ::core::prelude::v1::test;
 
@@ -5273,5 +5840,91 @@ mod surface_backdrop_tests {
             WindowBackgroundAppearance::Blurred,
             "popups keep their compositor frost"
         );
+    }
+
+    #[test]
+    fn layer_surfaces_are_not_capped_to_inactive_30fps() {
+        assert_eq!(
+            options("clarion-shell").inactive_frame_interval,
+            None,
+            "layer surfaces never become active in GPUI; bar/dock animations need full refresh rate"
+        );
+        let preview = window_options(
+            "clarion-shell",
+            None,
+            Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(32.))),
+            true,
+            Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            32,
+            KeyboardInteractivity::None,
+            None,
+            Layer::Top,
+        );
+        assert!(
+            preview.inactive_frame_interval.is_some(),
+            "preview windows keep GPUI's normal inactive throttle"
+        );
+    }
+}
+
+#[cfg(test)]
+mod dirty_tests {
+    use super::{action_dirty, Action, Dirty};
+
+    #[test]
+    fn every_surface_bit_is_in_all_exactly_once() {
+        for bit in [
+            Dirty::BAR,
+            Dirty::DOCK,
+            Dirty::DESKTOP,
+            Dirty::PANELS,
+            Dirty::TOASTS,
+            Dirty::OSD,
+        ] {
+            assert!(Dirty::ALL.contains(bit));
+            assert!(!Dirty::ALL.without(bit).contains(bit));
+        }
+    }
+
+    #[test]
+    fn pointer_hover_is_a_dock_only_action() {
+        let hover = Action::DockHover {
+            output: "eDP-1".into(),
+            hovered: true,
+        };
+        assert_eq!(action_dirty(&hover), Dirty::DOCK);
+        assert_eq!(action_dirty(&Action::Close), Dirty::ALL);
+    }
+
+    #[test]
+    fn without_and_union_keep_the_other_surfaces() {
+        let dirty = Dirty::BAR.union(Dirty::TOASTS);
+        assert!(dirty.contains(Dirty::BAR));
+        assert!(dirty.contains(Dirty::TOASTS));
+        assert!(!dirty.contains(Dirty::DOCK));
+        let bar = dirty.without(Dirty::TOASTS);
+        assert!(bar.contains(Dirty::BAR));
+        assert!(!bar.contains(Dirty::TOASTS));
+    }
+}
+
+#[cfg(test)]
+mod output_name_tests {
+    use super::output_name_for_display;
+
+    #[test]
+    fn unmatched_displays_do_not_become_ghost_outputs() {
+        let names = ["HDMI-A-1", "eDP-2"];
+        let hdmi = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, b"HDMI-A-1");
+        assert_eq!(
+            output_name_for_display(Some(hdmi), names.iter().copied()),
+            Some("HDMI-A-1".to_owned())
+        );
+        let stale = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, b"stale");
+        assert_eq!(
+            output_name_for_display(Some(stale), names.iter().copied()),
+            None
+        );
+        assert_eq!(output_name_for_display(None, names.iter().copied()), None);
     }
 }

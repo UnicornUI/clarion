@@ -3,6 +3,7 @@
 use crate::{
     app::{Action, DockApp, Host, OsdKind, Panel, SystemAction, ViewState},
     backend, battery,
+    panel_registry::PanelView,
     input::{BackspaceAtStart, DeleteAtEnd, QueryChanged, TextInput},
     preferences::{
         DockPosition, LauncherLayout, LauncherPresentation, MAX_SURFACE_OPACITY,
@@ -131,6 +132,24 @@ pub enum Surface {
     Osd,
     DockEdge,
 }
+
+impl Surface {
+    /// Stable diagnostics label for the surface role.
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Bar => "bar",
+            Self::Dock => "dock",
+            Self::Panel => "panel",
+            Self::LauncherMenu => "launcher-menu",
+            Self::SpotlightMenu => "spotlight-menu",
+            Self::Auth => "auth",
+            Self::Toast => "toast",
+            Self::Osd => "osd",
+            Self::DockEdge => "dock-edge",
+        }
+    }
+}
+
 /// The palette header's leading mark and the cross-fade between two of them.
 /// The outgoing mark shrinks and fades under the incoming one, so a slash route
 /// answers the very first keystroke and a row walk in the `/` list follows the
@@ -308,6 +327,11 @@ pub struct ShellView {
     /// of a background behind the whole column.
     notification_glass:
         std::rc::Rc<std::cell::RefCell<Vec<macos_notifications::NotificationGlass>>>,
+    /// Last input and glass regions sent to the compositor. A steady frame
+    /// recomputes the same rects, and committing them again would allocate a
+    /// wl_region and commit the surface for nothing.
+    input_region: std::rc::Rc<std::cell::RefCell<crate::regions::RegionCache>>,
+    glass_region: std::rc::Rc<std::cell::RefCell<crate::regions::RegionCache>>,
     focus: FocusHandle,
     activated: bool,
     /// The compositor backdrop this surface last asked for, so a repaint does
@@ -692,6 +716,17 @@ fn bar_appearance(background: bool) -> WindowBackgroundAppearance {
 }
 
 impl ShellView {
+    /// Commits an input region only when its whole-pixel union changed.
+    fn set_input_region(&self, window: &Window, region: &[Bounds<Pixels>]) {
+        crate::regions::commit_input(&self.input_region, window, region);
+    }
+
+    /// Commits a frost region only when its whole-pixel union changed; the
+    /// platform call also rebuilds window state and schedules a redraw.
+    fn set_glass_region(&self, window: &Window, region: &[Bounds<Pixels>]) {
+        crate::regions::commit_glass(&self.glass_region, window, region);
+    }
+
     /// The output this surface belongs to. Tests read it to prove which
     /// monitor a dispatched click opened its popup on.
     #[cfg(test)]
@@ -850,6 +885,8 @@ impl ShellView {
             calendar_month: Default::default(),
             calendar_day: Default::default(),
             notification_glass: Default::default(),
+            input_region: Default::default(),
+            glass_region: Default::default(),
             focus: cx.focus_handle(),
             activated: false,
             bar_appearance: None,
@@ -3251,8 +3288,8 @@ impl ShellView {
         _cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(osd) = host.osd.as_ref() else {
-            window.set_glass_region(Some(&[]));
-            window.set_input_region(Some(&[]));
+            self.set_glass_region(window, &[]);
+            self.set_input_region(window, &[]);
             return div().size_full().into_any_element();
         };
         let now = std::time::Instant::now();
@@ -3319,8 +3356,8 @@ impl ShellView {
         } else {
             Vec::new()
         };
-        window.set_glass_region(Some(&regions));
-        window.set_input_region(Some(&[]));
+        self.set_glass_region(window, &regions);
+        self.set_input_region(window, &[]);
         div()
             .size_full()
             .flex()
@@ -3415,10 +3452,16 @@ impl ShellView {
                 .debug_selector(|| "folder-drag-layer".into())
                 .into_any_element();
         }
-        match &panel {
-            Panel::Apps => return self.macos_launchpad(host, p, window, cx),
-            Panel::Preferences => return self.macos_preferences(host, p),
-            Panel::Notifications => return self.macos_notifications(host, p, window, cx),
+        let panel_view = host
+            .panel_manifest
+            .map(|manifest| manifest.view)
+            .unwrap_or(PanelView::Launchpad);
+        match panel_view {
+            PanelView::Launchpad => return self.macos_launchpad(host, p, window, cx),
+            PanelView::Window => return self.macos_preferences(host, p),
+            PanelView::NotificationCenter => {
+                return self.macos_notifications(host, p, window, cx)
+            }
             _ => {}
         }
         let viewport = window.viewport_size();
@@ -3427,16 +3470,7 @@ impl ShellView {
             self.sync_live_dock_previews(host, width, height, 0., false, cx);
         }
         // Menus read tighter than dashboards, so they use a smaller radius.
-        let menu = matches!(
-            &panel,
-            Panel::Dock(_)
-                | Panel::DockTrash
-                | Panel::Tray(_)
-                | Panel::System
-                | Panel::DockFolder { .. }
-                | Panel::DockFolderMenu { .. }
-                | Panel::DockOverflow { .. }
-        );
+        let menu = panel_view == PanelView::Menu;
         // A Dock menu and its overflow drawer are modal: the window covers the
         // whole output so a click outside the visible popup can dismiss it, and
         // the placement reports where the visible popup sits inside that window.
@@ -4313,8 +4347,26 @@ impl ShellView {
     }
 }
 
+impl Drop for ShellView {
+    fn drop(&mut self) {
+        crate::diagnostics::forget_surface(self.kind.label(), &self.output);
+    }
+}
+
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame_key = crate::diagnostics::key(self.kind.label(), &self.output);
+        let label = self.kind.label();
+        let _frame = crate::diagnostics::frame(frame_key, label, &self.output);
+        let viewport = window.viewport_size();
+        let scale = window.scale_factor();
+        crate::diagnostics::surface(
+            frame_key,
+            label,
+            &self.output,
+            (f32::from(viewport.width) * scale).round() as u32,
+            (f32::from(viewport.height) * scale).round() as u32,
+        );
         #[cfg(test)]
         {
             self.render_count += 1;
@@ -4428,8 +4480,8 @@ impl Render for ShellView {
             } else {
                 Vec::new()
             };
-            window.set_glass_region(Some(&regions));
-            window.set_input_region(Some(&full));
+            self.set_glass_region(window, &regions);
+            self.set_input_region(window, &full);
         } else if matches!(self.kind, Surface::Auth) {
             // The dialog is semi-transparent: the compositor blurs exactly the
             // card's rounded rectangle, while the full-output catcher keeps the
@@ -4451,8 +4503,8 @@ impl Render for ShellView {
             } else {
                 Vec::new()
             };
-            window.set_glass_region(Some(&regions));
-            window.set_input_region(Some(&full));
+            self.set_glass_region(window, &regions);
+            self.set_input_region(window, &full);
         } else if matches!(self.kind, Surface::LauncherMenu) {
             // The menu window is transparent except for its card: the catcher
             // covers the output for clicks, the frost only the card itself.
@@ -4464,8 +4516,8 @@ impl Render for ShellView {
                 .filter(|_| p.frosted())
                 .map(card_frost_region)
                 .unwrap_or_default();
-            window.set_glass_region(Some(&regions));
-            window.set_input_region(Some(&full));
+            self.set_glass_region(window, &regions);
+            self.set_input_region(window, &full);
         } else if matches!(self.kind, Surface::Panel)
             && host.panel != Some(Panel::Notifications)
             && modal
@@ -4481,7 +4533,7 @@ impl Render for ShellView {
             // Set the frost region first so the background effect never falls
             // back to blurring the whole fullscreen window for a frame.
             if !p.frosted() || self.folder_drag_layer {
-                window.set_glass_region(Some(&[]));
+                self.set_glass_region(window, &[]);
             } else if let Some(panel) = host.panel.as_ref() {
                 let placement = crate::app::panels::placement(host, panel, width, height);
                 if placement.popup.is_some() {
@@ -4521,14 +4573,14 @@ impl Render for ShellView {
                             .map(|rect| popup_region(placement.arrow, rect, radius))
                             .unwrap_or_default()
                     };
-                    window.set_glass_region(Some(&regions));
+                    self.set_glass_region(window, &regions);
                 } else if !matches!(panel, Panel::DockFolder { .. }) {
                     // `None` falls back to the full input region in the
                     // compositor, which would blur the whole output. Panels
                     // without a visible rectangle advertise an empty frost
                     // region — except the fan, which paints its own regions
                     // while rendering and must not be wiped here.
-                    window.set_glass_region(Some(&[]));
+                    self.set_glass_region(window, &[]);
                 }
             }
             // A native drag must be able to target the application under the
@@ -4542,9 +4594,9 @@ impl Render for ShellView {
                 } else {
                     self.panel_frost
                 };
-                window.set_input_region(Some(popup_rect.as_slice()));
+                self.set_input_region(window, popup_rect.as_slice());
             } else {
-                window.set_input_region(Some(&full));
+                self.set_input_region(window, &full);
             }
         } else if matches!(self.kind, Surface::Panel) && host.panel != Some(Panel::Notifications) {
             let is_apps = host.panel == Some(Panel::Apps);
@@ -4569,11 +4621,11 @@ impl Render for ShellView {
             // switch the compositor effect off without falling back to a
             // full-window blur.
             if p.frosted() {
-                window.set_glass_region(Some(&regions));
+                self.set_glass_region(window, &regions);
             } else {
-                window.set_glass_region(Some(&[]));
+                self.set_glass_region(window, &[]);
             }
-            window.set_input_region(Some(&regions));
+            self.set_input_region(window, &regions);
         }
         let surface = div()
             .id("clarion-surface")

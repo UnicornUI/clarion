@@ -766,7 +766,8 @@ pub fn apply(
             || changed!(border_gradient_from)
             || changed!(border_gradient_to)
             || changed!(border_gradient_angle)
-            || changed!(border_gradient_relative))
+            || changed!(border_gradient_relative)
+            || changed!(border_gradient_in))
     {
         let speed = after.border_gradient_speed;
         anyhow::ensure!(
@@ -831,6 +832,29 @@ pub fn apply(
                 .as_mut()
                 .context("请先启用活动边框渐变")?
                 .relative_to = relative;
+        }
+        if changed!(border_gradient_in) {
+            let text = after.border_gradient_in.trim();
+            let interpolation = if text.is_empty() {
+                clarion_config::appearance::GradientInterpolation::default()
+            } else {
+                text.parse::<clarion_config::appearance::GradientInterpolation>()
+                    .map_err(|error| anyhow::anyhow!("渐变插值无效：{error}"))?
+            };
+            let stored = interpolation_text(interpolation);
+            let stored = if stored.is_empty() { "srgb" } else { stored.as_str() };
+            content = set_gradient_property(
+                &content,
+                "in",
+                &serde_json::to_string(stored)?,
+            )?;
+            desired
+                .layout
+                .border
+                .active_gradient
+                .as_mut()
+                .context("请先启用活动边框渐变")?
+                .in_ = interpolation;
         }
         desired
             .layout
@@ -3165,5 +3189,67 @@ layout { border {
         assert!(actual.off);
         assert_eq!(actual.width, 7.5);
         assert_eq!(actual.active_color, "#123456".parse().unwrap());
+    }
+
+    #[test]
+    fn gradient_interpolation_change_roundtrips_and_resets_to_srgb() {
+        let source = "layout { border { active-gradient from=\"#123456\" to=\"#654321\" angle=75 relative-to=\"workspace-view\" in=\"srgb-linear\" rotate-deg-per-sec=120; }; }\n";
+        let (_dir, mut manager) = manager(source);
+        let before = read(&manager).unwrap();
+        let mut after = before.clone();
+        after.border_gradient_in = "oklch longer hue".into();
+        apply(&mut manager, &before, &after).unwrap();
+        assert_eq!(read(&manager).unwrap(), after);
+        let before = read(&manager).unwrap();
+        let mut after = before.clone();
+        after.border_gradient_in.clear();
+        apply(&mut manager, &before, &after).unwrap();
+        assert_eq!(read(&manager).unwrap(), after);
+    }
+
+    #[test]
+    fn every_common_setting_field_is_referenced_by_apply() {
+        let source = include_str!("common_settings.rs");
+        let struct_body = source
+            .split("pub struct CommonSettings {")
+            .nth(1)
+            .unwrap()
+            .split("\n}")
+            .next()
+            .unwrap();
+        let fields: std::collections::BTreeSet<String> = struct_body
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("pub ")?
+                    .split_once(':')
+                    .map(|(name, _)| name.to_owned())
+            })
+            .collect();
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let apply_start = production.rfind("pub fn apply(").unwrap();
+        let apply_body = &production[apply_start..];
+        let mut referenced = std::collections::BTreeSet::new();
+        for macro_name in ["changed", "scalar", "pair"] {
+            let needle = format!("{macro_name}!(");
+            let mut rest = apply_body;
+            while let Some(index) = rest.find(&needle) {
+                let after = &rest[index + needle.len()..];
+                let ident: String = after
+                    .trim_start()
+                    .chars()
+                    .take_while(|character| character.is_ascii_alphanumeric() || *character == '_')
+                    .collect();
+                if !ident.is_empty() {
+                    referenced.insert(ident);
+                }
+                rest = after;
+            }
+        }
+        let missing: Vec<_> = fields.difference(&referenced).cloned().collect();
+        assert!(
+            missing.is_empty(),
+            "CommonSettings fields not applied by apply(): {missing:?}"
+        );
     }
 }

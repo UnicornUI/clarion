@@ -108,39 +108,6 @@ pub fn sysfs_snapshot(root: &Path) -> Option<(Option<PowerProfile>, Vec<PowerPro
     Some((current, profiles))
 }
 
-/// Parse `powerprofilesctl list`, which marks the active profile with `*`.
-/// Driver lines (e.g. `CpuDriver:`) end in a colon too but map to no profile,
-/// so they are ignored naturally.
-pub fn parse_powerprofilesctl_list(text: &str) -> (Option<PowerProfile>, Vec<PowerProfile>) {
-    let mut available = [false; 3];
-    let mut current = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let (active, name) = match line.strip_prefix("* ") {
-            Some(name) => (true, name),
-            None => (false, line),
-        };
-        let Some(name) = name.strip_suffix(':') else {
-            continue;
-        };
-        let Some(profile) = PowerProfile::from_name(name) else {
-            continue;
-        };
-        available[profile.index()] = true;
-        if active {
-            current = Some(profile);
-        }
-    }
-    let profiles = PowerProfile::ALL
-        .into_iter()
-        .filter(|profile| available[profile.index()])
-        .collect();
-    (current, profiles)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,22 +156,6 @@ mod tests {
         assert!(parse_choices("quiet").is_empty());
     }
 
-    #[test]
-    fn powerprofilesctl_list_reports_the_starred_profile() {
-        let (current, profiles) = parse_powerprofilesctl_list(
-            "  performance:\n    CpuDriver:\tintel_pstate\n    Degraded:   no\n\n\
-             * balanced:\n    CpuDriver:\tintel_pstate\n\n  power-saver:\n    CpuDriver:\tintel_pstate\n",
-        );
-        assert_eq!(current, Some(PowerProfile::Balanced));
-        assert_eq!(profiles, PowerProfile::ALL.to_vec());
-    }
-
-    #[test]
-    fn missing_or_unknown_current_values_leave_the_choices_intact() {
-        let (current, profiles) = parse_powerprofilesctl_list("* quiet:\n balanced:\n");
-        assert_eq!(current, None);
-        assert_eq!(profiles, vec![PowerProfile::Balanced]);
-    }
 
     #[test]
     fn sysfs_snapshot_reads_choices_and_current() {

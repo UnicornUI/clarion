@@ -12,6 +12,7 @@ use gpui::{
 use super::{Action, Host, LauncherPresentation, Panel, ShellView, SystemAction};
 use crate::app::testing;
 use crate::backend;
+use crate::services;
 use clarion_launcher::session::Mode;
 
 /// A closing bar popup keeps its surface alive for the exit fade and a
@@ -791,7 +792,7 @@ fn clicking_a_power_profile_waits_for_confirmation_and_sends_the_switch(cx: &mut
         window.refresh();
     });
     visual.run_until_parked_with_frame();
-    let commands = cx.update(|cx| testing::capture_backend(&host, cx));
+    let commands = cx.update(|cx| testing::capture_service(&host, cx));
     let performance = visual
         .debug_bounds("battery-profile-performance")
         .expect("the performance button");
@@ -811,15 +812,24 @@ fn clicking_a_power_profile_waits_for_confirmation_and_sends_the_switch(cx: &mut
     );
     let mut sent = Vec::new();
     while let Ok(command) = commands.try_recv() {
-        if matches!(command, backend::Command::SetPowerProfile(_)) {
+        if matches!(
+            command,
+            services::Command::System(crate::services::system::SystemCommand::Power(
+                crate::services::system::PowerCommand::SetProfile(_)
+            ))
+        ) {
             sent.push(command);
         }
     }
     assert!(
         matches!(
             sent.as_slice(),
-            [backend::Command::SetPowerProfile(
-                crate::power::PowerProfile::Performance
+            [services::Command::System(
+                crate::services::system::SystemCommand::Power(
+                    crate::services::system::PowerCommand::SetProfile(
+                        crate::power::PowerProfile::Performance
+                    )
+                )
             )]
         ),
         "the popup must send exactly one profile switch: {sent:?}"
@@ -828,13 +838,17 @@ fn clicking_a_power_profile_waits_for_confirmation_and_sends_the_switch(cx: &mut
     // The worker's read-back settles the switch and only now turns the chosen
     // button's fill on, with the completion burst.
     host.update(cx, |host, cx| {
-        host.backend_event(
-            backend::Event::PowerProfile {
-                profile: Some(crate::power::PowerProfile::Performance),
-                profiles: crate::power::PowerProfile::ALL.to_vec(),
-                settled: true,
-                epoch: 1,
-            },
+        host.service_event(
+            services::Event::System(
+                crate::services::system::SystemUpdate::Power(
+                    crate::services::system::PowerState {
+                        profile: Some(crate::power::PowerProfile::Performance),
+                        profiles: crate::power::PowerProfile::ALL.to_vec(),
+                        settled: true,
+                        ..Default::default()
+                    },
+                ),
+            ),
             cx,
         );
     });
@@ -866,11 +880,16 @@ fn a_supported_charge_ceiling_paints_the_slider_and_writes_the_threshold(cx: &mu
     host.update(cx, |host, cx| {
         host.system.battery = Some(0.42);
         host.system.battery_status = crate::backend::BatteryStatus::Charging;
-        host.backend_event(
-            backend::Event::BatteryChargeLimit {
-                limit: Some(0.8),
-                epoch: 1,
-            },
+        host.service_event(
+            services::Event::System(
+                crate::services::system::SystemUpdate::Power(
+                    crate::services::system::PowerState {
+                        charge_limit: Some(0.8),
+                        settled: true,
+                        ..Default::default()
+                    },
+                ),
+            ),
             cx,
         );
         host.changed(cx);
@@ -899,7 +918,7 @@ fn a_supported_charge_ceiling_paints_the_slider_and_writes_the_threshold(cx: &mu
     let slider = visual
         .debug_bounds("slider-battery-charge-limit")
         .expect("the adjustable charge slider");
-    let commands = cx.update(|cx| testing::capture_backend(&host, cx));
+    let commands = cx.update(|cx| testing::capture_service(&host, cx));
     // The track maps the middle of its bounds to 50% of the 50–100 span, so a
     // centre click asks the firmware for 75%.
     visual.simulate_click(slider.center(), Modifiers::default());
@@ -911,7 +930,11 @@ fn a_supported_charge_ceiling_paints_the_slider_and_writes_the_threshold(cx: &mu
     assert!(
         matches!(
             sent.as_slice(),
-            [backend::Command::SetBatteryChargeLimit(75)]
+            [services::Command::System(
+                crate::services::system::SystemCommand::Power(
+                    crate::services::system::PowerCommand::SetChargeLimit(75)
+                )
+            )]
         ),
         "the slider must write exactly the clicked ceiling: {sent:?}"
     );
@@ -4581,15 +4604,17 @@ fn a_full_trash_empties_from_its_dock_menu(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(*window, cx);
     visual.update(|window, _| window.refresh());
     visual.run_until_parked_with_frame();
-    let received = cx.update(|cx| testing::capture_backend(&host, cx));
+    let received = cx.update(|cx| testing::capture_service(&host, cx));
     let empty = visual
         .debug_bounds("trash-empty")
         .expect("a full trash offers emptying");
     visual.simulate_click(empty.center(), Modifiers::default());
     visual.run_until_parked_with_frame();
     assert!(matches!(
-        received.try_recv().expect("emptying reaches the backend"),
-        backend::Command::EmptyTrash
+        received.try_recv().expect("emptying reaches the service"),
+        services::Command::System(crate::services::system::SystemCommand::Trash(
+            crate::services::system::TrashCommand::Empty
+        ))
     ));
     host.read_with(cx, |host, _| assert!(host.panel.is_none()));
 }

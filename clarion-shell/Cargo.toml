@@ -22,6 +22,12 @@ clarion-ipc = { path = "../crates/clarion-ipc" }
 clarion-preferences = { path = "../crates/clarion-preferences" }
 clarion-system-info = { path = "../crates/clarion-system-info" }
 async-channel = "2.5"
+async-executor.workspace = true
+futures.workspace = true
+async-lock.workspace = true
+blocking.workspace = true
+pulseaudio.workspace = true
+inotify.workspace = true
 libc = "0.2"
 zbus = "5.18"
 async-io = "2.6"

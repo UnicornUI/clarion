@@ -6,7 +6,7 @@ use gpui::{px, size, TestAppContext};
 
 use super::{
     append_recent_dock_apps, dock_icon_name, dock_icon_roots, output_dimensions, resolve_dock_icon,
-    testing, Action, AppCatalog, AppCategory, LauncherPresentation, Panel,
+    testing, Action, AppCatalog, AppCategory, Dirty, LauncherPresentation, Panel,
 };
 use std::time::Instant;
 
@@ -780,6 +780,36 @@ fn startup_phase_moves_from_background_to_chrome_to_ready(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn startup_does_not_scan_pinned_folder_contents(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let folder = fixture._root.path().join("PinnedFolder");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("item.txt"), "fixture").unwrap();
+    let host = cx
+        .update(|cx| testing::test_host(cx, fixture.catalog.clone(), fixture.environment.clone()));
+    host.update(cx, |host, cx| {
+        host.prefs.dock_folders = vec![crate::preferences::DockFolderPreference {
+            path: folder.to_string_lossy().into_owned(),
+            display: crate::preferences::FolderDisplay::Folder,
+            layout: Default::default(),
+            sort: Default::default(),
+            descending: false,
+        }];
+        prepare_target(host, cx);
+        host.tick(cx);
+        assert_eq!(host.startup_phase, super::StartupPhase::Ready);
+        assert!(
+            host.folder_scan_in_flight.is_empty(),
+            "startup must not start folder scans before a popup is opened"
+        );
+        assert!(
+            host.folder_scan_generation.is_empty(),
+            "no pinned folder is queued for scanning at startup"
+        );
+    });
+}
+
+#[gpui::test]
 fn resizing_one_output_keeps_other_surfaces(cx: &mut TestAppContext) {
     let fixture = Fixture::new();
     let host = cx
@@ -1452,11 +1482,11 @@ fn a_system_heartbeat_does_not_repaint_the_dock(cx: &mut TestAppContext) {
     cx.run_until_parked_with_frame();
     let before = view.read_with(cx, |view, _| view.render_count);
 
-    // The clock/battery heartbeat updates the bar and desktop but not the Dock.
+    // The clock/battery heartbeat belongs to the bar and panels, not the Dock.
     cx.update(|cx| {
         host.update(cx, |host, cx| {
             host.system.clock = "23:59".into();
-            host.changed_inner(cx, false);
+            host.changed_inner(cx, Dirty::BAR);
         })
     });
     cx.run_until_parked_with_frame();

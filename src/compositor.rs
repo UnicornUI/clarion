@@ -73,6 +73,7 @@ use smithay::utils::{
     Rectangle, Scale, Serial, Size, Time, Transform, SERIAL_COUNTER,
 };
 use smithay::wayland::background_effect::BackgroundEffectState;
+use smithay::wayland::alpha_modifier::AlphaModifierState;
 use smithay::wayland::commit_timing::{CommitTimerBarrierStateUserData, Timestamp};
 use smithay::wayland::compositor::{
     with_states, with_surface_tree_downward, CompositorClientState, CompositorHandler,
@@ -369,6 +370,7 @@ pub struct Clarion {
     pub output_management_state: OutputManagementManagerState,
     pub color_management_state: crate::protocols::color_management::ColorManagementState,
     pub viewporter_state: ViewporterState,
+    pub alpha_modifier_state: AlphaModifierState,
     pub background_effect_state: BackgroundEffectState,
     pub gtk_shell_state: crate::handlers::gtk_shell::GtkShellState,
     pub xdg_foreign_state: XdgForeignState,
@@ -3330,6 +3332,7 @@ impl Clarion {
             client_is_unrestricted,
         );
         let viewporter_state = ViewporterState::new::<State>(&display_handle);
+        let alpha_modifier_state = AlphaModifierState::new::<State>(&display_handle);
         let background_effect_state = BackgroundEffectState::new::<State>(&display_handle);
         let gtk_shell_state = crate::handlers::gtk_shell::GtkShellState::new(&display_handle);
         let xdg_foreign_state = XdgForeignState::new::<State>(&display_handle);
@@ -3613,6 +3616,7 @@ impl Clarion {
             image_copy_sessions: Vec::new(),
             image_copy_cursor_sessions: Vec::new(),
             viewporter_state,
+            alpha_modifier_state,
             background_effect_state,
             gtk_shell_state,
             xdg_foreign_state,

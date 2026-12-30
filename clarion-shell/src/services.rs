@@ -1,15 +1,17 @@
 //! Native desktop services. UI commands never perform D-Bus or clipboard I/O.
+mod actor;
 mod bus;
 mod clipboard;
 mod history;
 #[cfg(test)]
 mod native_tests;
 mod polkit;
+mod runtime;
+pub(crate) mod system;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_channel::{Receiver, Sender};
-use futures_lite::future::zip;
 
 pub use crate::polkit::{AuthIdentity, AuthRequest, AuthStatus};
 
@@ -144,6 +146,8 @@ pub enum Event {
     },
     /// Registration state changed; surfaced as a quiet diagnostic.
     AuthStatus(AuthStatus),
+    /// One domain of the unified system state changed.
+    System(crate::services::system::SystemUpdate),
     Error(String),
 }
 
@@ -191,6 +195,9 @@ pub enum Command {
     AuthCancel {
         cookie: String,
     },
+    /// One unified system command (audio, power, media, backlight, trash,
+    /// facts, clock or interest).
+    System(crate::services::system::SystemCommand),
     Shutdown,
 }
 
@@ -200,7 +207,12 @@ pub struct ServiceHandle {
 
 impl ServiceHandle {
     pub fn send(&self, command: Command) {
-        let _ = self.commands.try_send(command);
+        let _ = self.try_send(command);
+    }
+
+    /// Enqueues a command, returning false when the service is gone.
+    pub fn try_send(&self, command: Command) -> bool {
+        self.commands.try_send(command).is_ok()
     }
 
     /// Test-only: keep every command on a channel instead of starting the
@@ -217,7 +229,16 @@ impl Drop for ServiceHandle {
     }
 }
 
-pub fn start(sender: Sender<Event>, preview: bool) -> ServiceHandle {
+/// What the service runtime needs from the Shell at startup.
+#[derive(Clone, Debug)]
+pub struct ServiceOptions {
+    pub preview: bool,
+    pub environment: crate::preferences::Environment,
+    pub clock_seconds: bool,
+}
+
+pub fn start(sender: Sender<Event>, options: ServiceOptions) -> ServiceHandle {
+    let preview = options.preview;
     let (commands, receiver) = async_channel::unbounded();
     if preview {
         let _ = sender.try_send(Event::Tray(Vec::new()));
@@ -233,50 +254,45 @@ pub fn start(sender: Sender<Event>, preview: bool) -> ServiceHandle {
     let (bus_commands, bus_rx) = async_channel::unbounded();
     let (polkit_commands, polkit_rx) = async_channel::unbounded();
     let bus_events = sender.clone();
-    let supervisor_events = bus_events.clone();
+    let bus_error_events = sender.clone();
     let clipboard_events = sender.clone();
-    let polkit_events = sender;
-    let _ = std::thread::Builder::new()
-        .name("clarion-service-supervisor".into())
-        .spawn(move || {
-            let result = async_io::block_on(async move {
-                let polkit_events_for_error = polkit_events.clone();
-                let polkit = async move {
-                    if let Err(error) = polkit::run(polkit_events, polkit_rx).await {
-                        note_polkit_error(&polkit_events_for_error, error);
-                    }
-                };
-                let ((bus_result, ()), ()) = zip(
-                    zip(
-                        bus::run(bus_events, bus_rx),
-                        route(
-                            receiver,
-                            clipboard_commands,
-                            clipboard_rx,
-                            bus_commands,
-                            polkit_commands,
-                            clipboard_events,
-                        ),
-                    ),
-                    polkit,
-                )
+    let polkit_events = sender.clone();
+    let polkit_error_events = sender.clone();
+    let system = crate::services::system::start(sender.clone(), &options);
+
+    runtime::spawn("services-bus", async move {
+        if let Err(error) = bus::run(bus_events, bus_rx).await {
+            let _ = bus_error_events
+                .send(Event::Error(format!("桌面服务：{error:#}")))
                 .await;
-                bus_result
-            });
-            if let Err(error) = result {
-                let _ =
-                    supervisor_events.send_blocking(Event::Error(format!("桌面服务：{error:#}")));
-            }
-        });
+        }
+    });
+    runtime::spawn("services-polkit", async move {
+        if let Err(error) = polkit::run(polkit_events, polkit_rx).await {
+            note_polkit_error(&polkit_error_events, error);
+        }
+    });
+    runtime::spawn(
+        "services-router",
+        route(
+            receiver,
+            clipboard_commands,
+            clipboard_rx,
+            bus_commands,
+            polkit_commands,
+            system,
+            clipboard_events,
+        ),
+    );
     ServiceHandle { commands }
 }
 
 fn note_clipboard_error(events: &Sender<Event>, error: anyhow::Error) {
-    let _ = events.send_blocking(Event::Error(format!("剪贴板服务：{error:#}")));
+    let _ = events.try_send(Event::Error(format!("剪贴板服务：{error:#}")));
 }
 
 fn note_polkit_error(events: &Sender<Event>, error: anyhow::Error) {
-    let _ = events.send_blocking(Event::AuthStatus(AuthStatus::unavailable(format!(
+    let _ = events.try_send(Event::AuthStatus(AuthStatus::unavailable(format!(
         "polkit 认证代理：{error:#}"
     ))));
 }
@@ -287,6 +303,7 @@ async fn route(
     clipboard_rx: Receiver<Command>,
     bus: Sender<Command>,
     polkit: Sender<Command>,
+    system: Sender<crate::services::system::SystemCommand>,
     clipboard_events: Sender<Event>,
 ) {
     let mut clipboard_rx = Some(clipboard_rx);
@@ -294,11 +311,18 @@ async fn route(
     while let Ok(command) = receiver.recv().await {
         if matches!(command, Command::Shutdown) {
             if clipboard_started {
-                let _ = clipboard.send_blocking(Command::Shutdown);
+                let _ = clipboard.send(Command::Shutdown).await;
             }
-            let _ = bus.send_blocking(Command::Shutdown);
-            let _ = polkit.send_blocking(Command::Shutdown);
+            let _ = bus.send(Command::Shutdown).await;
+            let _ = polkit.send(Command::Shutdown).await;
+            let _ = system
+                .send(crate::services::system::SystemCommand::Shutdown)
+                .await;
             return;
+        }
+        if let Command::System(command) = command {
+            let _ = system.send(command).await;
+            continue;
         }
         let clipboard_command = matches!(
             command,
@@ -349,13 +373,16 @@ async fn route(
         } else {
             &bus
         };
-        let _ = destination.send_blocking(command);
+        let _ = destination.send(command).await;
     }
     if clipboard_started {
-        let _ = clipboard.send_blocking(Command::Shutdown);
+        let _ = clipboard.send(Command::Shutdown).await;
     }
-    let _ = bus.send_blocking(Command::Shutdown);
-    let _ = polkit.send_blocking(Command::Shutdown);
+    let _ = bus.send(Command::Shutdown).await;
+    let _ = polkit.send(Command::Shutdown).await;
+    let _ = system
+        .send(crate::services::system::SystemCommand::Shutdown)
+        .await;
 }
 
 fn now_ms() -> u64 {

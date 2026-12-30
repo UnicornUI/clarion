@@ -1768,6 +1768,7 @@ impl DesktopView {
 impl Drop for DesktopView {
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Relaxed);
+        crate::diagnostics::forget_surface("desktop", &self.output);
     }
 }
 impl Focusable for DesktopView {
@@ -1915,6 +1916,17 @@ impl DesktopView {
 
 impl Render for DesktopView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame_key = crate::diagnostics::key("desktop", &self.output);
+        let _frame = crate::diagnostics::frame(frame_key, "desktop", &self.output);
+        let viewport = window.viewport_size();
+        let scale = window.scale_factor();
+        crate::diagnostics::surface(
+            frame_key,
+            "desktop",
+            &self.output,
+            (f32::from(viewport.width) * scale).round() as u32,
+            (f32::from(viewport.height) * scale).round() as u32,
+        );
         if !cx.has_active_drag() {
             self.drop_target = None;
             self.drop_cell = None;

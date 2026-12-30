@@ -1082,6 +1082,8 @@ impl ShellView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let input_region = self.input_region.clone();
+        let glass_region = self.glass_region.clone();
         self.notification_glass.borrow_mut().clear();
         let viewport = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
         let placement = crate::app::panels::placement(
@@ -1268,13 +1270,13 @@ impl ShellView {
                         let cards = glass.borrow();
                         let frost = notification_glass_regions(&cards, clip);
                         if p.frosted() {
-                            window.set_glass_region(Some(&frost));
+                            crate::regions::commit_glass(&glass_region, window, &frost);
                         } else {
-                            window.set_glass_region(Some(&[]));
+                            crate::regions::commit_glass(&glass_region, window, &[]);
                         }
                         // The whole output is the click-away catcher; only the
                         // independent cards carry visible frost.
-                        window.set_input_region(Some(&[viewport]));
+                        crate::regions::commit_input(&input_region, window, &[viewport]);
                     },
                 )
                 .absolute()
@@ -1290,6 +1292,8 @@ impl ShellView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let input_region = self.input_region.clone();
+        let glass_region = self.glass_region.clone();
         let output_height = window
             .display(cx)
             .map(|display| f32::from(display.bounds().size.height))
@@ -1396,8 +1400,8 @@ impl ShellView {
                             // the window. A zero viewport destination is a Wayland
                             // protocol error, so clear the regions and wait for
                             // the close timer instead of resizing to zero.
-                            window.set_glass_region(Some(&[]));
-                            window.set_input_region(Some(&[]));
+                            crate::regions::commit_glass(&glass_region, window, &[]);
+                            crate::regions::commit_input(&input_region, window, &[]);
                             return;
                         }
                         let size = size(px(width), px(height.ceil()));
@@ -1410,11 +1414,11 @@ impl ShellView {
                             CARD_RADIUS,
                         );
                         if p.frosted() {
-                            window.set_glass_region(Some(&regions));
+                            crate::regions::commit_glass(&glass_region, window, &regions);
                         } else {
-                            window.set_glass_region(Some(&[]));
+                            crate::regions::commit_glass(&glass_region, window, &[]);
                         }
-                        window.set_input_region(Some(&regions));
+                        crate::regions::commit_input(&input_region, window, &regions);
                     },
                 )
                 .absolute()

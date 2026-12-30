@@ -923,7 +923,7 @@ impl ShellView {
             .or(self.folder_fan_region)
             .into_iter()
             .collect();
-        window.set_input_region(Some(&region));
+        self.set_input_region(window, &region);
         cx.notify();
     }
 
@@ -935,7 +935,7 @@ impl ShellView {
         }
         self.native_drag = false;
         let full = vec![Bounds::new(point(px(0.), px(0.)), window.viewport_size())];
-        window.set_input_region(Some(&full));
+        self.set_input_region(window, &full);
         self.dismiss_folder_fan(cx);
     }
 
@@ -1690,9 +1690,9 @@ impl ShellView {
         // outlives the per-card labels, and reporting its region at zero
         // opacity flashed a frosted plate on the wallpaper for one frame.
         if p.frosted() && fan_opacity > 0.15 {
-            window.set_glass_region(Some(&glass));
+            self.set_glass_region(window, &glass);
         } else {
-            window.set_glass_region(Some(&[]));
+            self.set_glass_region(window, &[]);
         }
         let max_offset = entries.len().saturating_sub(capacity);
         overlay

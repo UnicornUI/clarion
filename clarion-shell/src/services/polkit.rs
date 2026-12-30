@@ -204,11 +204,11 @@ pub(super) async fn run(events: Sender<Event>, commands: Receiver<Command>) -> R
     if matches!(first, Command::Shutdown) {
         return Ok(());
     }
-    let connection = zbus::connection::Builder::system()?
-        .method_timeout(Duration::from_secs(3))
-        .build()
-        .await
-        .context("connect to the system bus")?;
+    let connection = crate::services::runtime::connect(
+        zbus::connection::Builder::system()?.method_timeout(Duration::from_secs(3)),
+    )
+    .await
+    .context("connect to the system bus")?;
     let (tx, rx) = async_channel::unbounded();
     let agent = Agent {
         tx: tx.clone(),
