@@ -249,6 +249,38 @@ pub fn toggle_state(
         })
 }
 
+/// A setting that exists in the preference model but is not implemented yet:
+/// it stays visible with a disabled switch and an explicit reason instead of
+/// pretending to be active or disappearing from the page.
+pub fn locked_row(
+    title: &'static str,
+    id: &'static str,
+    reason: &'static str,
+    p: Palette,
+    cx: &gpui::App,
+) -> AnyElement {
+    div()
+        .id(id)
+        .debug_selector(move || format!("locked-{id}"))
+        .h(px(ROW_HEIGHT))
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(20.))
+        .px(px(10.))
+        .child(label(title, 13., gpui::FontWeight::NORMAL, p.muted, cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(label(reason, 11.5, gpui::FontWeight::NORMAL, p.muted, cx))
+                .child(toggle_state(id, false, false, p, |_, _, _| {})),
+        )
+        .into_any_element()
+}
+
 pub fn value_row(
     title: &'static str,
     value: impl Into<String>,

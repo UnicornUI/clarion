@@ -173,7 +173,6 @@ pub enum SystemCommand {
     Backlight(BacklightCommand),
     Trash(TrashCommand),
     Facts,
-    #[allow(dead_code)] // used by Plan 2/3 interest-aware actors
     SetInterest { media: bool, network: bool },
     SetClockSeconds(bool),
     Shutdown,

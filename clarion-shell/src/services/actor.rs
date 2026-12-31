@@ -81,6 +81,28 @@ pub async fn proxy<'a>(
         .await
 }
 
+/// Like [`next_wake`], but while `active` is false the actor sleeps on its
+/// command channel only: signals and the fallback timer do not wake it.
+pub async fn next_wake_when_active<C, S>(
+    label: &'static str,
+    signals: &mut S,
+    commands: &Receiver<C>,
+    debounce: Duration,
+    fallback: Duration,
+    active: bool,
+) -> Wake<C>
+where
+    S: futures::Stream + Unpin,
+{
+    if active {
+        return next_wake(label, signals, commands, debounce, fallback).await;
+    }
+    match commands.recv().await {
+        Ok(command) => Wake::Command(command),
+        Err(_) => Wake::Closed,
+    }
+}
+
 /// Waits for a command, a burst of signals (then `debounce` so the burst is
 /// one re-read), or the `fallback` deadline. A finished signal stream
 /// degrades to the fallback instead of spinning.
@@ -235,6 +257,44 @@ mod tests {
             )
             .await;
             assert!(matches!(wake, Wake::Refresh));
+        });
+    }
+
+    #[test]
+    fn an_inactive_actor_ignores_fallback_and_signals_until_a_command() {
+        block_on(async {
+            let (tx, rx) = async_channel::bounded::<i32>(1);
+            let mut signals = futures::stream::iter([()]);
+            let waiter = async {
+                next_wake_when_active(
+                    "test-inactive",
+                    &mut signals,
+                    &rx,
+                    Duration::from_millis(1),
+                    Duration::from_millis(2),
+                    false,
+                )
+                .await
+            };
+            let wake = crate::services::runtime::timeout(Duration::from_millis(30), waiter)
+                .await;
+            assert!(wake.is_none(), "inactive actors must not wake on fallback or signals");
+            tx.send(9).await.unwrap();
+            let waiter = async {
+                next_wake_when_active(
+                    "test-inactive",
+                    &mut signals,
+                    &rx,
+                    Duration::from_millis(1),
+                    Duration::from_millis(2),
+                    false,
+                )
+                .await
+            };
+            assert!(matches!(
+                crate::services::runtime::timeout(Duration::from_millis(30), waiter).await,
+                Some(Wake::Command(9))
+            ));
         });
     }
 }

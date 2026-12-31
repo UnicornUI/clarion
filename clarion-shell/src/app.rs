@@ -613,6 +613,8 @@ pub struct Host {
     battery_charge_limit: Option<f64>,
     /// In-process registry of panel manifests and their runtime enabled flags.
     panel_registry: PanelRegistry,
+    /// Last interest flags sent to the network/bluetooth/media actors.
+    system_interest: (bool, bool),
     pub catalog: Arc<AppCatalog>,
     pub launch_history: Arc<LaunchHistory>,
     pub file_hits: Arc<Vec<FileHit>>,
@@ -827,6 +829,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 power_profile_pending: None,
                 battery_charge_limit: None,
                 panel_registry: PanelRegistry::with_builtins(),
+                system_interest: (false, false),
                 catalog: Arc::new(AppCatalog::default()),
                 launch_history,
                 file_hits: Arc::default(),
@@ -1721,6 +1724,27 @@ impl Host {
     fn changed_only(&mut self, dirty: Dirty, cx: &mut Context<Self>) {
         self.changed_inner(cx, dirty);
     }
+    /// Network/Bluetooth/MPRIS only feed the control center; outside it the
+    /// actors sleep on their command channel instead of keeping fallback
+    /// timers and D-Bus signal streams active. The control center asks for a
+    /// fresh read immediately when it opens.
+    fn sync_system_interest(&mut self) {
+        let active = matches!(self.panel, Some(Panel::Controls));
+        let interest = (active, active);
+        if self.system_interest == interest {
+            return;
+        }
+        self.system_interest = interest;
+        let _ = self
+            .service
+            .try_send(services::Command::System(
+                crate::services::system::SystemCommand::SetInterest {
+                    media: interest.0,
+                    network: interest.1,
+                },
+            ));
+    }
+
     /// Nudges the deadline loop after state that can change `next_wake`.
     /// A full channel already carries a wake; dropping the extra is fine.
     fn wake_scheduler(&self) {
@@ -1928,6 +1952,7 @@ impl Host {
         }
         // Any state change proves the event loop is alive: the first tick
         // after it must not treat the previous gap as a resume repaint.
+        self.sync_system_interest();
         self.last_tick = Instant::now();
         self.trim_due = Some(Instant::now() + scheduler::IDLE_TRIM_DELAY);
         self.wake_scheduler();
@@ -5688,6 +5713,36 @@ mod panel_registry_tests {
             assert_eq!(host.panel, Some(Panel::Battery));
             assert!(host.popup.is_some());
         });
+    }
+
+    #[gpui::test]
+    fn control_center_gates_network_bluetooth_and_media_interest(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::services::Command as ServiceCommand;
+        use crate::services::system::SystemCommand;
+        let host =
+            cx.update(|cx| testing::test_host(cx, AppCatalog::default(), HashMap::new()));
+        let service = cx.update(|cx| testing::capture_service(&host, cx));
+        host.update(cx, |host, cx| {
+            host.prefs.reduce_motion = true;
+            host.open(Panel::Controls, cx);
+        });
+        match service.try_recv() {
+            Ok(ServiceCommand::System(SystemCommand::SetInterest {
+                media: true,
+                network: true,
+            })) => {}
+            other => panic!("expected active interest, got {other:?}"),
+        }
+        host.update(cx, |host, cx| host.close(cx));
+        match service.try_recv() {
+            Ok(ServiceCommand::System(SystemCommand::SetInterest {
+                media: false,
+                network: false,
+            })) => {}
+            other => panic!("expected inactive interest, got {other:?}"),
+        }
     }
 
     #[gpui::test]

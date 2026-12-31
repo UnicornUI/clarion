@@ -4649,7 +4649,6 @@ impl SettingsApp {
         );
 
         let launcher_flag = entity.clone();
-        let downloads = entity.clone();
         let minimize = entity.clone();
         let icons = entity.clone();
         let more = widgets::stack(
@@ -4663,14 +4662,12 @@ impl SettingsApp {
                     launcher_flag,
                     |prefs, value| prefs.show_launcher = value,
                 ),
-                toggle_row(
+                widgets::locked_row(
                     "显示下载目录",
                     "dock-downloads",
-                    self.prefs.show_downloads,
+                    "当前版本尚未实现",
                     p,
                     cx,
-                    downloads,
-                    |prefs, value| prefs.show_downloads = value,
                 ),
                 toggle_row(
                     "最小化到应用图标",
@@ -7970,7 +7967,6 @@ impl SettingsApp {
     ) -> AnyElement {
         let height_entity = entity.clone();
         let background_entity = entity.clone();
-        let autohide_entity = entity.clone();
         let date_entity = entity.clone();
         let seconds_entity = entity.clone();
         div()
@@ -8006,14 +8002,12 @@ impl SettingsApp {
                             background_entity,
                             |prefs, value| prefs.bar_background = value,
                         ),
-                        toggle_row(
+                        widgets::locked_row(
                             "自动隐藏菜单栏",
                             "bar-autohide",
-                            self.prefs.bar_auto_hide,
+                            "当前版本尚未实现",
                             p,
                             cx,
-                            autohide_entity,
-                            |prefs, value| prefs.bar_auto_hide = value,
                         ),
                     ],
                     p,

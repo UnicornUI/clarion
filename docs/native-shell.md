@@ -53,7 +53,10 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
 `Preferences::apply_patch` 与校验，再走同一套偏好发布/保存流程；`Preferences` 的序列化字段
 与 `PATCH_KEYS` 有审计测试，任何新设置项都必须可经补丁与 `config set` 修改（`wallpaper_dir`
 此前遗漏已补齐）；`clarion-settings-core` 的审计测试还要求 `CommonSettings` 每个字段都
-出现在 `apply()` 的 `changed!/scalar!/pair!` 中（`border_gradient_in` 曾漏写并已修复）。`watchdog` 由界面线程回答并返回 `last_tick_age_ms`，用于区分命令线程存活与
+出现在 `apply()` 的 `changed!/scalar!/pair!` 中（`border_gradient_in` 曾漏写并已修复）。
+`clarion-shell/tests/settings_audit.rs` 还要求每个 `Preferences` 字段被 Shell 读取，或列在
+`LOCKED_PREFERENCE_FIELDS` 并在设置页以 `locked_row` 显示禁用开关与“当前版本尚未实现”
+（目前 `bar_auto_hide`、`show_downloads`）。`watchdog` 由界面线程回答并返回 `last_tick_age_ms`，用于区分命令线程存活与
 界面线程卡住。
 
 ## 面板注册表
@@ -104,6 +107,10 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
   在 `system/mod.rs` 的路由里登记，并让 `Host::apply_system_update` 处理新的
   `SystemUpdate`（包括 `Dirty` 位）。不要在 backend 里恢复 `system_worker`。
 - `SystemSnapshot` 仍是 UI 合并视图；领域补丁不能绕过 `SystemUpdate` 直接改 GPU/UI。
+- `network` / `bluetooth` / `mpris` 只有在控制中心（`Panel::Controls`）打开时才保持
+  fallback 和信号唤醒；其它时候停在命令通道，Host 通过 `SystemCommand::SetInterest`
+  开关，打开控制中心会立即触发一次读取。`clock` / `audio` / `power` / `backlight` /
+  `trash` 常驻以维持顶栏、硬件按键 OSD 和 Dock 废纸篓图标。
 - 信号订阅必须走 `actor::signals_from`：它先把 well-known name 解析成当前 owner 的
   unique name 再建 match rule。zbus 的客户端匹配无法比较 well-known sender，而同一个
   连接上的每个订阅都会收到「为别的订阅投递」的消息；用 well-known rule 订阅会让

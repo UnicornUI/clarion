@@ -111,6 +111,11 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `playerctl`/`brightnessctl`。新增领域时在 `system/mod.rs` 路由并让 Host 的
   `apply_system_update` 处理补丁。阻塞客户端库保留命名线程
   （`clarion-clipboard`、`clarion-audio-*`、`clarion-backlight`）。
+  `network` / `bluetooth` / `mpris` actor 用 `next_wake_when_active` 按 UI 需求休眠：
+  初始读一次快照后停在命令通道，`Host::sync_system_interest` 只在 `Panel::Controls`
+  打开时发 `SystemCommand::SetInterest { media: true, network: true }`，关闭后发
+  `false`；新增显示这些状态的 UI 要同步扩展 interest 条件。`clock` / `audio` /
+  `power` / `backlight` / `trash` 常驻（顶栏、按键 OSD、Dock 废纸篓图标）。
 - `clarion-shell/src/shell_commands.rs`：命令 socket 的单一命令目录、参数解析与 JSON
   视图（`commands`、`state`、`views`、`watchdog`、`config get/set`、
   `volume`/`brightness`/`media`/`power`/`trash`/`facts`；旧面板命令、
@@ -554,6 +559,12 @@ P1c（剪贴板模式）、P2（持久化/目录/排序）、P3（文件 walker�
   `apply_common_settings`（一次只写一份）。设置项审计测试要求 `Preferences`
   序列化字段与 `PATCH_KEYS` 一致，`CommonSettings` 每个字段都在 `apply()` 的
   `changed!/scalar!/pair!` 中出现；新增字段先补审计。
+- 设置项审计：`Preferences` 序列化字段与 `PATCH_KEYS` 一致；`CommonSettings` 每个
+  字段都在 `apply()` 的 `changed!/scalar!/pair!` 中出现；`clarion-shell/tests/settings_audit.rs`
+  要求每个 `Preferences` 字段要么被 Shell 生产代码引用、要么在
+  `clarion_preferences::LOCKED_PREFERENCE_FIELDS` 中并在设置页用
+  `widgets::locked_row(title, id, reason, ...)` 显示禁用开关与原因（当前
+  `bar_auto_hide`、`show_downloads`）。新增设置先补消费或 locked 行与审计。
 - 新增页面：在 `nav.rs` 登记（有真实页面才设 `implemented: true`），在
   `SettingsApp::page` 分发；配置逻辑优先放进 `clarion-settings-core` 并补测试。
 - 静态资源统一在 `clarion-settings/assets/`：`clarion-settings.png` 供桌面入口与

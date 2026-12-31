@@ -8,7 +8,7 @@ use zbus::Connection;
 use zbus::zvariant::OwnedObjectPath;
 
 use super::{NetworkState, SystemCommand, SystemUpdate};
-use crate::services::actor::{next_wake, proxy, signals_from, Wake};
+use crate::services::actor::{next_wake_when_active, proxy, signals_from, Wake};
 use crate::services::{runtime, Event};
 
 const NM: &str = "org.freedesktop.NetworkManager";
@@ -71,6 +71,7 @@ pub fn start(events: Sender<Event>) -> Sender<SystemCommand> {
 async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>) {
     let mut signals = signal_stream().await;
     let mut last: Option<NetworkState> = None;
+    let mut active = false;
     loop {
         let connection = runtime::system().await.ok();
         let state = read_state(connection.as_ref()).await;
@@ -80,8 +81,18 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>) {
                 .await;
             last = Some(state);
         }
-        match next_wake("network", &mut signals, &commands, DEBOUNCE, FALLBACK).await {
+        match next_wake_when_active(
+            "network",
+            &mut signals,
+            &commands,
+            DEBOUNCE,
+            FALLBACK,
+            active,
+        )
+        .await
+        {
             Wake::Command(SystemCommand::Shutdown) | Wake::Closed => return,
+            Wake::Command(SystemCommand::SetInterest { network, .. }) => active = network,
             Wake::Command(_) | Wake::Refresh => {}
         }
     }

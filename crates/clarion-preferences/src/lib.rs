@@ -763,6 +763,11 @@ impl Preferences {
     }
 }
 
+/// Preferences that are persisted and editable at the model level but have no
+/// Shell consumer yet. Settings shows them as locked with a reason instead of
+/// presenting an active toggle that does nothing.
+pub const LOCKED_PREFERENCE_FIELDS: &[&str] = &["bar_auto_hide", "show_downloads"];
+
 const PATCH_KEYS: &[&str] = &[
     "theme",
     "accent",

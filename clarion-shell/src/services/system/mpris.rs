@@ -13,7 +13,7 @@ use zbus::zvariant::OwnedValue;
 
 use super::{MediaControl, MediaSnapshot, MediaState, SystemCommand, SystemUpdate};
 use crate::preferences::Environment;
-use crate::services::actor::{next_wake, proxy, Wake};
+use crate::services::actor::{next_wake_when_active, proxy, Wake};
 use crate::services::{runtime, Event};
 
 const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
@@ -181,6 +181,7 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>, environme
     let mut signals = signal_stream().await;
     let mut last: Option<MediaState> = None;
     let mut art_cache = None;
+    let mut active = false;
     loop {
         let connection = runtime::session().await.ok();
         let state = read_state(connection.as_ref(), &environment, &mut art_cache).await;
@@ -195,8 +196,18 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>, environme
         } else {
             IDLE
         };
-        match next_wake("mpris", &mut signals, &commands, DEBOUNCE, fallback).await {
+        match next_wake_when_active(
+            "mpris",
+            &mut signals,
+            &commands,
+            DEBOUNCE,
+            fallback,
+            active,
+        )
+        .await
+        {
             Wake::Command(SystemCommand::Shutdown) | Wake::Closed => return,
+            Wake::Command(SystemCommand::SetInterest { media, .. }) => active = media,
             Wake::Command(SystemCommand::Media(control)) => {
                 if let Ok(connection) = runtime::session().await {
                     if let Err(error) = transport(&connection, &control).await {
