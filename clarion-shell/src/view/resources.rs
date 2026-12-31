@@ -20,12 +20,15 @@ fn text(value: String, size: f32, weight: FontWeight, color: Hsla, cx: &App) -> 
 fn ring_meter(value: Option<f32>, color: Hsla, track: Hsla, size: f32, stroke: f32) -> AnyElement {
     let fraction = value.unwrap_or(0.).clamp(0., 1.);
     div()
-        .relative()
+        .flex()
         .flex_none()
+        .items_center()
+        .justify_center()
         .size(px(size))
-        .child(gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
                 let center = bounds.center();
                 let radius =
                     f32::from(bounds.size.width.min(bounds.size.height)) / 2. - stroke / 2.;
@@ -69,8 +72,9 @@ fn ring_meter(value: Option<f32>, color: Hsla, track: Hsla, size: f32, stroke: f
                     );
                 }
             },
-        ))
-        .size_full()
+            )
+            .size(px(size)),
+        )
         .into_any_element()
 }
 
@@ -79,9 +83,10 @@ fn sparkline(history: &[f32], color: Hsla, height: f32) -> AnyElement {
     div()
         .w_full()
         .h(px(height))
-        .child(gpui::canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
+        .child(
+            gpui::canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
                 let width = f32::from(bounds.size.width);
                 let height = f32::from(bounds.size.height);
                 if width <= 0. || height <= 0. {
@@ -131,8 +136,10 @@ fn sparkline(history: &[f32], color: Hsla, height: f32) -> AnyElement {
                     window.paint_path(path, color);
                 }
             },
-        ))
-        .size_full()
+            )
+            .w_full()
+            .h(px(height)),
+        )
         .into_any_element()
 }
 

@@ -354,8 +354,9 @@ pub struct ShellView {
     /// An application menu opened from a launcher tile. The card is its own
     /// surface over the launcher; the launcher itself stays open underneath.
     launcher_menu: Option<LauncherMenu>,
-    /// Low-cadence repaint task driving the media waveform only while playing.
-    media_wave_ticker: Option<Task<()>>,
+    /// Child entities owning the bar/media-card waveform animations.
+    bar_wave: media::WaveHandle,
+    card_wave: media::WaveHandle,
     cached_snapshot: std::sync::Weak<ViewState>,
     /// Frames painted by this surface. Used by tests that prove unrelated
     /// host updates do not repaint the Dock.
@@ -823,6 +824,16 @@ impl ShellView {
         .detach();
         let dock_motion = macos_dock::DockViewMotion::new(state.dock_revealed);
         let drawer = macos_dock::DockDrawerMotion::new();
+        let bar = state.prefs.bar_height as f32;
+        let bar_scale = (bar / 40.).clamp(0.7, 2.);
+        let bar_wave = media::WaveHandle::new(
+            "media-chip-waveform",
+            (24. * bar_scale).clamp(18., 28.),
+            3.,
+            2.5,
+            cx,
+        );
+        let card_wave = media::WaveHandle::new("media-card-waveform", 40., 4., 3., cx);
         Self {
             host,
             state,
@@ -899,7 +910,8 @@ impl ShellView {
             submenu_motion: Default::default(),
             popup_height_motion: None,
             launcher_menu: None,
-            media_wave_ticker: None,
+            bar_wave,
+            card_wave,
             cached_snapshot: Default::default(),
             #[cfg(test)]
             render_count: 0,
@@ -4408,7 +4420,7 @@ impl Render for ShellView {
         let width = f32::from(window.viewport_size().width);
         let height = f32::from(window.viewport_size().height);
         let (startup_opacity, startup_dx, startup_dy) = self.startup_frame(window);
-        self.ensure_media_wave_animation(host, cx);
+        self.sync_media_wave_views(host, p, cx);
         let content = match self.kind {
             Surface::Bar => {
                 // Only the scrimmed bar borrows the compositor frost; a clear

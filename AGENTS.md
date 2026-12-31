@@ -143,8 +143,9 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `Panel`（面板种类）、`Host::open()/close()`、面板窗口的创建与输出选择。
 - 顶栏媒体/资源组件：媒体芯片在左侧（应用名之后、flex spacer 之前），仅在
   `SystemSnapshot.media` 存在时显示：圆形封面、截断标题/艺术家与 9 根律动波形
-  （`view/media.rs`；播放时由 `media_wave_ticker` 每 140ms 通知重绘，暂停/减少动效
-  时静止并在不可见时释放 task）；点击发 `AnchoredPanel(Panel::Media, x)` 打开
+  （`view/media.rs` 的 `WaveView` 子实体；播放时约每 800ms 通知子实体，暂停/减少动效
+  时静止并释放 task——GPUI 根视图重绘整条 bar，140ms 会把 CPU 推到 15–20%，800ms
+  在播放媒体时仍保持 ≤5% 空闲预算）；点击发 `AnchoredPanel(Panel::Media, x)` 打开
   360×320 媒体卡片（封面、标题/艺术家、波形、进度、上一首/播放暂停/下一首）。
   资源芯片在右侧状态区（tray 之后、剪贴板之前），始终显示 CPU / 内存 / GPU 三组
   与 bar 图标同尺寸的细环（默认 22px / 2.6px，track 用 `fg.opacity(0.24)` 保证低占用时仍可辨认）

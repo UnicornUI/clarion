@@ -2,9 +2,11 @@
 use super::*;
 use crate::services::system::{MediaControl, MediaSnapshot, SystemCommand};
 use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 const WAVE_BARS: usize = 9;
-const WAVE_TICK: std::time::Duration = std::time::Duration::new(0, 140_000_000);
+const WAVE_TICK: std::time::Duration = std::time::Duration::new(0, 800_000_000);
 const WAVE_REST: [f32; WAVE_BARS] = [0.42, 0.68, 0.55, 0.82, 0.62, 0.76, 0.48, 0.60, 0.38];
 
 fn label(text: String, size: f32, weight: FontWeight, color: Hsla, cx: &App) -> AnyElement {
@@ -45,91 +47,182 @@ pub(super) fn wave_heights(phase: f32, playing: bool, reduced: bool) -> Vec<f32>
         .collect()
 }
 
-fn media_waveform(
-    id: &'static str,
+/// Configuration shared by the parent view and a waveform child entity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WaveConfig {
+    playing: bool,
+    reduced: bool,
     height: f32,
     bar_width: f32,
     gap: f32,
-    phase: f32,
-    playing: bool,
-    reduced: bool,
-    p: Palette,
-) -> AnyElement {
-    let mut wave = div()
-        .debug_selector(move || id.into())
-        .flex()
-        .items_center()
-        .gap(px(gap))
-        .h(px(height));
-    for (index, value) in wave_heights(phase, playing, reduced).into_iter().enumerate() {
-        let bar_height = (2. + (height - 2.) * value).max(2.);
-        let color = if index % 2 == 0 {
-            p.accent
-        } else {
-            p.accent.opacity(0.58)
-        };
-        wave = wave.child(
-            div()
-                .w(px(bar_width))
-                .h(px(bar_height))
-                .rounded_full()
-                .bg(color),
-        );
+    color: Hsla,
+    dim: Hsla,
+}
+
+impl Default for WaveConfig {
+    fn default() -> Self {
+        Self {
+            playing: false,
+            reduced: false,
+            height: 24.,
+            bar_width: 3.,
+            gap: 2.5,
+            color: Hsla::default(),
+            dim: Hsla::default(),
+        }
     }
-    wave.into_any_element()
+}
+
+/// A tiny child view that owns the media waveform animation. Only this view
+/// rebuilds at the waveform cadence; the parent Bar/Panel keeps its cached
+/// frame while the bars move.
+pub(super) struct WaveView {
+    id: &'static str,
+    config: Rc<RefCell<WaveConfig>>,
+    started: std::time::Instant,
+    ticker: Option<Task<()>>,
+}
+
+impl WaveView {
+    fn render_wave(&self) -> AnyElement {
+        let config = *self.config.borrow();
+        let active = config.playing && !config.reduced;
+        let phase = if active {
+            self.started.elapsed().as_secs_f32()
+        } else {
+            0.
+        };
+        let mut wave = div()
+            .debug_selector(move || self.id.into())
+            .flex()
+            .items_center()
+            .gap(px(config.gap))
+            .h(px(config.height));
+        for (index, value) in wave_heights(phase, config.playing, config.reduced)
+            .into_iter()
+            .enumerate()
+        {
+            let bar_height = (2. + (config.height - 2.) * value).max(2.);
+            let color = if index % 2 == 0 {
+                config.color
+            } else {
+                config.dim
+            };
+            wave = wave.child(
+                div()
+                    .w(px(config.bar_width))
+                    .h(px(bar_height))
+                    .rounded_full()
+                    .bg(color),
+            );
+        }
+        wave.into_any_element()
+    }
+}
+
+impl Render for WaveView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let config = *self.config.borrow();
+        if config.playing && !config.reduced {
+            if self.ticker.is_none() {
+                let executor = cx.background_executor().clone();
+                let task = cx.spawn(async move |this, cx| loop {
+                    executor.timer(WAVE_TICK).await;
+                    let keep = this
+                        .update(cx, |view, cx| {
+                            let config = *view.config.borrow();
+                            let active = config.playing && !config.reduced;
+                            if active {
+                                cx.notify();
+                            }
+                            active
+                        })
+                        .unwrap_or(false);
+                    if !keep {
+                        break;
+                    }
+                });
+                self.ticker = Some(task);
+            }
+        } else {
+            self.ticker = None;
+        }
+        self.render_wave()
+    }
+}
+
+/// Parent-side handle to one waveform child and its shared config.
+pub(super) struct WaveHandle {
+    entity: Entity<WaveView>,
+    config: Rc<RefCell<WaveConfig>>,
+}
+
+impl WaveHandle {
+    pub(super) fn new(
+        id: &'static str,
+        height: f32,
+        bar_width: f32,
+        gap: f32,
+        cx: &mut Context<ShellView>,
+    ) -> Self {
+        let config = Rc::new(RefCell::new(WaveConfig {
+            height,
+            bar_width,
+            gap,
+            ..Default::default()
+        }));
+        let child_config = config.clone();
+        let entity = cx.new(|_| WaveView {
+            id,
+            config: child_config,
+            started: std::time::Instant::now(),
+            ticker: None,
+        });
+        Self { entity, config }
+    }
+
+    fn configure(&self, playing: bool, reduced: bool, color: Hsla, dim: Hsla) -> bool {
+        let mut config = self.config.borrow_mut();
+        let next = WaveConfig {
+            playing,
+            reduced,
+            color,
+            dim,
+            ..*config
+        };
+        if *config == next {
+            return false;
+        }
+        *config = next;
+        true
+    }
 }
 
 impl ShellView {
-    /// Runs a low-cadence repaint clock only while a media waveform is visible
-    /// and actually playing. Dropping the task on pause/reduced-motion parks it.
-    pub(super) fn ensure_media_wave_animation(
-        &mut self,
+    /// Keeps the waveform child entities in step with media playback and the
+    /// current palette. The child notifies only itself, so a playing waveform
+    /// does not rebuild the entire bar or panel view at its cadence.
+    pub(super) fn sync_media_wave_views(
+        &self,
         host: &ViewState,
+        p: Palette,
         cx: &mut Context<Self>,
     ) {
-        let relevant = matches!(self.kind, Surface::Bar)
-            || (matches!(self.kind, Surface::Panel) && matches!(host.panel, Some(Panel::Media)));
-        let active = relevant
-            && host
-                .system
-                .media
-                .as_ref()
-                .is_some_and(|media| media.playing)
-            && !host.prefs.reduce_motion;
-        if !active {
-            self.media_wave_ticker = None;
-            return;
-        }
-        if self.media_wave_ticker.is_some() {
-            return;
-        }
-        let executor = cx.background_executor().clone();
-        let task = cx.spawn(async move |this, cx| loop {
-            executor.timer(WAVE_TICK).await;
-            let keep = this
-                .update(cx, |view, cx| {
-                    let relevant = matches!(view.kind, Surface::Bar)
-                        || (matches!(view.kind, Surface::Panel)
-                            && matches!(view.state.panel, Some(Panel::Media)));
-                    let playing = relevant
-                        && view
-                            .state
-                            .system
-                            .media
-                            .as_ref()
-                            .is_some_and(|media| media.playing)
-                        && !view.state.prefs.reduce_motion;
-                    if playing {
-                        cx.notify();
-                    }
-                    playing
-                })
-                .unwrap_or(false);
-            if !keep {
-                break;
+        let playing = host
+            .system
+            .media
+            .as_ref()
+            .is_some_and(|media| media.playing);
+        let reduced = host.prefs.reduce_motion;
+        let dim = p.accent.opacity(0.58);
+        for handle in [&self.bar_wave, &self.card_wave] {
+            if handle.configure(playing, reduced, p.accent, dim) {
+                let entity = handle.entity.clone();
+                cx.defer(move |cx| {
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                });
             }
-        });
-        self.media_wave_ticker = Some(task);
+        }
     }
 
     fn media_art(image: Option<Arc<Image>>, size: f32, p: Palette, cx: &App) -> AnyElement {
@@ -177,9 +270,6 @@ impl ShellView {
         scale: f32,
         cx: &App,
     ) -> AnyElement {
-        let playing = media.playing;
-        let reduced = self.state.prefs.reduce_motion;
-        let phase = self.popup_epoch.elapsed().as_secs_f32();
         let art_size = (30. * scale).round().clamp(24., 36.);
         let title_max = (width * 0.19).clamp(112., 250.);
         let art = self.cached_media_art(media);
@@ -219,16 +309,7 @@ impl ShellView {
         let h = self.host.clone();
         let output = self.output.clone();
         let art = Self::media_art(art, art_size, p, cx);
-        let wave = media_waveform(
-            "media-chip-waveform",
-            (24. * scale).clamp(18., 28.),
-            3.,
-            2.5,
-            phase,
-            playing,
-            reduced,
-            p,
-        );
+        let wave = self.bar_wave.entity.clone();
         div()
             .id("menu-media")
             .debug_selector(|| "menu-media".into())
@@ -310,8 +391,6 @@ impl ShellView {
     pub(super) fn media_panel(&self, host: &ViewState, p: Palette, cx: &App) -> AnyElement {
         let media = host.system.media.as_ref();
         let playing = media.is_some_and(|media| media.playing);
-        let reduced = host.prefs.reduce_motion;
-        let phase = self.popup_epoch.elapsed().as_secs_f32();
         let mut card = div()
             .debug_selector(|| "media-card".into())
             .w_full()
@@ -428,18 +507,8 @@ impl ShellView {
                 .child(art_element)
                 .child(info),
         );
-        card = card.child(
-            div().px(px(2.)).child(media_waveform(
-                "media-card-waveform",
-                40.,
-                4.,
-                3.,
-                phase,
-                playing,
-                reduced,
-                p,
-            )),
-        );
+        card = card
+            .child(div().px(px(2.)).child(self.card_wave.entity.clone()));
         let (position, length) = (
             media.position.unwrap_or(0.).max(0.),
             media.length.unwrap_or(0.).max(0.),
