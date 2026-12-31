@@ -119,7 +119,9 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
   周期才恢复事件驱动）。
 - 诊断：`clarion-shell-msg frames` / `clarion-shell-msg views` /
   `clarion-shell-msg memory`（JSON）。
-  `frames` 保留 240 帧环，报告 build/interval 分位数、FPS 与 jank。`views` 按
+  `frames` 保留 240 帧环，报告 build/interval 分位数、FPS 与 jank，并在可连接合成器时
+  附带 `compositor_frame_timings`（合成器每输出呈现/调度统计），便于与 Shell 帧环并排
+  对照。`views` 按
   surface 汇总 `frames_last_second`、`age_ms`、`animating`、`build_ms` 分位数、
   `interval_ms` 与尺寸/显存估算，用于找空闲仍在重绘或构建过慢的 view。
   `memory` 的 `shell_surfaces` 列出每个 shell surface 的物理尺寸和

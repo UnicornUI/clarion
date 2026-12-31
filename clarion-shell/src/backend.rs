@@ -441,6 +441,18 @@ fn diagnostic_report(command: &str) -> Option<serde_json::Value> {
     }
 }
 
+fn diagnostic_report_for(
+    command: &str,
+    environment: &Environment,
+) -> Option<serde_json::Value> {
+    match command {
+        "frames" | "diagnostics frames" => Some(
+            crate::diagnostics::frames_report_with_compositor(environment),
+        ),
+        _ => diagnostic_report(command),
+    }
+}
+
 fn send_request(stream: &mut UnixStream, request: &Request) -> Result<Response> {
     let mut bytes = serde_json::to_vec(request)?;
     bytes.push(b'\n');
@@ -1391,6 +1403,7 @@ impl CommandServer {
         let metadata = fs::symlink_metadata(&path)?;
         let identity = (metadata.dev(), metadata.ino());
         listener.set_nonblocking(true)?;
+        let diagnostic_environment = environment.clone();
         thread::Builder::new()
             .name("clarion-shell-panel-commands".into())
             .spawn(move || {
@@ -1484,7 +1497,10 @@ impl CommandServer {
                                                 ),
                                                 CommandKind::Diagnostic => {
                                                     if let Some(report) =
-                                                        diagnostic_report(parsed.name)
+                                                        diagnostic_report_for(
+                                                            parsed.name,
+                                                            &diagnostic_environment,
+                                                        )
                                                     {
                                                         write_json_line(&mut stream, report);
                                                     } else {
@@ -1572,6 +1588,13 @@ mod tests {
     fn diagnostics_commands_are_answered_with_their_report() {
         assert!(diagnostic_report("frames").unwrap()["total_frames"].is_u64());
         assert!(diagnostic_report("diagnostics frames").is_some());
+        let environment = std::collections::HashMap::new();
+        assert!(
+            diagnostic_report_for("frames", &environment)
+                .unwrap()
+                .get("compositor_frame_timings")
+                .is_some()
+        );
         assert!(diagnostic_report("views").unwrap()["views"].is_array());
         assert!(diagnostic_report("diagnostics views").is_some());
         assert!(diagnostic_report("memory").unwrap()["smaps"].is_object());

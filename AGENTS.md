@@ -386,7 +386,8 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   扫描 XDG 目录、2 秒内退出；面板 manifest 注册是纯元数据，普通固定文件夹不在启动时扫描。
 - `clarion-shell-msg {frames,views,memory}` JSON 诊断；`scripts/resource-check.py`
   是只读空闲预算检查（CPU/PSS/RSS/线程/子进程；`nvidia-smi` 可用时加进程级
-  GPU 显存 ≤512 MiB）；`scripts/check_shell_durations.py`
+  GPU 显存 ≤512 MiB）；`frames` 在可连接合成器时附带 `compositor_frame_timings`。
+  `scripts/check_shell_durations.py`
   对生产代码的 `Duration::from_millis` 字面量做 ratchet（基线在
   `scripts/shell_durations_baseline.json`）。
 - `third_party/gpui/0001-glass-region.patch` 的 Wayland 后端会归一化并缓存

@@ -480,6 +480,22 @@ pub fn frames_report() -> Value {
     with_ring(|ring| ring.report(Instant::now()))
 }
 
+/// Shell frame ring plus the compositor's per-output frame timings when the
+/// event socket is reachable, so the two diagnostics can be read side by side.
+pub fn frames_report_with_compositor(environment: &HashMap<String, String>) -> Value {
+    let mut report = frames_report();
+    report["compositor_frame_timings"] = match crate::backend::request(
+        environment,
+        clarion_ipc::Request::FrameTimings,
+    ) {
+        Ok(clarion_ipc::Response::FrameTimings(timings)) => {
+            serde_json::to_value(timings).unwrap_or(Value::Null)
+        }
+        _ => Value::Null,
+    };
+    report
+}
+
 /// Per-surface redraw/build diagnostics plus swapchain estimates.
 pub fn views_report() -> Value {
     let sizes: HashMap<Key, SurfaceSize> = surfaces_snapshot()
@@ -752,6 +768,13 @@ mod tests {
             .all(|surface| surface["label"] != "panel"));
         assert_eq!(report["total_frames"].as_u64(), Some(2));
         assert_eq!(report["samples"].as_u64(), Some(1));
+    }
+
+    #[test]
+    fn compositor_frame_timings_are_optional_in_the_frames_report() {
+        let report = frames_report_with_compositor(&HashMap::new());
+        assert!(report["samples"].is_u64());
+        assert!(report.get("compositor_frame_timings").is_some());
     }
 
     #[test]
