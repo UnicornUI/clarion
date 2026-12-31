@@ -237,6 +237,19 @@ pub struct ServiceOptions {
     pub clock_seconds: bool,
 }
 
+/// Releases startup code once the Shell has settled, then periodically.
+pub(crate) fn start_resident_code_release() {
+    runtime::spawn("resident-code", async {
+        for wait in clarion_residency::INITIAL_DELAYS
+            .into_iter()
+            .chain(std::iter::repeat(clarion_residency::REPEAT_DELAY))
+        {
+            runtime::sleep(wait).await;
+            let _ = runtime::unblock(clarion_residency::release_resident_code).await;
+        }
+    });
+}
+
 pub fn start(sender: Sender<Event>, options: ServiceOptions) -> ServiceHandle {
     let preview = options.preview;
     let (commands, receiver) = async_channel::unbounded();

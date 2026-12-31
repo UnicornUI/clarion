@@ -20,6 +20,7 @@ clarion-theme = { path = "../crates/clarion-theme" }
 clarion-xdg = { path = "../crates/clarion-xdg" }
 clarion-ipc = { path = "../crates/clarion-ipc" }
 clarion-preferences = { path = "../crates/clarion-preferences" }
+clarion-residency = { path = "../crates/clarion-residency" }
 clarion-system-info = { path = "../crates/clarion-system-info" }
 async-channel = "2.5"
 async-executor.workspace = true

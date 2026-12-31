@@ -794,6 +794,9 @@ pub fn run(options: Options) -> anyhow::Result<()> {
             clock_seconds: prefs.clock_show_seconds,
         },
     );
+    if !preview {
+        services::start_resident_code_release();
+    }
     let (desktop_actions, desktop_events) = async_channel::bounded(32);
     let auto_hidden = prefs.dock_auto_hide;
     gpui_platform::application()

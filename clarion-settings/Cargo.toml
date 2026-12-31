@@ -19,6 +19,7 @@ clarion-theme = { path = "../crates/clarion-theme" }
 clarion-ipc = { path = "../crates/clarion-ipc" }
 clarion-config = { path = "../crates/clarion-config" }
 clarion-settings-core = { path = "../crates/clarion-settings-core" }
+clarion-residency = { path = "../crates/clarion-residency" }
 gpui = { workspace = true, features = ["wayland", "image"] }
 gpui_platform = { workspace = true }
 libc = "0.2"

@@ -67,6 +67,7 @@ Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 - `clarion-app-catalog`：已安装应用模型、Open With、`entry` Desktop Entry 解析模块、`identity` 窗口/最近文档/Flatpak 身份匹配、catalog 逐文件 stamp 缓存（含确定性负结果）、`recent` 最近文档模块；不保存当前主题的 `icon_path`。
 - `clarion-system-info`：`SystemFacts`，shell 与 settings 共用；`collect` 不启动进程，`collect_with_probes` 才跑 `lspci`。
 - `clarion-preferences::wallpaper`：`wallpaper.json` 的唯一读写入口（当前壁纸/历史，保留未知字段）。
+- `clarion-residency`：只释放加载器列出的只读文件映射程序代码（`dl_iterate_phdr` + `/proc/self/pagemap` 确认无私有页，再用 `MADV_DONTNEED` 丢本进程映射，保留 page cache）；字体、数据映射和可写段不碰。Shell/Settings 启动 8s、再 52s、之后每 10 分钟调用一次。
 
 约定：新查找逻辑先判断是否属于这些 crate；UI 只保留呈现/策略。缓存是派生数据，
 校验失败一律重建；source stamp 必须在解析前捕获，不能写盘前重新 stat 覆盖。
@@ -116,6 +117,9 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   打开时发 `SystemCommand::SetInterest { media: true, network: true }`，关闭后发
   `false`；新增显示这些状态的 UI 要同步扩展 interest 条件。`clock` / `audio` /
   `power` / `backlight` / `trash` 常驻（顶栏、按键 OSD、Dock 废纸篓图标）。
+  `mpris` 对空/空白 `xesam:title` 用 `xesam:url` 兜底：本地文件取去掉扩展名的文件名，
+  http(s)/rtsp 等取站点 host（不展示 URL path/query）；仍取不到名字时保持原先隐藏
+  媒体的行为。
 - `clarion-shell/src/bin/clarion-shell-msg.rs`：原生 Rust 命令客户端（随
   `clarion-shell` 包构建，安装器复制同目录的 `clarion-shell-msg`）。保留旧 Python 客户端的
   裸行协议、`--json`/未指定命令默认 `spotlight`、legacy `realand-shell.sock` 回退和
@@ -381,8 +385,14 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 
 ## 资源与诊断约束
 
-- `clarion-shell/src/allocator.rs`：glibc `M_ARENA_MAX=2`；Host 最后一次状态变化
-  30 秒后做一次性 `malloc_trim(0)` 然后重新 park（`scheduler::IDLE_TRIM_DELAY`）。
+- `clarion-shell/src/allocator.rs`：glibc `M_ARENA_MAX=2`、固定
+  `M_MMAP_THRESHOLD=512 KiB`（避免大块释放后动态阈值把缓冲留在 arena）；Host 最后
+  一次状态变化 30 秒后做一次性 `malloc_trim(0)` 然后重新 park
+  （`scheduler::IDLE_TRIM_DELAY`）。Settings 启动也做同样的 glibc 配置。
+- Shell/Settings 启动后通过 `clarion-residency` 在 8s、60s、之后每 10 分钟释放一次
+  只读文件映射程序代码；只处理 loader 列出的对象（自身及 ≥16 MiB 的库），且整段在
+  pagemap 中都必须仍是文件的干净页。不要恢复扫描 `/proc/self/maps` 或对字体/堆做
+  `MADV_DONTNEED`。
 - `window_options` 对真实 layer surface 设 `inactive_frame_interval: None`（layer
   surface 不会 active，否则被压到 ~30fps）；preview 窗口保留默认节流。
 - 输出几何以合成器 `LogicalOutput` 为准，GPUI display bounds 只作兜底；`App::observe_displays`

@@ -108,6 +108,8 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
   在 `system/mod.rs` 的路由里登记，并让 `Host::apply_system_update` 处理新的
   `SystemUpdate`（包括 `Dirty` 位）。不要在 backend 里恢复 `system_worker`。
 - `SystemSnapshot` 仍是 UI 合并视图；领域补丁不能绕过 `SystemUpdate` 直接改 GPU/UI。
+- `mpris` 的标题为空时用 `xesam:url` 兜底：本地文件显示去掉扩展名的文件名，网络流只
+  显示站点 host，不泄露 URL path/query；仍没有名字才隐藏媒体条目。
 - `network` / `bluetooth` / `mpris` 只有在控制中心（`Panel::Controls`）打开时才保持
   fallback 和信号唤醒；其它时候停在命令通道，Host 通过 `SystemCommand::SetInterest`
   开关，打开控制中心会立即触发一次读取。`clock` / `audio` / `power` / `backlight` /
@@ -150,7 +152,14 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
   面板/OSD/通知保持内容尺寸。
   `M_ARENA_MAX` A/B（同代码，重启后空闲 35 s 采样）：arena 1 PSS 178.4 MiB /
   RSS 256.8 MiB，arena 2 PSS 181.9 MiB / RSS 260.3 MiB，线程同为 32、子进程 0；
-  保留 arena 2 以减少多 worker 分配争用。`diagnostics.rs` 的
+  保留 arena 2 以减少多 worker 分配争用。glibc `M_MMAP_THRESHOLD` 固定为 512 KiB，
+  避免首次大块释放后动态阈值升高，把壁纸/图标等一次性缓冲留在 arena 顶部；Shell 与
+  Settings 启动时都配置。Shell/Settings 的 `clarion-residency` 还会在启动 8s、再
+  52s、之后每 10 分钟释放只读文件映射程序代码（只处理 loader 列出的自身与 ≥16 MiB
+  库，pagemap 确认整段没有私有/可写页才 `MADV_DONTNEED`；字体与数据映射不碰，代码
+  仍留在 page cache）。2026-12-31 双输出空闲实测（重启后）：启动 2s PSS 164.8 MiB /
+  RSS 245.4 MiB / file PSS 84.3 MiB，10s 151.6 / 177.9 / 69.3，65s 149.5 / 175.6 / 67.0；
+  释放只降文件代码页，匿名堆不回收。`diagnostics.rs` 的
   `documented_swapchain_budget_table_and_thresholds` 测试把上表的前五类
   4K/3200×2000/Dock/Bar/面板估算和 260 MiB 合计、160 MiB 单屏阈值固定下来；
   驱动 fdinfo 在 i915 会话中只给出全 0 的 `drm-*` 计数，因此实际显存仍需在

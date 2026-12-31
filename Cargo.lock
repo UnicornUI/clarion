@@ -1265,6 +1265,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "clarion-residency"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "clarion-scene"
 version = "0.1.0"
 
@@ -1278,6 +1286,7 @@ dependencies = [
  "clarion-config",
  "clarion-ipc",
  "clarion-preferences",
+ "clarion-residency",
  "clarion-settings-core",
  "clarion-system-info",
  "clarion-theme",
@@ -1325,6 +1334,7 @@ dependencies = [
  "clarion-ipc",
  "clarion-launcher",
  "clarion-preferences",
+ "clarion-residency",
  "clarion-system-info",
  "clarion-theme",
  "clarion-xdg",

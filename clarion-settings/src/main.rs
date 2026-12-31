@@ -1,5 +1,6 @@
 //! Native GPUI system settings for Clarion.
 
+mod allocator;
 mod app;
 mod bridge;
 mod compositor;
@@ -35,6 +36,7 @@ struct Cli {
 }
 
 fn main() -> anyhow::Result<()> {
+    allocator::configure();
     let cli = Cli::parse();
     if cli.light && cli.dark {
         anyhow::bail!("--light and --dark conflict");
@@ -61,6 +63,7 @@ fn main() -> anyhow::Result<()> {
         .with_assets(SettingsAssets)
         .run(move |cx: &mut App| {
             icons::set_svg_renderer(cx.svg_renderer());
+            start_resident_code_release(cx);
             input::TextInput::bind_keys(cx);
             let bounds = Bounds::new(point(px(120.), px(80.)), size(px(1200.), px(900.)));
             let options = WindowOptions {
@@ -95,6 +98,25 @@ fn main() -> anyhow::Result<()> {
             }
         });
     Ok(())
+}
+
+/// Releases startup code once Settings has settled, then periodically.
+fn start_resident_code_release(cx: &App) {
+    let executor = cx.background_executor().clone();
+    let timers = executor.clone();
+    executor
+        .spawn(async move {
+            for wait in clarion_residency::INITIAL_DELAYS
+                .into_iter()
+                .chain(std::iter::repeat(clarion_residency::REPEAT_DELAY))
+            {
+                timers.timer(wait).await;
+                let _ = timers
+                    .spawn_blocking(clarion_residency::release_resident_code)
+                    .await;
+            }
+        })
+        .detach();
 }
 
 struct SettingsAssets;

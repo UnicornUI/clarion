@@ -1,0 +1,13 @@
+[package]
+name = "clarion-residency"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Safe release of resident file-backed program code pages"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true
