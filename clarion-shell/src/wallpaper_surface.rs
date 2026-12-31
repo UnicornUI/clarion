@@ -26,6 +26,10 @@ use wayland_client::{
 use wayland_protocols::wp::alpha_modifier::v1::client::{
     wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1,
 };
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+};
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
 
 use crate::preferences::WallpaperTransition;
@@ -162,6 +166,10 @@ struct WallpaperLayer {
     output: OutputId,
     surface: wl_surface::WlSurface,
     layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    viewport: Option<wp_viewport::WpViewport>,
+    fractional_scale: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
+    /// Preferred output scale in 1/120 units (e.g. 150 = 1.25x).
+    preferred_scale: u32,
     width: u32,
     height: u32,
     scale: i32,
@@ -180,12 +188,16 @@ struct FadeOverlay {
     surface: wl_surface::WlSurface,
     layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
     modifier: wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+    viewport: Option<wp_viewport::WpViewport>,
+    fractional_scale: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
+    preferred_scale: u32,
     surface_id: u32,
     width: u32,
     height: u32,
     scale: i32,
     buffers: Vec<wl_buffer::WlBuffer>,
     configured: bool,
+    mapped: bool,
 }
 
 struct CompositorFade {
@@ -193,6 +205,19 @@ struct CompositorFade {
     duration: Duration,
     width: u32,
     height: u32,
+    buffer_scale: i32,
+    new_pixels: Arc<Vec<u8>>,
+}
+
+struct PreparedTransition {
+    surface_id: u32,
+    width: u32,
+    height: u32,
+    buffer_scale: i32,
+    new_pixels: Vec<u8>,
+    kind: WallpaperTransition,
+    old_pixels: Option<Vec<u8>>,
+    duration: Duration,
 }
 
 struct Transition {
@@ -210,6 +235,8 @@ struct State {
     shm: wl_shm::WlShm,
     layer_shell: zwlr_layer_shell_v1::ZwlrLayerShellV1,
     alpha_modifier: Option<wp_alpha_modifier_v1::WpAlphaModifierV1>,
+    viewporter: Option<wp_viewporter::WpViewporter>,
+    fractional_scale_manager: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     qh: QueueHandle<State>,
     outputs: HashMap<u32, OutputState>,
     layers: HashMap<u32, WallpaperLayer>,
@@ -250,14 +277,13 @@ impl State {
     fn create_layer_surface(
         &self,
         output: &wl_output::WlOutput,
-        scale: i32,
         surface_id: u32,
     ) -> (wl_surface::WlSurface, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1) {
         let surface = self.compositor.create_surface(&self.qh, ());
         let region = self.compositor.create_region(&self.qh, ());
         surface.set_input_region(Some(&region));
         region.destroy();
-        surface.set_buffer_scale(scale);
+        surface.set_buffer_scale(1);
         let layer = self.layer_shell.get_layer_surface(
             &surface,
             Some(output),
@@ -285,25 +311,49 @@ impl State {
         };
         let output_proxy = output.output.clone();
         let scale = output.scale.max(1);
+        let preferred_scale = scale as u32 * 120;
         let surface_id = self.next_surface;
         self.next_surface = self.next_surface.wrapping_add(1);
-        let (surface, layer) = self.create_layer_surface(&output_proxy, scale, surface_id);
+        let (surface, layer) = self.create_layer_surface(&output_proxy, surface_id);
+        let viewport = self
+            .viewporter
+            .as_ref()
+            .map(|viewporter| viewporter.get_viewport(&surface, &self.qh, ()));
+        let fractional_scale = self.fractional_scale_manager.as_ref().map(|manager| {
+            manager.get_fractional_scale(&surface, &self.qh, SurfaceId(surface_id))
+        });
         let overlay = if let Some(manager) = self.alpha_modifier.clone() {
             let overlay_id = self.next_surface;
             self.next_surface = self.next_surface.wrapping_add(1);
             let (overlay_surface, overlay_layer) =
-                self.create_layer_surface(&output_proxy, scale, overlay_id);
+                self.create_layer_surface(&output_proxy, overlay_id);
+            let overlay_viewport = self
+                .viewporter
+                .as_ref()
+                .map(|viewporter| viewporter.get_viewport(&overlay_surface, &self.qh, ()));
+            let overlay_fractional =
+                self.fractional_scale_manager.as_ref().map(|manager| {
+                    manager.get_fractional_scale(
+                        &overlay_surface,
+                        &self.qh,
+                        SurfaceId(overlay_id),
+                    )
+                });
             let modifier = manager.get_surface(&overlay_surface, &self.qh, ());
             Some(FadeOverlay {
                 surface: overlay_surface,
                 layer: overlay_layer,
                 modifier,
+                viewport: overlay_viewport,
+                fractional_scale: overlay_fractional,
+                preferred_scale,
                 surface_id: overlay_id,
                 width: 0,
                 height: 0,
                 scale,
                 buffers: Vec::new(),
                 configured: false,
+                mapped: false,
             })
         } else {
             None
@@ -314,6 +364,9 @@ impl State {
                 output: OutputId(output_id),
                 surface,
                 layer,
+                viewport,
+                fractional_scale,
+                preferred_scale,
                 width: 0,
                 height: 0,
                 scale,
@@ -345,18 +398,134 @@ impl State {
         if !changed {
             return;
         }
-        for id in self.layers.keys().copied().collect::<Vec<_>>() {
-            let animated = transition != WallpaperTransition::None && !duration.is_zero();
-            match (&old, &path) {
-                (Some(old), Some(new)) if old != new && animated => {
-                    self.start_transition(id, Some(old), new, transition, duration);
-                }
-                (None, Some(new)) if animated => {
-                    self.start_transition(id, None, new, transition, duration);
-                }
-                _ => self.redraw_static(id),
+        let ids = self.layers.keys().copied().collect::<Vec<_>>();
+        let animated = transition != WallpaperTransition::None && !duration.is_zero();
+        if !animated {
+            for id in ids {
+                self.redraw_static(id);
             }
+            return;
         }
+        // Decode every output's frames before starting any animation. A large
+        // 5K image can take a noticeable moment to decode; starting the first
+        // output's fade before decoding the second output would leave the
+        // first fade unframed while the wallpaper thread is blocked, so only
+        // the last output would visibly animate.
+        let mut jobs = Vec::new();
+        for id in ids {
+            let Some(layer) = self.layers.get(&id) else {
+                continue;
+            };
+            let should_animate = match (&old, &path) {
+                (Some(old), Some(new)) => old != new,
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if !should_animate
+                || !layer.configured
+                || layer.width == 0
+                || layer.height == 0
+            {
+                self.redraw_static(id);
+                continue;
+            }
+            let new_path = path.as_ref().unwrap();
+            let (width, height, buffer_scale) = self.layer_buffer_metrics(layer);
+            let Some(new_pixels) = decode_wallpaper(new_path, width, height) else {
+                self.redraw_static(id);
+                continue;
+            };
+            let kind = resolved_transition(transition, new_pixels.len());
+            let old_pixels = if kind == WallpaperTransition::Fade {
+                None
+            } else {
+                match old.as_deref() {
+                    Some(old_path) => match decode_wallpaper(old_path, width, height) {
+                        Some(pixels) => Some(pixels),
+                        None => {
+                            self.redraw_static(id);
+                            continue;
+                        }
+                    },
+                    None => Some(black_pixels(width, height)),
+                }
+            };
+            jobs.push(PreparedTransition {
+                surface_id: id,
+                width,
+                height,
+                buffer_scale,
+                new_pixels,
+                kind,
+                old_pixels,
+                duration,
+            });
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        let started = Instant::now();
+        self.ready.store(false, Ordering::Release);
+        for job in jobs {
+            self.publish_band(&job.new_pixels, job.width, job.height);
+            let new_pixels = Arc::new(job.new_pixels);
+            if job.kind == WallpaperTransition::Fade
+                && self.start_compositor_fade(
+                    job.surface_id,
+                    &new_pixels,
+                    job.width,
+                    job.height,
+                    job.buffer_scale,
+                    job.duration,
+                    started,
+                )
+            {
+                continue;
+            }
+            let old_pixels = match job.old_pixels {
+                Some(pixels) => pixels,
+                None => match old.as_deref() {
+                    Some(old_path) => {
+                        match decode_wallpaper(old_path, job.width, job.height) {
+                            Some(pixels) => pixels,
+                            None => {
+                                self.redraw_static(job.surface_id);
+                                continue;
+                            }
+                        }
+                    }
+                    None => black_pixels(job.width, job.height),
+                },
+            };
+            if let Some(layer) = self.layers.get_mut(&job.surface_id) {
+                detach_overlay(layer);
+                layer.transition = Some(Transition {
+                    old: Arc::new(old_pixels),
+                    new: new_pixels,
+                    kind: job.kind,
+                    started,
+                    duration: job.duration,
+                    width: job.width,
+                    height: job.height,
+                });
+            }
+            self.render_transition(job.surface_id);
+        }
+    }
+
+    fn layer_buffer_metrics(&self, layer: &WallpaperLayer) -> (u32, u32, i32) {
+        let integer_scale = self
+            .outputs
+            .get(&surface_id_output(layer.output))
+            .map(|output| output.scale)
+            .unwrap_or(1);
+        wallpaper_buffer_size(
+            layer.width,
+            layer.height,
+            layer.preferred_scale,
+            layer.viewport.is_some(),
+            integer_scale,
+        )
     }
 
     fn start_transition(
@@ -374,29 +543,25 @@ impl State {
             self.redraw_static(surface_id);
             return;
         }
-        let output_scale = self
-            .outputs
-            .get(&surface_id_output(layer.output))
-            .map(|output| output.scale)
-            .unwrap_or(1)
-            .max(1);
-        let width = layer.width * output_scale as u32;
-        let height = layer.height * output_scale as u32;
-        let Some(new) = decode_wallpaper(new_path, width, height) else {
+        let (width, height, buffer_scale) = self.layer_buffer_metrics(layer);
+        let Some(new_pixels) = decode_wallpaper(new_path, width, height) else {
             self.redraw_static(surface_id);
             return;
         };
-        let kind = resolved_transition(kind, new.len());
+        let kind = resolved_transition(kind, new_pixels.len());
+        let new_pixels = Arc::new(new_pixels);
+        let started = Instant::now();
         self.ready.store(false, Ordering::Release);
-        self.publish_band(&new, width, height);
+        self.publish_band(&new_pixels, width, height);
         if kind == WallpaperTransition::Fade
             && self.start_compositor_fade(
                 surface_id,
-                old_path,
-                &new,
+                &new_pixels,
                 width,
                 height,
+                buffer_scale,
                 duration,
+                started,
             )
         {
             return;
@@ -415,9 +580,9 @@ impl State {
             detach_overlay(layer);
             layer.transition = Some(Transition {
                 old: Arc::new(old),
-                new: Arc::new(new),
+                new: new_pixels,
                 kind,
-                started: Instant::now(),
+                started,
                 duration,
                 width,
                 height,
@@ -426,14 +591,19 @@ impl State {
         self.render_transition(surface_id);
     }
 
+    /// Starts a compositor crossfade by mapping the new image on the transparent
+    /// overlay at alpha 0 and fading it to 1 over the unchanged base surface.
+    /// The base is only replaced when the fade completes.
+    #[allow(clippy::too_many_arguments)]
     fn start_compositor_fade(
         &mut self,
         surface_id: u32,
-        old_path: Option<&Path>,
-        new: &[u8],
+        new_pixels: &Arc<Vec<u8>>,
         width: u32,
         height: u32,
+        buffer_scale: i32,
         duration: Duration,
+        started: Instant,
     ) -> bool {
         let Some(layer) = self.layers.get(&surface_id) else {
             return false;
@@ -441,69 +611,86 @@ impl State {
         let Some(overlay) = layer.overlay.as_ref() else {
             return false;
         };
-        if !overlay.configured || overlay.width == 0 || overlay.height == 0 {
+        if !overlay.configured
+            || !overlay.mapped
+            || overlay.width == 0
+            || overlay.height == 0
+        {
             return false;
         }
-        let old_pixels = match old_path {
-            Some(path) => match decode_wallpaper(path, width, height) {
-                Some(pixels) => pixels,
-                None => return false,
-            },
-            None => black_pixels(width, height),
-        };
-        let output_scale = self
-            .outputs
-            .get(&surface_id_output(layer.output))
-            .map(|output| output.scale)
-            .unwrap_or(1)
-            .max(1);
+        let logical_width = layer.width;
+        let logical_height = layer.height;
         let overlay_id = overlay.surface_id;
-        let Some(old_buffer) =
-            self.create_shm_buffer(overlay_id, width, height, &old_pixels)
+        let previous_fade = layer
+            .compositor_fade
+            .as_ref()
+            .map(|fade| (fade.new_pixels.clone(), fade.width, fade.height));
+        let needs_black_base = !layer.shown;
+        let Some(overlay_buffer) =
+            self.create_shm_buffer(overlay_id, width, height, new_pixels)
         else {
             return false;
         };
-        let Some(new_buffer) =
-            self.create_shm_buffer(surface_id, width, height, new)
-        else {
-            old_buffer.destroy();
-            return false;
-        };
+        // Commit any in-flight fade's target and an initial black base before
+        // putting the new overlay image at alpha 0.
+        let base_pixels = previous_fade.or_else(|| {
+            needs_black_base.then(|| (Arc::new(black_pixels(width, height)), width, height))
+        });
+        let mut base_buffer = None;
+        if let Some((pixels, base_w, base_h)) = base_pixels {
+            let Some(buffer) = self.create_shm_buffer(surface_id, base_w, base_h, &pixels) else {
+                overlay_buffer.destroy();
+                return false;
+            };
+            base_buffer = Some(buffer);
+        }
         let Some(layer) = self.layers.get_mut(&surface_id) else {
-            old_buffer.destroy();
-            new_buffer.destroy();
+            overlay_buffer.destroy();
+            if let Some(buffer) = base_buffer {
+                buffer.destroy();
+            }
             return false;
         };
+        if layer.scale != buffer_scale {
+            layer.scale = buffer_scale;
+            layer.surface.set_buffer_scale(buffer_scale);
+        }
+        if let Some(viewport) = layer.viewport.as_ref() {
+            viewport.set_destination(logical_width as i32, logical_height as i32);
+        }
+        if let Some(buffer) = base_buffer {
+            layer.surface.attach(Some(&buffer), 0, 0);
+            layer
+                .surface
+                .damage_buffer(0, 0, width as i32, height as i32);
+            layer.surface.commit();
+            layer.buffers.push(buffer);
+            layer.shown = true;
+        }
         if let Some(overlay) = layer.overlay.as_mut() {
-            if overlay.scale != output_scale {
-                overlay.scale = output_scale;
-                overlay.surface.set_buffer_scale(output_scale);
+            if overlay.scale != buffer_scale {
+                overlay.scale = buffer_scale;
+                overlay.surface.set_buffer_scale(buffer_scale);
             }
-            overlay.surface.attach(Some(&old_buffer), 0, 0);
+            if let Some(viewport) = overlay.viewport.as_ref() {
+                viewport.set_destination(logical_width as i32, logical_height as i32);
+            }
+            overlay.surface.attach(Some(&overlay_buffer), 0, 0);
             overlay
                 .surface
                 .damage_buffer(0, 0, width as i32, height as i32);
-            overlay.modifier.set_multiplier(u32::MAX);
+            overlay.modifier.set_multiplier(fade_multiplier(0.));
             overlay.surface.commit();
-            overlay.buffers.push(old_buffer);
+            overlay.buffers.push(overlay_buffer);
         }
-        if layer.scale != output_scale {
-            layer.scale = output_scale;
-            layer.surface.set_buffer_scale(output_scale);
-        }
-        layer.surface.attach(Some(&new_buffer), 0, 0);
-        layer
-            .surface
-            .damage_buffer(0, 0, width as i32, height as i32);
-        layer.surface.commit();
-        layer.buffers.push(new_buffer);
-        layer.shown = true;
         layer.transition = None;
         layer.compositor_fade = Some(CompositorFade {
-            started: Instant::now(),
+            started,
             duration,
             width,
             height,
+            buffer_scale,
+            new_pixels: Arc::clone(new_pixels),
         });
         true
     }
@@ -543,31 +730,86 @@ impl State {
         let width = fade.width;
         let height = fade.height;
         let done = progress >= 1.;
-        let mut finished = false;
-        if let Some(layer) = self.layers.get_mut(&surface_id) {
-            if let Some(overlay) = layer.overlay.as_mut() {
-                if done {
-                    overlay.surface.attach(None, 0, 0);
-                    overlay.surface.commit();
-                } else {
-                    overlay
-                        .modifier
-                        .set_multiplier(fade_multiplier(progress));
+        if !done {
+            if let Some(layer) = self.layers.get_mut(&surface_id) {
+                if let Some(overlay) = layer.overlay.as_mut() {
+                    overlay.modifier.set_multiplier(fade_multiplier(progress));
                     overlay
                         .surface
                         .damage_buffer(0, 0, width as i32, height as i32);
                     overlay.surface.commit();
                 }
             }
-            if done {
-                layer.compositor_fade = None;
-                finished = true;
-            }
+            return;
         }
-        if finished {
+        let Some(fade) = self
+            .layers
+            .get(&surface_id)
+            .and_then(|layer| layer.compositor_fade.as_ref())
+        else {
+            return;
+        };
+        let pixels = Arc::clone(&fade.new_pixels);
+        let buffer_scale = fade.buffer_scale;
+        let logical_width = self.layers[&surface_id].width;
+        let logical_height = self.layers[&surface_id].height;
+        let Some(buffer) = self.create_shm_buffer(surface_id, width, height, &pixels) else {
+            if let Some(layer) = self.layers.get_mut(&surface_id) {
+                if let Some(overlay) = layer.overlay.as_mut() {
+                    overlay.modifier.set_multiplier(0);
+                    overlay.surface.commit();
+                }
+                layer.compositor_fade = None;
+            }
             self.update_ready();
             trim_allocator();
+            return;
+        };
+        let overlay_id = self.layers[&surface_id]
+            .overlay
+            .as_ref()
+            .map(|overlay| overlay.surface_id);
+        let idle = overlay_id.and_then(|overlay_id| {
+            self.create_shm_buffer(overlay_id, 1, 1, &[0, 0, 0, 0])
+        });
+        if let Some(layer) = self.layers.get_mut(&surface_id) {
+            if layer.scale != buffer_scale {
+                layer.scale = buffer_scale;
+                layer.surface.set_buffer_scale(buffer_scale);
+            }
+            if let Some(viewport) = layer.viewport.as_ref() {
+                viewport.set_destination(logical_width as i32, logical_height as i32);
+            }
+            layer.surface.attach(Some(&buffer), 0, 0);
+            layer
+                .surface
+                .damage_buffer(0, 0, width as i32, height as i32);
+            layer.surface.commit();
+            layer.buffers.push(buffer);
+            layer.shown = true;
+            if let Some(overlay) = layer.overlay.as_mut() {
+                if let Some(idle) = idle {
+                    if overlay.viewport.is_some() {
+                        if let Some(viewport) = overlay.viewport.as_ref() {
+                            viewport.set_destination(
+                                logical_width as i32,
+                                logical_height as i32,
+                            );
+                        }
+                    }
+                    overlay.surface.attach(Some(&idle), 0, 0);
+                    overlay.modifier.set_multiplier(u32::MAX);
+                    overlay.surface.commit();
+                    overlay.buffers.push(idle);
+                } else {
+                    overlay.modifier.set_multiplier(0);
+                    overlay.surface.commit();
+                }
+            }
+            layer.compositor_fade = None;
         }
+        self.update_ready();
+        trim_allocator();
     }
 
     fn render_transition(&mut self, surface_id: u32) {
@@ -652,27 +894,26 @@ impl State {
         if !layer.configured || layer.width == 0 || layer.height == 0 {
             return;
         }
-        let output_scale = self
-            .outputs
-            .get(&surface_id_output(layer.output))
-            .map(|output| output.scale)
-            .unwrap_or(1);
-        let width = layer.width * output_scale.max(1) as u32;
-        let height = layer.height * output_scale.max(1) as u32;
+        let (width, height, buffer_scale) = self.layer_buffer_metrics(layer);
+        let logical_width = layer.width;
+        let logical_height = layer.height;
+        if let Some(viewport) = layer.viewport.as_ref() {
+            viewport.set_destination(logical_width as i32, logical_height as i32);
+        }
         let Some(pixels) = decode_wallpaper(&path, width, height) else {
             self.ready.store(true, Ordering::Release);
             return;
         };
         self.publish_band(&pixels, width, height);
         if let Some(layer) = self.layers.get_mut(&surface_id) {
-            if output_scale != layer.scale {
-                layer.scale = output_scale;
-                layer.surface.set_buffer_scale(output_scale);
+            if buffer_scale != layer.scale {
+                layer.scale = buffer_scale;
+                layer.surface.set_buffer_scale(buffer_scale);
             }
             if let Some(overlay) = layer.overlay.as_mut() {
-                if overlay.scale != output_scale {
-                    overlay.scale = output_scale;
-                    overlay.surface.set_buffer_scale(output_scale);
+                if overlay.scale != buffer_scale {
+                    overlay.scale = buffer_scale;
+                    overlay.surface.set_buffer_scale(buffer_scale);
                 }
             }
         }
@@ -745,28 +986,72 @@ fn detach_overlay(layer: &mut WallpaperLayer) {
         || layer
             .overlay
             .as_ref()
-            .is_some_and(|overlay| !overlay.buffers.is_empty());
+            .is_some_and(|overlay| overlay.mapped && !overlay.buffers.is_empty());
     if active {
         if let Some(overlay) = layer.overlay.as_mut() {
-            overlay.surface.attach(None, 0, 0);
+            // Keep the overlay mapped; unmapping a layer surface requires a
+            // new initial configure before it can map again. Hiding it via a
+            // zero alpha multiplier is immediate and protocol-safe.
+            overlay.modifier.set_multiplier(0);
             overlay.surface.commit();
         }
     }
 }
 
 fn destroy_layer(mut layer: WallpaperLayer) {
+    if let Some(viewport) = layer.viewport.take() {
+        viewport.destroy();
+    }
+    if let Some(fractional) = layer.fractional_scale.take() {
+        fractional.destroy();
+    }
     layer.layer.destroy();
     layer.surface.destroy();
     for buffer in layer.buffers.drain(..) {
         buffer.destroy();
     }
     if let Some(mut overlay) = layer.overlay.take() {
+        if let Some(viewport) = overlay.viewport.take() {
+            viewport.destroy();
+        }
+        if let Some(fractional) = overlay.fractional_scale.take() {
+            fractional.destroy();
+        }
         overlay.modifier.destroy();
         overlay.layer.destroy();
         overlay.surface.destroy();
         for buffer in overlay.buffers.drain(..) {
             buffer.destroy();
         }
+    }
+}
+
+/// Buffer pixels and wl_surface buffer scale for the logical surface size.
+/// With a viewport the destination is the logical size, so the buffer itself
+/// renders at the fractional preferred scale (`preferred_scale / 120`) with
+/// buffer scale 1. Without a viewport the legacy integer ceil scale applies.
+fn wallpaper_buffer_size(
+    logical_width: u32,
+    logical_height: u32,
+    preferred_scale: u32,
+    has_viewport: bool,
+    integer_scale: i32,
+) -> (u32, u32, i32) {
+    if logical_width == 0 || logical_height == 0 {
+        return (0, 0, 1);
+    }
+    if has_viewport {
+        let scale = preferred_scale.max(1) as f64 / 120.0;
+        let width = (f64::from(logical_width) * scale).round().max(1.) as u32;
+        let height = (f64::from(logical_height) * scale).round().max(1.) as u32;
+        (width, height, 1)
+    } else {
+        let scale = integer_scale.max(1);
+        (
+            logical_width.saturating_mul(scale as u32),
+            logical_height.saturating_mul(scale as u32),
+            scale,
+        )
     }
 }
 
@@ -783,9 +1068,9 @@ fn resolved_transition(kind: WallpaperTransition, new_len: usize) -> WallpaperTr
     }
 }
 
-/// Alpha multiplier for a crossfade progress: opaque old at 0, transparent at 1.
+/// Alpha multiplier for a crossfade progress: transparent new at 0, opaque at 1.
 fn fade_multiplier(progress: f32) -> u32 {
-    ((1.0 - progress.clamp(0., 1.)) as f64 * f64::from(u32::MAX)).round() as u32
+    (progress.clamp(0., 1.) as f64 * f64::from(u32::MAX)).round() as u32
 }
 
 fn surface_id_output(id: OutputId) -> u32 {
@@ -958,11 +1243,23 @@ fn run(
     let alpha_modifier = globals
         .bind::<wp_alpha_modifier_v1::WpAlphaModifierV1, _, _>(&qh, 1..=1, ())
         .ok();
+    let viewporter = globals
+        .bind::<wp_viewporter::WpViewporter, _, _>(&qh, 1..=1, ())
+        .ok();
+    let fractional_scale_manager = globals
+        .bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(
+            &qh,
+            1..=1,
+            (),
+        )
+        .ok();
     let mut state = State {
         compositor,
         shm,
         layer_shell,
         alpha_modifier,
+        viewporter,
+        fractional_scale_manager,
         qh,
         outputs: HashMap::new(),
         layers: HashMap::new(),
@@ -1106,13 +1403,15 @@ impl Dispatch<wl_output::WlOutput, OutputId> for State {
                 wl_output::Event::Name { name } => output.name = Some(name),
                 wl_output::Event::Scale { factor } => {
                     output.scale = factor.max(1);
-                    let surfaces = state
-                        .layers
-                        .iter()
-                        .filter_map(|(id, layer)| (layer.output.0 == *id).then_some(*id))
-                        .collect::<Vec<_>>();
-                    for surface in surfaces {
-                        state.redraw(surface);
+                    let scale = output.scale;
+                    // The matching layer-shell configure carries the new
+                    // logical size. Redrawing here would resample the old
+                    // surface dimensions and leave part of the screen bare
+                    // until the configure arrives (e.g. 125% -> 100%).
+                    for layer in state.layers.values_mut() {
+                        if layer.output.0 == id.0 && layer.fractional_scale.is_none() {
+                            layer.preferred_scale = scale.max(1) as u32 * 120;
+                        }
                     }
                 }
                 _ => {}
@@ -1139,17 +1438,61 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, SurfaceId> for State {
                 layer.ack_configure(serial);
                 let is_base = state.layers.contains_key(&id.0);
                 if let Some(surface) = state.layers.get_mut(&id.0) {
+                    let size_changed =
+                        surface.width != width || surface.height != height;
                     surface.width = width;
                     surface.height = height;
                     surface.configured = true;
+                    if width > 0 && height > 0 {
+                        if let Some(viewport) = surface.viewport.as_ref() {
+                            viewport.set_destination(width as i32, height as i32);
+                        }
+                    }
+                    if size_changed {
+                        detach_overlay(surface);
+                    }
+                    // Stretch the already attached buffer to the new logical
+                    // size immediately; decoding the replacement can take a
+                    // short moment and must not leave part of the screen bare.
+                    if size_changed && surface.shown && surface.viewport.is_some() {
+                        surface
+                            .surface
+                            .damage(0, 0, width.max(1) as i32, height.max(1) as i32);
+                        surface.surface.commit();
+                    }
                 } else {
+                    let mut needs_idle = false;
                     for surface in state.layers.values_mut() {
                         if let Some(overlay) = surface.overlay.as_mut() {
                             if overlay.surface_id == id.0 {
                                 overlay.width = width;
                                 overlay.height = height;
                                 overlay.configured = true;
+                                if width > 0 && height > 0 {
+                                    if let Some(viewport) = overlay.viewport.as_ref() {
+                                        viewport.set_destination(width as i32, height as i32);
+                                    }
+                                }
+                                needs_idle = !overlay.mapped && width > 0 && height > 0;
                                 break;
+                            }
+                        }
+                    }
+                    if needs_idle {
+                        if let Some(idle) =
+                            state.create_shm_buffer(id.0, 1, 1, &[0, 0, 0, 0])
+                        {
+                            for surface in state.layers.values_mut() {
+                                if let Some(overlay) = surface.overlay.as_mut() {
+                                    if overlay.surface_id == id.0 {
+                                        overlay.surface.attach(Some(&idle), 0, 0);
+                                        overlay.modifier.set_multiplier(u32::MAX);
+                                        overlay.surface.commit();
+                                        overlay.buffers.push(idle);
+                                        overlay.mapped = true;
+                                        break;
+                                    }
+                                }
                             }
                         }
                     }
@@ -1170,6 +1513,12 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, SurfaceId> for State {
                             .is_some_and(|overlay| overlay.surface_id == id.0)
                         {
                             if let Some(mut overlay) = surface.overlay.take() {
+                                if let Some(viewport) = overlay.viewport.take() {
+                                    viewport.destroy();
+                                }
+                                if let Some(fractional) = overlay.fractional_scale.take() {
+                                    fractional.destroy();
+                                }
                                 overlay.modifier.destroy();
                                 overlay.layer.destroy();
                                 overlay.surface.destroy();
@@ -1188,6 +1537,37 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, SurfaceId> for State {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, SurfaceId> for State {
+    fn event(
+        state: &mut Self,
+        _: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        id: &SurfaceId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            if scale == 0 {
+                return;
+            }
+            // The configure sent for the same output change supplies the new
+            // logical size; wait for it instead of resampling the stale one.
+            if let Some(layer) = state.layers.get_mut(&id.0) {
+                layer.preferred_scale = scale;
+            } else {
+                for layer in state.layers.values_mut() {
+                    if let Some(overlay) = layer.overlay.as_mut() {
+                        if overlay.surface_id == id.0 {
+                            overlay.preferred_scale = scale;
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1227,18 +1607,38 @@ wayland_client::delegate_noop!(State: ignore wl_region::WlRegion);
 wayland_client::delegate_noop!(State: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 wayland_client::delegate_noop!(State: ignore wp_alpha_modifier_v1::WpAlphaModifierV1);
 wayland_client::delegate_noop!(State: ignore wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1);
+wayland_client::delegate_noop!(State: ignore wp_viewporter::WpViewporter);
+wayland_client::delegate_noop!(State: ignore wp_viewport::WpViewport);
+wayland_client::delegate_noop!(State: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn fade_multiplier_spans_opaque_to_transparent() {
-        assert_eq!(fade_multiplier(0.), u32::MAX);
-        assert_eq!(fade_multiplier(1.), 0);
+    fn viewport_fractional_scale_and_integer_fallback_sizes() {
+        assert_eq!(
+            wallpaper_buffer_size(2560, 1600, 150, true, 2),
+            (3200, 2000, 1)
+        );
+        assert_eq!(
+            wallpaper_buffer_size(2560, 1600, 120, true, 2),
+            (2560, 1600, 1)
+        );
+        assert_eq!(
+            wallpaper_buffer_size(2560, 1600, 150, false, 2),
+            (5120, 3200, 2)
+        );
+        assert_eq!(wallpaper_buffer_size(0, 1600, 150, true, 2), (0, 0, 1));
+    }
+
+    #[test]
+    fn fade_multiplier_spans_transparent_to_opaque() {
+        assert_eq!(fade_multiplier(0.), 0);
+        assert_eq!(fade_multiplier(1.), u32::MAX);
         assert_eq!(fade_multiplier(0.5), u32::MAX / 2 + 1);
-        assert_eq!(fade_multiplier(-1.), u32::MAX);
-        assert_eq!(fade_multiplier(2.), 0);
+        assert_eq!(fade_multiplier(-1.), 0);
+        assert_eq!(fade_multiplier(2.), u32::MAX);
     }
 
     #[test]

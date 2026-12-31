@@ -271,11 +271,18 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   为每个输出建 Background layer 的 `wl_shm` surface，输入 region 为空；图片解码后
   写入输出尺寸 buffer，提交后不保留像素。DesktopView 在 Bottom layer 且背景透明，
   所以图标仍在壁纸上；静态时只保留一张输出尺寸 buffer。合成器 advertise
-  `wp_alpha_modifier_v1` 时，`Fade`（含随机选中的淡入）使用输出上方一个常驻透明
-  overlay surface：base 立即换新图，overlay 持有旧图并把 alpha multiplier 从 1
-  降到 0，逐帧只提交 alpha/damage，不再做全屏 CPU 像素合成；overlay 空闲时无 buffer。
-  其他过渡（wipe/滑动/grow）或对方合成器不支持 alpha-modifier 时仍走 CPU
-  `compose_frame`，首次启动从黑色过渡。`WallpaperSurface::ready()` 只在所有输出都提交了
+  `wp_alpha_modifier_v1` 时，`Fade`（含随机选中的淡入）使用输出上方一个常驻映射的
+  透明 overlay surface：空闲挂 1×1 透明 shm buffer（layer-shell unmap 后必须重新
+  initial configure，不能再挂 buffer，因此不要 detach 到无 buffer），过渡时 overlay
+  挂新图并以 alpha multiplier 0→1 淡入，base 保留旧图到结束再换新；逐帧只提交
+  alpha/damage，不做全屏 CPU 像素合成。所有输出的新图先全部解码，再用同一 `started`
+  时刻开始动画，避免大图解码阻塞使先启动的屏幕跳过淡入。分数缩放使用 `wp_viewporter`
+  + `wp_fractional_scale_v1`：viewport destination 始终等于逻辑尺寸，buffer 按
+  preferred_scale/120 解码（无 viewport 时才退回 wl_output 整数 scale）；scale 与
+  preferred_scale 事件只更新状态、等 layer-shell configure 重绘，configure 时先用
+  viewport 把旧 buffer 拉伸到新逻辑尺寸，避免缩放窗口期只覆盖部分屏幕。其他过渡
+  （wipe/滑动/grow）或对方合成器不支持 alpha-modifier 时仍走 CPU `compose_frame`，
+  首次启动从黑色过渡。`WallpaperSurface::ready()` 只在所有输出都提交了
   非过渡帧后才为真；Bar/Dock 必须等这个状态。合成器的 reduced-motion 初始化在输出
   建立时发送，不能放到 Host Ready 的首个 Dock 帧之后，否则会多一次全屏重绘。
 - `clarion-shell/src/desktop_icons.rs`：随包 PNG 图标（含 PNG 旋转）；`assets/icons/` 是

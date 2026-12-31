@@ -177,8 +177,12 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
 `next_deadline`（2s 托盘刷新与最近一条通知过期时间的较小者），不再有 50ms
 固定 tick。壁纸线程（`wallpaper_surface.rs`）同样空闲时 `poll(-1)`，只有正在
 播放过渡时才按 25ms 出帧；`WallpaperSurface::set` 通过 eventfd 唤醒它。合成器注册
-`wp_alpha_modifier_v1` 后，Fade 过渡改由输出上方透明 overlay 的 alpha multiplier
-完成（base 换新图，overlay 旧图 1→0），只提交 alpha/damage，不再每帧整屏 CPU 合成；
+`wp_alpha_modifier_v1` 后，Fade 过渡改由输出上方常驻映射的透明 overlay 完成：overlay
+空闲挂 1×1 透明 shm buffer，过渡时新图以 alpha multiplier 0→1 淡入，base 旧图保留
+到结束再换新，只提交 alpha/damage，不再每帧整屏 CPU 合成；所有输出先完成解码再用同一
+时刻启动动画，避免单屏跳帧。分数缩放使用 `wp_viewporter` + `wp_fractional_scale_v1`，
+viewport destination 跟逻辑尺寸、buffer 按 preferred_scale 解码，缩放事件等 configure
+再重绘并在 configure 时拉伸旧 buffer 覆盖新逻辑尺寸，避免缩放窗口期只覆盖部分屏幕；
 其他过渡或没有该协议时保留 CPU `compose_frame` 回退。GPUI display 变化通过
 `App::observe_displays` 立即触发 `reconcile_outputs`，输出尺寸仍以合成器
 `LogicalOutput` 为准，避免分数缩放后 GPUI bounds 缓存滞后。命令

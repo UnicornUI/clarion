@@ -85,10 +85,8 @@ fn charge_limit(map: &HashMap<String, OwnedValue>) -> Option<f64> {
 }
 
 async fn read_profiles(connection: &Connection) -> Option<(Option<PowerProfile>, Vec<PowerProfile>)> {
-    for (destination, path, _interface) in PROFILES {
-        let Ok(properties) =
-            proxy(connection, destination, path, PROPERTIES_IFACE).await
-        else {
+    for (destination, path, interface) in PROFILES {
+        let Ok(properties) = proxy(connection, destination, path, interface).await else {
             continue;
         };
         let active: String = properties.get_property("ActiveProfile").await.unwrap_or_default();
