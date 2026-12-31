@@ -564,8 +564,10 @@ fn desktop_worker(options: Options, events: Sender<Event>, alive: Arc<AtomicBool
                     if let Ok(Response::Outputs(outputs)) =
                         request(&options.environment, Request::Outputs)
                     {
-                        base.outputs = outputs;
-                        dirty = true;
+                        if base.outputs != outputs {
+                            base.outputs = outputs;
+                            dirty = true;
+                        }
                     }
                     outputs_due = Instant::now() + Duration::from_secs(3);
                 }
