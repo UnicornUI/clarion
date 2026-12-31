@@ -1,6 +1,7 @@
 //! System resource actor: CPU, memory, load and GPU samples for the bar and
 //! detail card.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -9,7 +10,9 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender};
 use futures::FutureExt as _;
 
-use super::{GpuReading, ResourcesState, SystemCommand, SystemUpdate};
+use super::{
+    DiskReading, GpuReading, ResourcesState, SystemCommand, SystemUpdate, TopAppReading,
+};
 use crate::services::{runtime, Event};
 
 /// Number of 1.5-second samples kept for the bar/card sparklines (~60 s).
@@ -18,6 +21,14 @@ const HISTORY: usize = 40;
 const SAMPLE_INTERVAL: Duration = Duration::new(1, 500_000_000);
 /// GPU readings are refreshed at most this often (nvidia-smi spawns a tool).
 const GPU_INTERVAL: Duration = Duration::from_secs(3);
+/// Top-process table cadence (shared with the GPU tick).
+const TOP_INTERVAL: Duration = Duration::from_secs(3);
+/// Filesystem usage cadence.
+const DISK_INTERVAL: Duration = Duration::from_secs(15);
+/// Same directory size floor as the Mandara resources panel.
+const MIN_DISK_BYTES: u64 = 1_000_000_000;
+const MAX_DISKS: usize = 4;
+const TOP_APPS: usize = 5;
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
 
@@ -145,6 +156,7 @@ fn parse_nvidia_gpu(text: &str) -> Option<GpuReading> {
         memory_used: mib(Some(fields[2])),
         memory_total: mib(Some(fields[3])),
         temperature_c: parse_number::<f32>(Some(fields[4])),
+        clock_mhz: parse_number::<u32>(fields.get(5).copied()),
     })
 }
 
@@ -210,6 +222,7 @@ fn read_sysfs_gpu(root: &Path) -> Option<GpuReading> {
             memory_total: read_number::<u64>(device.join("mem_info_vram_total"))
                 .filter(|total| *total > 0),
             temperature_c: read_hwmon_temp(&device.join("hwmon")),
+            clock_mhz: None,
         };
         if reading.utilization.is_some() {
             return Some(reading);
@@ -244,7 +257,7 @@ fn read_gpu() -> Option<GpuReading> {
     if let Some(binary) = nvidia_smi_path() {
         if let Ok(output) = Command::new(binary)
             .args([
-                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,clocks.gr",
                 "--format=csv,noheader,nounits",
             ])
             .stdin(Stdio::null())
@@ -259,6 +272,203 @@ fn read_gpu() -> Option<GpuReading> {
         }
     }
     read_sysfs_gpu(Path::new("/"))
+}
+
+#[derive(Clone, Debug)]
+struct ProcSample {
+    name: String,
+    ticks: u64,
+    start: u64,
+    rss: u64,
+}
+
+fn parse_proc_stat(text: &str) -> Option<ProcSample> {
+    let open = text.find('(')?;
+    let close = text.rfind(')')?;
+    if close <= open {
+        return None;
+    }
+    let name = text[open + 1..close].to_owned();
+    let rest: Vec<&str> = text.get(close + 2..)?.split_whitespace().collect();
+    if rest.len() <= 21 {
+        return None;
+    }
+    let utime = rest[11].parse::<u64>().ok()?;
+    let stime = rest[12].parse::<u64>().ok()?;
+    let start = rest[19].parse::<u64>().ok()?;
+    let rss_pages = rest[21].parse::<u64>().ok()?;
+    Some(ProcSample {
+        name,
+        ticks: utime.saturating_add(stime),
+        start,
+        rss: rss_pages.saturating_mul(4096),
+    })
+}
+
+fn top_apps_from(
+    current: &[(u32, ProcSample)],
+    previous: &HashMap<u32, ProcSample>,
+    total_delta: u64,
+) -> Vec<TopAppReading> {
+    let mut groups: HashMap<String, TopAppReading> = HashMap::new();
+    for (pid, sample) in current {
+        let cpu = previous
+            .get(pid)
+            .filter(|old| old.start == sample.start)
+            .zip((total_delta > 0).then_some(total_delta))
+            .map(|(old, total)| {
+                (sample.ticks.saturating_sub(old.ticks) as f32 / total as f32).clamp(0., 1.)
+            })
+            .unwrap_or(0.);
+        let group = groups.entry(sample.name.clone()).or_insert_with(|| TopAppReading {
+            name: sample.name.clone(),
+            count: 0,
+            cpu: 0.,
+            memory: 0,
+        });
+        group.count = group.count.saturating_add(1);
+        group.cpu = (group.cpu + cpu).min(1.);
+        group.memory = group.memory.saturating_add(sample.rss);
+    }
+    let mut apps: Vec<TopAppReading> = groups.into_values().collect();
+    apps.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)));
+    apps.truncate(TOP_APPS);
+    apps
+}
+
+fn read_proc_samples() -> Vec<(u32, ProcSample)> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_string_lossy().parse::<u32>().ok() else {
+            continue;
+        };
+        if let Ok(text) = std::fs::read_to_string(entry.path().join("stat")) {
+            if let Some(sample) = parse_proc_stat(&text) {
+                out.push((pid, sample));
+            }
+        }
+    }
+    out
+}
+
+const LOCAL_FILESYSTEMS: &[&str] = &[
+    "ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "zfs", "bcachefs", "ntfs", "ntfs3",
+    "exfat", "vfat", "jfs", "reiserfs",
+];
+const SKIPPED_MOUNTS: &[&str] = &["/snap/", "/var/lib/docker", "/run/", "/boot", "/efi"];
+
+fn unescape_mount(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let digits = bytes.get(index + 1..index + 4);
+        match digits {
+            Some(digits)
+                if bytes[index] == b'\\'
+                    && digits.iter().all(|digit| (b'0'..=b'7').contains(digit)) =>
+            {
+                out.push(
+                    digits
+                        .iter()
+                        .fold(0u8, |acc, digit| acc * 8 + (digit - b'0')),
+                );
+                index += 4;
+            }
+            _ => {
+                out.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_mounts(text: &str) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(device), Some(mount), Some(fstype)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if !LOCAL_FILESYSTEMS.contains(&fstype) || !device.starts_with('/') {
+            continue;
+        }
+        let mount = unescape_mount(mount);
+        if SKIPPED_MOUNTS.iter().any(|prefix| mount.starts_with(prefix)) {
+            continue;
+        }
+        match out.iter_mut().find(|(seen, _, _)| seen == device) {
+            Some(existing) if mount.len() < existing.1.len() => existing.1 = mount,
+            Some(_) => {}
+            None => out.push((device.to_owned(), mount, fstype.to_owned())),
+        }
+    }
+    out
+}
+
+fn disk_usage(mount: &str) -> Option<(u64, u64)> {
+    use std::ffi::CString;
+    let path = CString::new(mount.as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+        return None;
+    }
+    let unit = if stat.f_frsize > 0 {
+        stat.f_frsize as u64
+    } else {
+        stat.f_bsize as u64
+    };
+    let total = (stat.f_blocks as u64).saturating_mul(unit);
+    if total == 0 {
+        return None;
+    }
+    let free = (stat.f_bfree as u64).saturating_mul(unit);
+    Some((total.saturating_sub(free), total))
+}
+
+fn disks_from_mounts<F>(mounts: Vec<(String, String, String)>, usage: F) -> Vec<DiskReading>
+where
+    F: Fn(&str) -> Option<(u64, u64)>,
+{
+    let mut disks: Vec<DiskReading> = Vec::new();
+    for (_, mount, fstype) in mounts {
+        let Some((used, total)) = usage(&mount) else {
+            continue;
+        };
+        if total < MIN_DISK_BYTES
+            || disks
+                .iter()
+                .any(|disk| disk.used == used && disk.total == total)
+        {
+            continue;
+        }
+        disks.push(DiskReading {
+            mount,
+            fstype,
+            used,
+            total,
+        });
+    }
+    disks.sort_by_key(|disk| {
+        (
+            disk.mount != "/",
+            disk.mount != "/home",
+            std::cmp::Reverse(disk.total),
+        )
+    });
+    disks.truncate(MAX_DISKS);
+    disks
+}
+
+fn read_disks() -> Vec<DiskReading> {
+    let mounts = parse_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default());
+    disks_from_mounts(mounts, disk_usage)
 }
 
 fn read_cpu() -> Option<CpuTimes> {
@@ -340,6 +550,12 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>) {
     let mut gpu_history = Vec::new();
     let mut gpu: Option<GpuReading> = None;
     let mut gpu_at: Option<Instant> = None;
+    let mut disks = Vec::new();
+    let mut disks_at: Option<Instant> = None;
+    let mut top_apps = Vec::new();
+    let mut top_at: Option<Instant> = None;
+    let mut top_cpu_base = previous_cpu.as_ref().map(|cpu| cpu.total);
+    let mut previous_procs: HashMap<u32, ProcSample> = HashMap::new();
     loop {
         let timer = runtime::sleep(SAMPLE_INTERVAL);
         let command = commands.recv();
@@ -357,7 +573,7 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>) {
             .as_ref()
             .and_then(|current| cpu_usage(previous_cpu.as_ref(), current))
             .unwrap_or(0.);
-        previous_cpu = current_cpu;
+        previous_cpu = current_cpu.clone();
         let memory = read_memory();
         let memory_fraction = if memory.total == 0 {
             0.
@@ -368,6 +584,22 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>) {
         if gpu_at.is_none_or(|at| now.duration_since(at) >= GPU_INTERVAL) {
             gpu = runtime::unblock(read_gpu).await;
             gpu_at = Some(now);
+        }
+        if top_at.is_none_or(|at| now.duration_since(at) >= TOP_INTERVAL) {
+            let current = runtime::unblock(read_proc_samples).await;
+            let current_total = current_cpu.as_ref().map(|cpu| cpu.total);
+            let total_delta = top_cpu_base
+                .zip(current_total)
+                .and_then(|(base, current)| current.checked_sub(base))
+                .unwrap_or(0);
+            top_cpu_base = current_total;
+            top_apps = top_apps_from(&current, &previous_procs, total_delta);
+            previous_procs = current.into_iter().collect();
+            top_at = Some(now);
+        }
+        if disks_at.is_none_or(|at| now.duration_since(at) >= DISK_INTERVAL) {
+            disks = runtime::unblock(read_disks).await;
+            disks_at = Some(now);
         }
         push_history(&mut cpu_history, cpu);
         push_history(&mut memory_history, memory_fraction);
@@ -389,6 +621,8 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>) {
             cpu_temp_c: read_cpu_temp_c(),
             gpu: gpu.clone(),
             gpu_history: gpu_history.clone(),
+            disks: disks.clone(),
+            top_apps: top_apps.clone(),
         };
         if events
             .send(Event::System(SystemUpdate::Resources(state)))
@@ -403,6 +637,7 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use std::path::Path;
 
     #[test]
@@ -430,7 +665,7 @@ mod tests {
     #[test]
     fn nvidia_smi_rows_parse_load_vram_and_temperature() {
         let gpu = parse_nvidia_gpu(
-            "NVIDIA GeForce RTX 4060 Laptop GPU, 7, 3725, 8188, 46\n",
+            "NVIDIA GeForce RTX 4060 Laptop GPU, 7, 3725, 8188, 46, 2100\n",
         )
         .unwrap();
         assert_eq!(gpu.name, "NVIDIA GeForce RTX 4060 Laptop GPU");
@@ -438,6 +673,7 @@ mod tests {
         assert_eq!(gpu.memory_used, Some(3725 * 1024 * 1024));
         assert_eq!(gpu.memory_total, Some(8188 * 1024 * 1024));
         assert_eq!(gpu.temperature_c, Some(46.0));
+        assert_eq!(gpu.clock_mhz, Some(2100));
         assert!(parse_nvidia_gpu("\n").is_none());
         let unavailable = parse_nvidia_gpu("GPU, [N/A], [N/A], [N/A], [N/A]\n").unwrap();
         assert_eq!(unavailable.name, "GPU");
@@ -478,4 +714,53 @@ mod tests {
         assert_eq!(history.first(), Some(&3.0));
         assert_eq!(history.last().copied(), Some((HISTORY + 2) as f32));
     }
+
+    #[test]
+    fn proc_stat_parses_name_ticks_start_and_rss() {
+        let line = "1234 (Web Content) S 100 100 100 0 -1 4194304 10 0 0 0 25 10 0 0 20 0 1 0 98765 123456 64 18446744073709551615\n";
+        let sample = parse_proc_stat(line).unwrap();
+        assert_eq!(sample.name, "Web Content");
+        assert_eq!(sample.ticks, 35);
+        assert_eq!(sample.start, 98765);
+        assert_eq!(sample.rss, 64 * 4096);
+    }
+
+    #[test]
+    fn top_apps_group_by_name_and_drop_vanished_pids() {
+        let previous = HashMap::from([
+            (1, ProcSample { name: "firefox".into(), ticks: 100, start: 5, rss: 0 }),
+            (2, ProcSample { name: "firefox".into(), ticks: 50, start: 6, rss: 0 }),
+        ]);
+        let current = vec![
+            (1, ProcSample { name: "firefox".into(), ticks: 130, start: 5, rss: 100 << 20 }),
+            (2, ProcSample { name: "firefox".into(), ticks: 80, start: 6, rss: 50 << 20 }),
+            (3, ProcSample { name: "terminal".into(), ticks: 20, start: 9, rss: 40 << 20 }),
+        ];
+        let top = top_apps_from(&current, &previous, 200);
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].name, "firefox");
+        assert_eq!(top[0].count, 2);
+        assert!((top[0].cpu - 0.3).abs() < 0.0001);
+        assert_eq!(top[0].memory, 150 << 20);
+        assert_eq!(top[1].name, "terminal");
+        assert_eq!(top[1].cpu, 0.0, "a new process has no previous baseline");
+    }
+
+    #[test]
+    fn mounts_keep_local_filesystems_and_unescape_paths() {
+        let mounts = parse_mounts(
+            "proc /proc proc rw 0 0\n/dev/nvme0n1p2 / ext4 rw 0 0\n/dev/nvme0n1p1 /boot vfat rw 0 0\n/dev/nvme0n1p2 /var/lib/snapd btrfs rw 0 0\n/dev/sda1 /media/My\\040Disk exfat rw 0 0\n",
+        );
+        let disks = disks_from_mounts(mounts, |mount| match mount {
+            "/" => Some((40 << 30, 100 << 30)),
+            "/media/My Disk" => Some((2 << 30, 10 << 30)),
+            _ => None,
+        });
+        assert_eq!(disks.len(), 2);
+        assert_eq!(disks[0].mount, "/");
+        assert_eq!(disks[0].fstype, "ext4");
+        assert_eq!(disks[1].mount, "/media/My Disk");
+        assert_eq!(disks[1].used, 2 << 30);
+    }
+
 }

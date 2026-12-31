@@ -3824,7 +3824,6 @@ impl ShellView {
                 // instead of growing the window.
                 if panel == Panel::Battery
                     || panel == Panel::Media
-                    || panel == Panel::Resources
                     || matches!(panel, Panel::OpenWith { .. })
                 {
                     body = body.child(content);

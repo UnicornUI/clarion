@@ -105,8 +105,8 @@ pub(crate) const CONTROLS_PADDING: f32 = 14.;
 pub(crate) const MEDIA_PANEL_WIDTH: f32 = 360.;
 pub(crate) const MEDIA_PANEL_HEIGHT: f32 = 320.;
 /// The resources chip's detail card.
-pub(crate) const RESOURCES_PANEL_WIDTH: f32 = 390.;
-pub(crate) const RESOURCES_PANEL_HEIGHT: f32 = 330.;
+pub(crate) const RESOURCES_PANEL_WIDTH: f32 = 420.;
+pub(crate) const RESOURCES_PANEL_HEIGHT: f32 = 760.;
 
 /// The control center's painted corner radius. Its inner cards step down from
 /// this value so the nested surfaces read as one family.

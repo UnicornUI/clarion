@@ -120,7 +120,9 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   `/proc/stat`、`/proc/meminfo`、load/uptime/cpufreq/hwmon，GPU 每 ≥3s 优先走
   `nvidia-smi`（后台 `unblock` 线程）或 DRM sysfs；结果经 `SystemUpdate::Resources`
   进入 `SystemSnapshot.resources`，带 40 个样本的 CPU/内存/GPU 历史；
-  `shell_commands` 的 `state` 也包含 `resources`。
+  `shell_commands` 的 `state` 也包含 `resources`（含 `disks` 与 `top_apps`）；actor
+  另外每 15s 用 `/proc/mounts` + `statvfs` 读取最多 4 个本地文件系统，每 3s 聚合
+  `/proc/<pid>/stat` 的进程 tick/RSS 得到前 5 个应用。
   `mpris` 对空/空白 `xesam:title` 用 `xesam:url` 兜底：本地文件取去掉扩展名的文件名，
   http(s)/rtsp 等取站点 host（不展示 URL path/query）；仍取不到名字时保持原先隐藏
   媒体的行为。
@@ -145,8 +147,12 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   时静止并在不可见时释放 task）；点击发 `AnchoredPanel(Panel::Media, x)` 打开
   360×320 媒体卡片（封面、标题/艺术家、波形、进度、上一首/播放暂停/下一首）。
   资源芯片在右侧状态区（tray 之后、剪贴板之前），始终显示 CPU / 内存 / GPU 三组
-  细环 + 百分比（`view/resources.rs`；GPU 读取失败显示 `—`），点击打开 390×330
-  资源卡片（三组历史 sparkline、GPU 名称/显存/温度、load、CPU 频温、Swap、运行时间）。
+  20px / 3px 细环 + 12–13.5px 百分比（`view/resources.rs`；GPU 读取失败显示 `—`），
+  点击打开 420×760 可滚动资源卡片：沿用 Mandara 的信息架构并改成 Clarion 卡片配色——
+  系统头（hostname/kernel + uptime pill）、CPU/内存大号百分比 + 细节 + sparkline、
+  图形处理器卡片（负载/sparkline/显存 meter/温度）、CPU/GPU 温度格、存储列表
+  （mount · fstype / 用量 / 百分比 / meter）、最耗资源的应用（字母头像、CPU meter、
+  CPU%/RSS）。
   两个面板 manifest id 为 `media` / `resources`，均在 `PanelZone::Bar`、`PanelView::Popup`，
   锚定在点击 x 下方并沿用 Battery/Controls 的模态圆角卡片样式。
 - `clarion-shell/src/panel_registry.rs`：内置面板注册表与 manifest（稳定 id、zone、

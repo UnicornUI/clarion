@@ -47,6 +47,27 @@ pub struct GpuReading {
     pub memory_used: Option<u64>,
     pub memory_total: Option<u64>,
     pub temperature_c: Option<f32>,
+    pub clock_mhz: Option<u32>,
+}
+
+/// One mounted local filesystem's usage.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DiskReading {
+    pub mount: String,
+    pub fstype: String,
+    pub used: u64,
+    pub total: u64,
+}
+
+/// One process group in the detail card's busiest-apps list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TopAppReading {
+    pub name: String,
+    pub count: u32,
+    /// Share of the whole machine, 0–1.
+    pub cpu: f32,
+    /// Resident memory in bytes.
+    pub memory: u64,
 }
 
 /// The latest resource sample plus short histories for the bar and detail card.
@@ -66,6 +87,8 @@ pub struct ResourcesState {
     pub cpu_temp_c: Option<f32>,
     pub gpu: Option<GpuReading>,
     pub gpu_history: Vec<f32>,
+    pub disks: Vec<DiskReading>,
+    pub top_apps: Vec<TopAppReading>,
 }
 
 impl ResourcesState {
@@ -365,6 +388,7 @@ mod tests {
                 memory_used: Some(2),
                 memory_total: Some(4),
                 temperature_c: Some(50.),
+                clock_mhz: Some(1200),
             }),
             ..Default::default()
         };

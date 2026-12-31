@@ -1022,6 +1022,7 @@ fn bar_hides_the_media_chip_without_media_and_places_it_on_the_left(cx: &mut Tes
                 memory_used: Some(1 << 30),
                 memory_total: Some(4 << 30),
                 temperature_c: Some(45.),
+                clock_mhz: Some(2100),
             }),
             ..Default::default()
         };
@@ -1045,8 +1046,19 @@ fn bar_hides_the_media_chip_without_media_and_places_it_on_the_left(cx: &mut Tes
     ] {
         assert!(visual.debug_bounds(id).is_some(), "bar paints {id}");
     }
+    for id in [
+        "resources-chip-cpu-ring",
+        "resources-chip-mem-ring",
+        "resources-chip-gpu-ring",
+    ] {
+        let ring = visual.debug_bounds(id).expect("the bar paints the ring");
+        assert!(
+            f32::from(ring.size.width) >= 18.,
+            "{id} must be large enough to read: {ring:?}"
+        );
+    }
     assert!(
-        resources.left() > px(600.),
+        resources.center().x > px(600.),
         "resources belongs on the right side: {resources:?}"
     );
     visual.simulate_click(resources.center(), Modifiers::default());
@@ -1147,7 +1159,7 @@ fn media_card_shows_the_track_and_sends_transport_controls(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn resources_card_shows_cpu_memory_gpu_and_system_details(cx: &mut TestAppContext) {
+fn resources_card_shows_mandara_sections_adapted_to_clarion(cx: &mut TestAppContext) {
     let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Resources);
     host.update(cx, |host, cx| {
         host.system.resources = crate::services::system::ResourcesState {
@@ -1157,38 +1169,76 @@ fn resources_card_shows_cpu_memory_gpu_and_system_details(cx: &mut TestAppContex
             memory_used: 6 << 30,
             memory_total: 16 << 30,
             memory_history: vec![0.25, 0.375],
-            swap_used: 0,
+            swap_used: 1 << 30,
             swap_total: 2 << 30,
             load: [1.25, 0.75, 0.50],
             uptime_secs: 3725,
             cpu_freq_ghz: Some(4.2),
             cpu_temp_c: Some(52.),
             gpu: Some(crate::services::system::GpuReading {
-                name: "Test GPU".into(),
+                name: "NVIDIA GeForce RTX 4060 Laptop GPU".into(),
                 utilization: Some(0.07),
                 memory_used: Some(3725 << 20),
                 memory_total: Some(8188 << 20),
                 temperature_c: Some(46.),
+                clock_mhz: Some(2100),
             }),
             gpu_history: vec![0.02, 0.07],
+            disks: vec![
+                crate::services::system::DiskReading {
+                    mount: "/".into(),
+                    fstype: "ext4".into(),
+                    used: 40 << 30,
+                    total: 100 << 30,
+                },
+                crate::services::system::DiskReading {
+                    mount: "/home".into(),
+                    fstype: "btrfs".into(),
+                    used: 20 << 30,
+                    total: 80 << 30,
+                },
+            ],
+            top_apps: vec![
+                crate::services::system::TopAppReading {
+                    name: "firefox".into(),
+                    count: 2,
+                    cpu: 0.12,
+                    memory: 900 << 20,
+                },
+                crate::services::system::TopAppReading {
+                    name: "terminal".into(),
+                    count: 1,
+                    cpu: 0.03,
+                    memory: 120 << 20,
+                },
+            ],
+            ..Default::default()
         };
         host.changed(cx);
     });
     visual.update(|window, _| {
-        window.resize(size(px(390.), px(330.)));
+        window.resize(size(px(420.), px(620.)));
         window.refresh();
     });
     visual.run_until_parked_with_frame();
     for id in [
         "resources-card",
+        "resources-card-uptime",
         "resources-card-cpu",
         "resources-card-memory",
-        "resources-card-gpu",
         "resources-card-cpu-sparkline",
         "resources-card-memory-sparkline",
+        "resources-card-gpu",
         "resources-card-gpu-sparkline",
-        "resources-card-load",
-        "resources-card-uptime",
+        "resources-card-gpu-detail",
+        "resources-card-temp-cpu",
+        "resources-card-temp-gpu",
+        "resources-card-storage",
+        "resources-disk-0",
+        "resources-disk-1",
+        "resources-card-top-apps",
+        "resources-top-0",
+        "resources-top-1",
     ] {
         assert!(visual.debug_bounds(id).is_some(), "resources card paints {id}");
     }
@@ -1196,14 +1246,21 @@ fn resources_card_shows_cpu_memory_gpu_and_system_details(cx: &mut TestAppContex
         .debug_bounds("resources-card")
         .expect("resources card bounds");
     assert!(
-        f32::from(card.size.width) <= 366. && f32::from(card.size.height) <= 306.,
-        "the resources card fits its popup: {card:?}"
+        f32::from(card.size.width) <= 396.,
+        "the resources card fits its popup width: {card:?}"
     );
     let cpu = visual.debug_bounds("resources-card-cpu").unwrap();
     let memory = visual.debug_bounds("resources-card-memory").unwrap();
+    assert!(cpu.right() <= memory.left());
+    assert!(
+        f32::from(memory.size.width) >= 140.,
+        "the CPU/memory tiles keep readable widths: {memory:?}"
+    );
     let gpu = visual.debug_bounds("resources-card-gpu").unwrap();
-    assert!(cpu.right() <= memory.left() && memory.right() <= gpu.left());
-    assert!((f32::from(cpu.size.width) - f32::from(gpu.size.width)).abs() < 1.);
+    assert!(
+        f32::from(gpu.size.width) >= 300.,
+        "the GPU card spans the panel: {gpu:?}"
+    );
 }
 
 #[gpui::test]

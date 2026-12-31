@@ -466,8 +466,33 @@ pub(crate) fn resources_json(resources: &ResourcesState) -> Value {
             "memory_used": gpu.memory_used,
             "memory_total": gpu.memory_total,
             "temperature_c": finite(gpu.temperature_c.map(f64::from)),
+            "clock_mhz": gpu.clock_mhz,
         })
     });
+    let disks: Vec<Value> = resources
+        .disks
+        .iter()
+        .map(|disk| {
+            json!({
+                "mount": disk.mount,
+                "fstype": disk.fstype,
+                "used": disk.used,
+                "total": disk.total,
+            })
+        })
+        .collect();
+    let top_apps: Vec<Value> = resources
+        .top_apps
+        .iter()
+        .map(|app| {
+            json!({
+                "name": app.name,
+                "count": app.count,
+                "cpu_percent": percent(Some(f64::from(app.cpu))),
+                "memory": app.memory,
+            })
+        })
+        .collect();
     json!({
         "available": available,
         "cpu_percent": percent(available.then_some(f64::from(resources.cpu))),
@@ -484,6 +509,8 @@ pub(crate) fn resources_json(resources: &ResourcesState) -> Value {
         "cpu_freq_ghz": finite(resources.cpu_freq_ghz.map(f64::from)),
         "cpu_temp_c": finite(resources.cpu_temp_c.map(f64::from)),
         "gpu": gpu.unwrap_or(Value::Null),
+        "disks": disks,
+        "top_apps": top_apps,
     })
 }
 
@@ -883,7 +910,20 @@ mod tests {
                 memory_used: Some(3725 << 20),
                 memory_total: Some(8188 << 20),
                 temperature_c: Some(46.),
+                clock_mhz: Some(2100),
             }),
+            disks: vec![crate::services::system::DiskReading {
+                mount: "/".into(),
+                fstype: "ext4".into(),
+                used: 40 << 30,
+                total: 100 << 30,
+            }],
+            top_apps: vec![crate::services::system::TopAppReading {
+                name: "firefox".into(),
+                count: 2,
+                cpu: 0.125,
+                memory: 900 << 20,
+            }],
             ..Default::default()
         };
         let value = resources_json(&resources);
@@ -897,6 +937,12 @@ mod tests {
         assert_eq!(value["gpu"]["percent"], 7.0);
         assert_eq!(value["gpu"]["memory_used"], (3725u64 << 20));
         assert_eq!(value["gpu"]["temperature_c"], 46.0);
+        assert_eq!(value["gpu"]["clock_mhz"], 2100);
+        assert_eq!(value["disks"][0]["mount"], "/");
+        assert_eq!(value["disks"][0]["used"], (40u64 << 30));
+        assert_eq!(value["top_apps"][0]["name"], "firefox");
+        assert_eq!(value["top_apps"][0]["count"], 2);
+        assert_eq!(value["top_apps"][0]["cpu_percent"], 12.5);
         let empty = resources_json(&ResourcesState::default());
         assert_eq!(empty["available"], false);
         assert!(empty["cpu_percent"].is_null());
