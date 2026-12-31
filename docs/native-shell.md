@@ -192,7 +192,8 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
 时刻启动动画，避免单屏跳帧。分数缩放使用 `wp_viewporter` + `wp_fractional_scale_v1`，
 viewport destination 跟逻辑尺寸、buffer 按 preferred_scale 解码，缩放事件等 configure
 再重绘并在 configure 时拉伸旧 buffer 覆盖新逻辑尺寸，避免缩放窗口期只覆盖部分屏幕；
-其他过渡或没有该协议时保留 CPU `compose_frame` 回退。GPUI display 变化通过
+其他过渡或没有该协议时保留 CPU `compose_frame_into` 回退，并复用输出缓冲避免每帧
+整屏分配。GPUI display 变化通过
 `App::observe_displays` 立即触发 `reconcile_outputs`，输出尺寸仍以合成器
 `LogicalOutput` 为准，避免分数缩放后 GPUI bounds 缓存滞后。命令
 socket（`backend.rs`）用 `poll(POLLIN, 1000ms)` 等连接，不再每 20ms 空转。
