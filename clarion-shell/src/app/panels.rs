@@ -102,8 +102,8 @@ pub(crate) const CONTROLS_SCALE: f32 = 0.9;
 /// straight proportional scale, so the rim keeps a slim, modern margin.
 pub(crate) const CONTROLS_PADDING: f32 = 14.;
 /// The media chip's detail card.
-pub(crate) const MEDIA_PANEL_WIDTH: f32 = 360.;
-pub(crate) const MEDIA_PANEL_HEIGHT: f32 = 320.;
+pub(crate) const MEDIA_PANEL_WIDTH: f32 = 420.;
+pub(crate) const MEDIA_PANEL_HEIGHT: f32 = 230.;
 /// The resources chip's detail card.
 pub(crate) const RESOURCES_PANEL_WIDTH: f32 = 420.;
 pub(crate) const RESOURCES_PANEL_HEIGHT: f32 = 760.;

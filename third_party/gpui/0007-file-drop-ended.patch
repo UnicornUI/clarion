@@ -1,7 +1,7 @@
-From 9cbc5eab15807b70a1f951c5846ce3e558203edd Mon Sep 17 00:00:00 2001
+From ec785a6892e8863f2130f1b1a002f60883a942ea Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
 Date: Tue, 22 Dec 2026 17:38:28 +0800
-Subject: [PATCH] feat(elements): add on_file_drop_ended
+Subject: [PATCH 7/8] feat(elements): add on_file_drop_ended
 
 FileDropEvent::Ended is delivered to the window that started a native drag
 session. Expose it as an element listener, mirroring on_file_drop_exit, so a
@@ -12,10 +12,10 @@ another application.
  1 file changed, 31 insertions(+)
 
 diff --git a/crates/gpui/src/elements/interactivity.rs b/crates/gpui/src/elements/interactivity.rs
-index c138b76..6d0d88c 100644
+index 7dbb2ec..b8cdfa3 100644
 --- a/crates/gpui/src/elements/interactivity.rs
 +++ b/crates/gpui/src/elements/interactivity.rs
-@@ -365,6 +365,28 @@ impl Interactivity {
+@@ -368,6 +368,28 @@ impl Interactivity {
              ));
      }
  
@@ -44,7 +44,7 @@ index c138b76..6d0d88c 100644
      /// Bind the given callback to the mouse drag event of the given type. Note that this
      /// will be called for all move events, inside or outside of this element, as long as the
      /// drag was started with this element under the mouse. Useful for implementing draggable
-@@ -1098,6 +1120,15 @@ pub trait InteractiveElement: Sized {
+@@ -1102,6 +1124,15 @@ pub trait InteractiveElement: Sized {
          self
      }
  
@@ -61,5 +61,5 @@ index c138b76..6d0d88c 100644
      /// will be called for all move events, inside or outside of this element, as long as the
      /// drag was started with this element under the mouse. Useful for implementing draggable
 -- 
-2.56.1
+2.98.0
 

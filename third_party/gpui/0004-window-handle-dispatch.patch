@@ -1,7 +1,7 @@
-From ca702df8d8002db996ede5321175a6d74ba8bad7 Mon Sep 17 00:00:00 2001
+From 39e877e6ef30ccb3e80690791846303a80c57e79 Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
 Date: Tue, 22 Dec 2026 17:37:22 +0800
-Subject: [PATCH] feat(window): let WindowHandle dispatch platform events
+Subject: [PATCH 4/8] feat(window): let WindowHandle dispatch platform events
 
 Forward a synthetic PlatformInput into a window without borrowing its root
 view. Callers use this to forward drag/pointer events between cooperating
@@ -12,10 +12,10 @@ update.
  1 file changed, 11 insertions(+)
 
 diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
-index 94f6c6c..9cad2fa 100644
+index a046304..83c85a1 100644
 --- a/crates/gpui/src/window.rs
 +++ b/crates/gpui/src/window.rs
-@@ -8470,6 +8470,17 @@ impl<V: 'static + Render> WindowHandle<V> {
+@@ -8498,6 +8498,17 @@ impl<V: 'static + Render> WindowHandle<V> {
          cx.read_window(self, |root_view, cx| read_with(root_view.read(cx), cx))
      }
  
@@ -34,5 +34,5 @@ index 94f6c6c..9cad2fa 100644
      ///
      /// Returns an error if the window is closed, is already being updated,
 -- 
-2.56.1
+2.98.0
 

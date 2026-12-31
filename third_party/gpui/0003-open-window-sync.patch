@@ -1,7 +1,7 @@
-From 894546e693c08b0721fe6cd58f938253c339ca41 Mon Sep 17 00:00:00 2001
+From cf66d4605627c5315ccde97fb56722fac07c040b Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
 Date: Tue, 22 Dec 2026 17:36:08 +0800
-Subject: [PATCH] feat(app): expose synchronous window creation
+Subject: [PATCH 3/8] feat(app): expose synchronous window creation
 
 Add a public App::open_window_sync for callers that cannot await the Task
 returned by open_window, for example action handlers that open a window and
@@ -11,10 +11,10 @@ immediately use its handle.
  1 file changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
-index 94aa044..06155cf 100644
+index 815f73e..b9b78ab 100644
 --- a/crates/gpui/src/app.rs
 +++ b/crates/gpui/src/app.rs
-@@ -1683,7 +1683,12 @@ impl App {
+@@ -1684,7 +1684,12 @@ impl App {
          })
      }
  
@@ -29,5 +29,5 @@ index 94aa044..06155cf 100644
          options: crate::WindowOptions,
          build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
 -- 
-2.56.1
+2.98.0
 

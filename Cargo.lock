@@ -2842,7 +2842,6 @@ dependencies = [
  "num_cpus",
  "objc2-core-foundation",
  "objc2-core-video",
- "parking",
  "parking_lot 0.13.0",
  "pin-project",
  "pollster 1.0.3",
@@ -2868,7 +2867,6 @@ dependencies = [
  "url",
  "usvg",
  "uuid",
- "waker-fn",
  "windows",
 ]
 
@@ -3038,7 +3036,6 @@ dependencies = [
  "gpui",
  "gpui_platform_apple",
  "gpui_renderer_metal",
- "gpui_scheduler",
  "gpui_util",
  "log",
  "objc2 0.6.4",
@@ -3098,7 +3095,6 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_renderer_d3d11",
- "gpui_scheduler",
  "gpui_util",
  "itertools 0.14.0",
  "log",
@@ -3191,6 +3187,7 @@ dependencies = [
  "backtrace",
  "blocking",
  "futures",
+ "gpui_util",
  "indexmap",
  "parking_lot 0.13.0",
  "rand 0.9.5",
@@ -7540,12 +7537,6 @@ checksum = "09ac3b126d3914f9849036f826e054cbabdc8519970b8998ddaf3b5bd3c65f11"
 dependencies = [
  "libc",
 ]
-
-[[package]]
-name = "waker-fn"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "317211a0dc0ceedd78fb2ca9a44aed3d7b9b26f81870d485c07122b4350673b7"
 
 [[package]]
 name = "walkdir"

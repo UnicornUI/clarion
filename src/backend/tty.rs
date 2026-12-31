@@ -314,6 +314,17 @@ where
         || NativeError::is_backpressure(error)
 }
 
+/// SDR outputs need no FP16 extended-range output scene: their target is already
+/// plain sRGB, so compositing directly into the scanout buffer preserves the
+/// exact encoded result while avoiding an output-sized FP16 scene per KMS
+/// swapchain buffer (and half-size offscreen targets). HDR signaling keeps the
+/// managed FP16 scene so PQ highlight headroom and tone mapping stay intact.
+fn output_color_scope_description(
+    description: crate::color::ColorDescription,
+) -> Option<crate::color::ColorDescription> {
+    (description != crate::color::ColorDescription::srgb()).then_some(description)
+}
+
 fn cursor_color_is_sdr(description: crate::color::ColorDescription, format: u32) -> bool {
     // Floating-point pixels can exceed SDR or premultiplied-alpha bounds
     // even with the default description. Keep them in FP16 composition so
@@ -1561,7 +1572,8 @@ impl Tty {
 
             let _allocation_scope = native.async_offscreen_scope();
 
-            let _color_scope = native.output_color_scope(Some(surface.hdr.description()));
+            let _color_scope =
+                native.output_color_scope(output_color_scope_description(surface.hdr.description()));
             native.begin_scene();
             let scene = port.prepare_scene(native);
             if native.scene_was_deferred() {
@@ -3086,6 +3098,23 @@ mod tests {
         assert!(
             leases_to_revoke(leases, conn(9)).is_empty(),
             "unrelated disconnects keep the leases alive"
+        );
+    }
+
+    #[test]
+    fn sdr_outputs_skip_the_fp16_output_scene_while_hdr_keeps_it() {
+        use crate::color::{ColorDescription, HdrOutputSettings};
+
+        assert_eq!(
+            super::output_color_scope_description(ColorDescription::srgb()),
+            None,
+            "plain sRGB outputs must composite directly into their scanout target"
+        );
+        let hdr = HdrOutputSettings::default().description();
+        assert_eq!(super::output_color_scope_description(hdr), Some(hdr));
+        assert_eq!(
+            super::output_color_scope_description(ColorDescription::windows_scrgb()),
+            Some(ColorDescription::windows_scrgb())
         );
     }
 

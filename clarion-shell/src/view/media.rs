@@ -6,8 +6,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 const WAVE_BARS: usize = 9;
-const WAVE_TICK: std::time::Duration = std::time::Duration::new(0, 800_000_000);
 const WAVE_REST: [f32; WAVE_BARS] = [0.42, 0.68, 0.55, 0.82, 0.62, 0.76, 0.48, 0.60, 0.38];
+/// One equalizer bar as a monochrome SVG with a 1:8 aspect ratio. Timed
+/// transformations animate these sprites in the scene itself, so playing media
+/// stays smooth without re-rendering the bar every frame.
+const WAVE_BAR_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="3" height="24" viewBox="0 0 3 24"><rect width="3" height="24" rx="1.5"/></svg>"#;
 
 fn label(text: String, size: f32, weight: FontWeight, color: Hsla, cx: &App) -> AnyElement {
     div()
@@ -34,11 +37,11 @@ fn clock_text(seconds: f64) -> String {
 
 /// Heights of the schematic equalizer bars. Paused and reduced-motion frames
 /// keep a recognisable resting shape; playing frames advance a smooth phase.
-pub(super) fn wave_heights(phase: f32, playing: bool, reduced: bool) -> Vec<f32> {
+fn wave_heights_for(bars: usize, phase: f32, playing: bool, reduced: bool) -> Vec<f32> {
     if !playing || reduced {
-        return WAVE_REST.to_vec();
+        return (0..bars).map(|index| WAVE_REST[index % WAVE_BARS]).collect();
     }
-    (0..WAVE_BARS)
+    (0..bars)
         .map(|index| {
             let primary = (phase * 4.6 + index as f32 * 0.83).sin().abs();
             let secondary = (phase * 2.3 + index as f32 * 1.41).sin().abs();
@@ -53,8 +56,7 @@ struct WaveConfig {
     playing: bool,
     reduced: bool,
     height: f32,
-    bar_width: f32,
-    gap: f32,
+    bars: usize,
     color: Hsla,
     dim: Hsla,
 }
@@ -65,8 +67,7 @@ impl Default for WaveConfig {
             playing: false,
             reduced: false,
             height: 24.,
-            bar_width: 3.,
-            gap: 2.5,
+            bars: WAVE_BARS,
             color: Hsla::default(),
             dim: Hsla::default(),
         }
@@ -79,74 +80,65 @@ impl Default for WaveConfig {
 pub(super) struct WaveView {
     id: &'static str,
     config: Rc<RefCell<WaveConfig>>,
-    started: std::time::Instant,
-    ticker: Option<Task<()>>,
 }
 
 impl WaveView {
     fn render_wave(&self) -> AnyElement {
         let config = *self.config.borrow();
-        let active = config.playing && !config.reduced;
-        let phase = if active {
-            self.started.elapsed().as_secs_f32()
-        } else {
-            0.
-        };
+        let animated = config.playing && !config.reduced && !cfg!(test);
+        let bar_width = (config.height / 8.).max(2.);
         let mut wave = div()
             .debug_selector(move || self.id.into())
+            .w_full()
             .flex()
             .items_center()
-            .gap(px(config.gap))
+            .justify_between()
             .h(px(config.height));
-        for (index, value) in wave_heights(phase, config.playing, config.reduced)
-            .into_iter()
-            .enumerate()
-        {
-            let bar_height = (2. + (config.height - 2.) * value).max(2.);
+        let rest = wave_heights_for(config.bars, 0., false, config.reduced);
+        for (index, value) in rest.into_iter().enumerate() {
             let color = if index % 2 == 0 {
                 config.color
             } else {
                 config.dim
             };
-            wave = wave.child(
-                div()
-                    .w(px(config.bar_width))
-                    .h(px(bar_height))
-                    .rounded_full()
-                    .bg(color),
-            );
+            if animated {
+                // Each bar breathes between its own low and high height on its
+                // own period, driven by the scene's synced clock.
+                let seed = index * 37 + 11;
+                let low = 0.24 + (seed % 20) as f32 / 100.;
+                let high = 0.78 + ((seed * 7) % 22) as f32 / 100.;
+                let period = std::time::Duration::from_millis(640 + (index * 137 % 560) as u64);
+                let transformation = TimedTransformation::new(period)
+                    .from(Transformation::scale(size(1., low)))
+                    .to(Transformation::scale(size(1., high)))
+                    .with_scale_easing(Easing::EaseInOut)
+                    .alternate()
+                    .with_max_fps(60.);
+                wave = wave.child(
+                    svg()
+                        .data(WAVE_BAR_SVG)
+                        .w(px(bar_width))
+                        .h(px(config.height))
+                        .text_color(color)
+                        .with_timed_transformation(transformation),
+                );
+            } else {
+                let bar_height = (2. + (config.height - 2.) * value).max(2.);
+                wave = wave.child(
+                    div()
+                        .w(px(bar_width))
+                        .h(px(bar_height))
+                        .rounded_full()
+                        .bg(color),
+                );
+            }
         }
         wave.into_any_element()
     }
 }
 
 impl Render for WaveView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let config = *self.config.borrow();
-        if config.playing && !config.reduced {
-            if self.ticker.is_none() {
-                let executor = cx.background_executor().clone();
-                let task = cx.spawn(async move |this, cx| loop {
-                    executor.timer(WAVE_TICK).await;
-                    let keep = this
-                        .update(cx, |view, cx| {
-                            let config = *view.config.borrow();
-                            let active = config.playing && !config.reduced;
-                            if active {
-                                cx.notify();
-                            }
-                            active
-                        })
-                        .unwrap_or(false);
-                    if !keep {
-                        break;
-                    }
-                });
-                self.ticker = Some(task);
-            }
-        } else {
-            self.ticker = None;
-        }
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.render_wave()
     }
 }
@@ -161,22 +153,18 @@ impl WaveHandle {
     pub(super) fn new(
         id: &'static str,
         height: f32,
-        bar_width: f32,
-        gap: f32,
+        bars: usize,
         cx: &mut Context<ShellView>,
     ) -> Self {
         let config = Rc::new(RefCell::new(WaveConfig {
             height,
-            bar_width,
-            gap,
+            bars,
             ..Default::default()
         }));
         let child_config = config.clone();
         let entity = cx.new(|_| WaveView {
             id,
             config: child_config,
-            started: std::time::Instant::now(),
-            ticker: None,
         });
         Self { entity, config }
     }
@@ -262,72 +250,147 @@ impl ShellView {
             .cloned()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn bar_media_chip(
         &self,
         media: &MediaSnapshot,
         p: Palette,
         width: f32,
         scale: f32,
-        cx: &App,
+        bar_height: f32,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let art_size = (30. * scale).round().clamp(24., 36.);
-        let title_max = (width * 0.19).clamp(112., 250.);
+        let art_size = (22. * scale).round().clamp(16., 26.);
+        // The album circle shares its centre with the capsule's rounded end,
+        // so the inset matches the vertical gap on both sides.
+        let inset = ((bar_height - art_size) / 2.).max(2.);
+        let gap = (10. * scale).round().clamp(7., 12.);
+        let text_max = (width * 0.11).round().clamp(64., 128.);
         let art = self.cached_media_art(media);
         let mut info = div().flex().flex_col().min_w_0().gap(px(0.));
         info = info.child(
             div()
-                .max_w(px(title_max))
+                .max_w(px(text_max))
                 .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .child(label(
                     media.title.clone(),
-                    (14. * scale).clamp(12.5, 16.),
+                    (13. * scale).clamp(11.5, 15.),
                     FontWeight::SEMIBOLD,
                     p.fg,
                     cx,
                 )),
         );
-        if width > 860. && !media.artist.is_empty() {
+        if !media.artist.is_empty() {
             info = info.child(
                 div()
-                    .max_w(px(title_max))
+                    .max_w(px(text_max))
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .child(label(
                         media.artist.clone(),
-                        (11. * scale).clamp(10., 12.5),
+                        (10.5 * scale).clamp(9.5, 12.),
                         FontWeight::NORMAL,
                         p.muted,
                         cx,
                     )),
             );
         }
+        let anchor = BarAnchor::new();
+        let anchor_click = anchor.clone();
         let h = self.host.clone();
         let output = self.output.clone();
         let art = Self::media_art(art, art_size, p, cx);
-        let wave = self.bar_wave.entity.clone();
+        let button = (20. * scale).round().clamp(16., 24.);
+        let primary_button = (24. * scale).round().clamp(19., 28.);
+        let button_gap = (4. * scale).round().clamp(2., 6.);
+        // Both the resting waveform and the hover transport controls occupy the
+        // same trailing slot, so hovering never shifts the chip or its popup
+        // anchor.
+        let trailing_width = button * 2. + primary_button + button_gap * 2.;
+        let trailing = if self.media_chip_hover {
+            div()
+                .w_full()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .gap(px(button_gap))
+                .child(self.media_transport_button(
+                    "media-chip-prev",
+                    "media-skip-backward-symbolic",
+                    "⏮",
+                    MediaControl::Previous,
+                    false,
+                    button,
+                    p,
+                ))
+                .child(self.media_transport_button(
+                    "media-chip-play",
+                    if media.playing {
+                        "media-playback-pause-symbolic"
+                    } else {
+                        "media-playback-start-symbolic"
+                    },
+                    if media.playing { "⏸" } else { "▶" },
+                    MediaControl::PlayPause,
+                    true,
+                    primary_button,
+                    p,
+                ))
+                .child(self.media_transport_button(
+                    "media-chip-next",
+                    "media-skip-forward-symbolic",
+                    "⏭",
+                    MediaControl::Next,
+                    false,
+                    button,
+                    p,
+                ))
+                .into_any_element()
+        } else {
+            self.bar_wave.entity.clone().into_any_element()
+        };
+        let trailing = div()
+            .flex()
+            .flex_none()
+            .w(px(trailing_width))
+            .h_full()
+            .items_center()
+            .justify_center()
+            .child(trailing);
         div()
             .id("menu-media")
             .debug_selector(|| "menu-media".into())
-            .h_full()
+            .relative()
             .min_w_0()
+            .h_full()
             .flex()
             .items_center()
-            .gap(px((9. * scale).round()))
-            .px(px((9. * scale).round()))
-            .mr(px(2.))
-            .rounded(px(7.))
+            .gap(px(gap))
+            .pl(px(inset))
+            .pr(px(inset))
+            .mr(px(1.))
+            .rounded_full()
+            .bg(p.fg.opacity(0.08))
+            .hover(move |style| style.bg(p.fg.opacity(0.16)))
             .cursor_pointer()
-            .hover(move |style| style.bg(p.line))
+            .child(anchor.measure())
             .child(art)
             .child(info)
-            .child(wave)
+            .child(trailing)
+            .on_hover(cx.listener(|this, hovered, _, cx| {
+                if this.media_chip_hover != *hovered {
+                    this.media_chip_hover = *hovered;
+                    cx.notify();
+                }
+            }))
             .on_click(move |event: &ClickEvent, _, cx| {
-                let x = f32::from(event.position().x);
+                let x = anchor_click.center(f32::from(event.position().x));
                 h.update(cx, |host, cx| {
                     host.handle(
                         Action::on_output(
@@ -341,6 +404,7 @@ impl ShellView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn media_transport_button(
         &self,
         id: &'static str,
@@ -348,15 +412,17 @@ impl ShellView {
         fallback: &'static str,
         control: MediaControl,
         primary: bool,
+        size: f32,
         p: Palette,
     ) -> AnyElement {
         let host = self.host.clone();
         let path = crate::icons::resolve(symbol);
+        let glyph_size = (size * 0.5).round().clamp(12., 20.);
         let glyph = match path {
-            Some(path) => self.glyph(&path, 18., p),
+            Some(path) => self.glyph(&path, glyph_size, p),
             None => div()
-                .text_size(px(16.))
-                .line_height(px(18.))
+                .text_size(px((glyph_size - 2.).max(10.)))
+                .line_height(px(glyph_size))
                 .text_color(p.fg)
                 .child(fallback)
                 .into_any_element(),
@@ -364,7 +430,8 @@ impl ShellView {
         let mut button = div()
             .id(SharedString::from(id))
             .debug_selector(move || id.into())
-            .size(px(if primary { 42. } else { 34. }))
+            .size(px(size))
+            .flex_none()
             .rounded_full()
             .flex()
             .items_center()
@@ -373,6 +440,7 @@ impl ShellView {
             .hover(move |style| style.bg(p.line))
             .child(glyph)
             .on_click(move |_, _, cx| {
+                cx.stop_propagation();
                 host.update(cx, |host, cx| {
                     host.handle(
                         Action::Service(services::Command::System(SystemCommand::Media(
@@ -411,26 +479,6 @@ impl ShellView {
                 ))
                 .into_any_element();
         };
-        let status = if playing { "正在播放" } else { "已暂停" };
-        card = card.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(if playing { p.accent } else { p.muted }),
-                )
-                .child(label(
-                    status.into(),
-                    11.,
-                    FontWeight::MEDIUM,
-                    p.muted,
-                    cx,
-                )),
-        );
         let art = self.cached_media_art(media);
         let art_element = match art {
             Some(image) => div()
@@ -470,6 +518,8 @@ impl ShellView {
             .child(
                 div()
                     .debug_selector(|| "media-card-title".into())
+                    .w_full()
+                    .text_center()
                     .text_size(px(17.))
                     .line_height(px(21.))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -482,6 +532,8 @@ impl ShellView {
             .child(
                 div()
                     .debug_selector(|| "media-card-artist".into())
+                    .w_full()
+                    .text_center()
                     .text_size(px(12.))
                     .line_height(px(16.))
                     .text_color(p.muted)
@@ -498,6 +550,47 @@ impl ShellView {
                         p.muted,
                         cx,
                     )),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "media-card-transport".into())
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(14.))
+                    .mt(px(2.))
+                    .child(self.media_transport_button(
+                        "media-card-prev",
+                        "media-skip-backward-symbolic",
+                        "⏮",
+                        MediaControl::Previous,
+                        false,
+                        34.,
+                        p,
+                    ))
+                    .child(self.media_transport_button(
+                        "media-card-play",
+                        if playing {
+                            "media-playback-pause-symbolic"
+                        } else {
+                            "media-playback-start-symbolic"
+                        },
+                        if playing { "⏸" } else { "▶" },
+                        MediaControl::PlayPause,
+                        true,
+                        42.,
+                        p,
+                    ))
+                    .child(self.media_transport_button(
+                        "media-card-next",
+                        "media-skip-forward-symbolic",
+                        "⏭",
+                        MediaControl::Next,
+                        false,
+                        34.,
+                        p,
+                    )),
             );
         card = card.child(
             div()
@@ -507,8 +600,6 @@ impl ShellView {
                 .child(art_element)
                 .child(info),
         );
-        card = card
-            .child(div().px(px(2.)).child(self.card_wave.entity.clone()));
         let (position, length) = (
             media.position.unwrap_or(0.).max(0.),
             media.length.unwrap_or(0.).max(0.),
@@ -564,41 +655,9 @@ impl ShellView {
                         )),
                 ),
         );
-        card = card.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(16.))
-                .child(self.media_transport_button(
-                    "media-card-prev",
-                    "media-skip-backward-symbolic",
-                    "⏮",
-                    MediaControl::Previous,
-                    false,
-                    p,
-                ))
-                .child(self.media_transport_button(
-                    "media-card-play",
-                    if playing {
-                        "media-playback-pause-symbolic"
-                    } else {
-                        "media-playback-start-symbolic"
-                    },
-                    if playing { "⏸" } else { "▶" },
-                    MediaControl::PlayPause,
-                    true,
-                    p,
-                ))
-                .child(self.media_transport_button(
-                    "media-card-next",
-                    "media-skip-forward-symbolic",
-                    "⏭",
-                    MediaControl::Next,
-                    false,
-                    p,
-                )),
-        );
+        card = card
+            .child(div().flex_1())
+            .child(div().w_full().child(self.card_wave.entity.clone()));
         card.into_any_element()
     }
 }
@@ -611,10 +670,10 @@ mod tests {
 
     #[test]
     fn paused_and_reduced_motion_waveforms_rest_while_playing_moves() {
-        assert_eq!(wave_heights(0.4, false, false), WAVE_REST.to_vec());
-        assert_eq!(wave_heights(0.4, true, true), WAVE_REST.to_vec());
-        let a = wave_heights(0.4, true, false);
-        let b = wave_heights(0.7, true, false);
+        assert_eq!(wave_heights_for(WAVE_BARS, 0.4, false, false), WAVE_REST.to_vec());
+        assert_eq!(wave_heights_for(WAVE_BARS, 0.4, true, true), WAVE_REST.to_vec());
+        let a = wave_heights_for(WAVE_BARS, 0.4, true, false);
+        let b = wave_heights_for(WAVE_BARS, 0.7, true, false);
         assert_eq!(a.len(), WAVE_BARS);
         assert_ne!(a, b);
         assert!(a.iter().chain(b.iter()).all(|value| (0.12..=1.0).contains(value)));

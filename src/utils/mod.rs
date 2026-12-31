@@ -36,6 +36,7 @@ use wayland_backend::server::Credentials;
 use crate::compositor::ClientState;
 use crate::handlers::KdeDecorationsModeState;
 
+pub mod allocator;
 pub mod app_menu_environment;
 pub mod id;
 pub mod identity;

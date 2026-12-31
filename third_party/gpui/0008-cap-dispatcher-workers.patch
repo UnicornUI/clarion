@@ -1,7 +1,7 @@
-From 40a0a2d041808b725d15138ab40d5478de971319 Mon Sep 17 00:00:00 2001
+From 7360fe7cc7df4a692bf21d97e8b2e6914bdc7c67 Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
 Date: Tue, 22 Dec 2026 17:38:52 +0800
-Subject: [PATCH] fix(platform): cap dispatcher background workers
+Subject: [PATCH 8/8] fix(platform): cap dispatcher background workers
 
 The Linux dispatcher used every logical CPU for its background worker pool.
 On large machines that creates dozens of idle OS threads for a desktop
@@ -13,10 +13,10 @@ which is the old standalone GPUI behavior.
  2 files changed, 6 insertions(+), 4 deletions(-)
 
 diff --git a/crates/gpui/src/platform/threaded_dispatcher.rs b/crates/gpui/src/platform/threaded_dispatcher.rs
-index 650e55b..baa4f5a 100644
+index 0590395..07d0c19 100644
 --- a/crates/gpui/src/platform/threaded_dispatcher.rs
 +++ b/crates/gpui/src/platform/threaded_dispatcher.rs
-@@ -15,6 +15,7 @@ use crate::{
+@@ -16,6 +16,7 @@ use crate::{
  };
  
  const MIN_THREADS: usize = 2;
@@ -24,8 +24,8 @@ index 650e55b..baa4f5a 100644
  
  /// A multithreaded [`PlatformDispatcher`] for tests and benchmarks.
  ///
-@@ -131,8 +132,8 @@ impl ThreadedDispatcher {
-         let (main_sender, main_receiver) = PriorityQueueReceiver::new();
+@@ -130,8 +131,8 @@ impl ThreadedDispatcher {
+         let (background_sender, background_receiver) = PriorityQueueReceiver::new();
          let idle = Arc::new(IdleTracker::default());
  
 -        let thread_count =
@@ -36,17 +36,17 @@ index 650e55b..baa4f5a 100644
              let mut receiver: PriorityQueueReceiver<RunnableVariant> = background_receiver.clone();
              let idle = idle.clone();
 diff --git a/crates/gpui_platform_linux/src/linux/dispatcher.rs b/crates/gpui_platform_linux/src/linux/dispatcher.rs
-index 69927f0..efba62b 100644
+index 133e091..122ca32 100644
 --- a/crates/gpui_platform_linux/src/linux/dispatcher.rs
 +++ b/crates/gpui_platform_linux/src/linux/dispatcher.rs
-@@ -26,12 +26,13 @@ pub(crate) struct LinuxDispatcher {
+@@ -25,12 +25,13 @@ pub(crate) struct LinuxDispatcher {
  }
  
  const MIN_THREADS: usize = 2;
 +const MAX_WORKERS: usize = 8;
  
  impl LinuxDispatcher {
-     pub(crate) fn new(main_sender: PriorityQueueCalloopSender<RunnableVariant>) -> Self {
+     pub(crate) fn new() -> Self {
          let (background_sender, background_receiver) = PriorityQueueReceiver::new();
 -        let thread_count =
 -            std::thread::available_parallelism().map_or(MIN_THREADS, |i| i.get().max(MIN_THREADS));
@@ -56,5 +56,5 @@ index 69927f0..efba62b 100644
          let mut background_threads = (0..thread_count)
              .map(|i| {
 -- 
-2.56.1
+2.98.0
 

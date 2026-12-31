@@ -53,6 +53,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return run_spawnserver().map_err(Into::into);
     }
 
+    // Keep transient whole-output uploads/readbacks out of per-thread malloc
+    // arenas. Must run before the renderer, GPU workers and D-Bus threads start.
+    clarion::utils::allocator::configure();
+
     // Set backtrace defaults if not set.
     if env::var_os("RUST_BACKTRACE").is_none() {
         env::set_var("RUST_BACKTRACE", "1");

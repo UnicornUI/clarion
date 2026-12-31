@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui::TestBackgroundExecutorExt;
 use gpui::{
     point, px, size, Entity, EntityInputHandler, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, WindowHandle,
@@ -21,7 +20,6 @@ use clarion_launcher::session::Mode;
 fn settle_exit(visual: &mut VisualTestContext) {
     visual
         .cx
-        .background_executor()
         .advance_clock(std::time::Duration::from_millis(400));
     visual.run_until_parked_with_frame();
 }
@@ -1061,11 +1059,16 @@ fn bar_hides_the_media_chip_without_media_and_places_it_on_the_left(cx: &mut Tes
         resources.center().x > px(600.),
         "resources belongs on the right side: {resources:?}"
     );
-    visual.simulate_click(resources.center(), Modifiers::default());
+    visual.simulate_click(point(resources.right() - px(4.), resources.center().y), Modifiers::default());
     visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.panel, Some(Panel::Resources));
     });
+    let anchored = host.read_with(cx, |host, _| host.snapshot().anchored);
+    assert!(
+        (anchored.expect("resources anchors its popup") - f32::from(resources.center().x)).abs() <= 1.,
+        "the resources popup centres on the chip, not the click: {anchored:?} vs {resources:?}"
+    );
 
     let (_fixture, host, view, _visual, _window) = panel(cx, Panel::Preferences);
     host.update(cx, |host, cx| {
@@ -1091,13 +1094,44 @@ fn bar_hides_the_media_chip_without_media_and_places_it_on_the_left(cx: &mut Tes
         .debug_bounds("menu-media")
         .expect("media chip appears with a track");
     assert!(media.left() < px(600.), "media belongs on the left: {media:?}");
-    assert!(visual.debug_bounds("media-chip-art").is_some());
-    assert!(visual.debug_bounds("media-chip-waveform").is_some());
-    visual.simulate_click(media.center(), Modifiers::default());
+    let art = visual
+        .debug_bounds("media-chip-art")
+        .expect("media chip album art");
+    let wave = visual
+        .debug_bounds("media-chip-waveform")
+        .expect("media chip waveform");
+    assert!(
+        f32::from(wave.size.width) >= 70.,
+        "the waveform stretches across its trailing slot: {wave:?}"
+    );
+    assert!(
+        (media.size.height - px(40.)).abs() <= px(1.),
+        "the chip uses the full bar height: {media:?}"
+    );
+    assert!(
+        (art.center().x - media.left() - media.size.height / 2.).abs() <= px(1.)
+            && (art.center().y - media.center().y).abs() <= px(1.),
+        "the album circle shares the capsule's rounded end centre: art {art:?} chip {media:?}"
+    );
+    visual.simulate_mouse_move(media.center(), None, Modifiers::default());
+    visual.run_until_parked_with_frame();
+    for id in ["media-chip-prev", "media-chip-play", "media-chip-next"] {
+        assert!(visual.debug_bounds(id).is_some(), "hovering the chip reveals {id}");
+    }
+    assert!(
+        visual.debug_bounds("media-chip-waveform").is_none(),
+        "hovering replaces the waveform with transport controls"
+    );
+    visual.simulate_click(point(media.left() + px(2.), media.center().y), Modifiers::default());
     visual.run_until_parked_with_frame();
     host.read_with(cx, |host, _| {
         assert_eq!(host.panel, Some(Panel::Media));
     });
+    let anchored = host.read_with(cx, |host, _| host.snapshot().anchored);
+    assert!(
+        (anchored.expect("media anchors its popup") - f32::from(media.center().x)).abs() <= 1.,
+        "the media popup centres on the chip, not the click: {anchored:?} vs {media:?}"
+    );
 }
 
 #[gpui::test]
@@ -1115,7 +1149,7 @@ fn media_card_shows_the_track_and_sends_transport_controls(cx: &mut TestAppConte
         host.changed(cx);
     });
     visual.update(|window, _| {
-        window.resize(size(px(360.), px(320.)));
+        window.resize(size(px(480.), px(260.)));
         window.refresh();
     });
     visual.run_until_parked_with_frame();
@@ -1134,8 +1168,40 @@ fn media_card_shows_the_track_and_sends_transport_controls(cx: &mut TestAppConte
     }
     let card = visual.debug_bounds("media-card").expect("media card bounds");
     assert!(
-        f32::from(card.size.width) <= 336. && f32::from(card.size.height) <= 296.,
+        f32::from(card.size.width) <= 384. && f32::from(card.size.height) <= 188.,
         "the media card fits its popup: {card:?}"
+    );
+    let wave = visual
+        .debug_bounds("media-card-waveform")
+        .expect("card waveform");
+    let progress = visual
+        .debug_bounds("media-card-progress")
+        .expect("card progress");
+    assert!(
+        wave.left() <= card.left() + px(1.) && wave.right() >= card.right() - px(1.),
+        "the card waveform spans the full card width: {wave:?} vs {card:?}"
+    );
+    assert!(
+        wave.top() >= progress.bottom()
+            && (card.bottom() - wave.bottom()).abs() <= px(1.),
+        "the waveform sits below the timeline at the card bottom: {wave:?} vs {progress:?} in {card:?}"
+    );
+    let art = visual.debug_bounds("media-card-art").expect("album art");
+    let title = visual.debug_bounds("media-card-title").expect("title");
+    let prev = visual.debug_bounds("media-card-prev").expect("prev button");
+    let play = visual.debug_bounds("media-card-play").expect("play button");
+    let next = visual.debug_bounds("media-card-next").expect("next button");
+    assert!(
+        play.top() >= title.bottom() && play.left() > art.right(),
+        "transport stays on its own row below the title beside the album art: {play:?} title {title:?} art {art:?}"
+    );
+    assert!(
+        (play.center().x - title.center().x).abs() <= px(1.),
+        "transport is centred in the right-hand info column: play {play:?} title {title:?}"
+    );
+    assert!(
+        play.left() - prev.right() >= px(12.) && next.left() - play.right() >= px(12.),
+        "transport buttons keep a generous gap: prev {prev:?} play {play:?} next {next:?}"
     );
     let commands = cx.update(|cx| testing::capture_service(&host, cx));
     let next = visual
@@ -2041,8 +2107,7 @@ fn the_launcher_command_opens_the_presentation_the_preferences_select(cx: &mut T
         host.read_with(cx, |host, _| (host.panel.clone(), host.panel_exit)),
         (Some(Panel::Spotlight), true)
     );
-    cx.background_executor()
-        .advance_clock(std::time::Duration::from_millis(400));
+    cx.advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked_with_frame();
     assert_eq!(host.read_with(cx, |host, _| host.panel.clone()), None);
 }

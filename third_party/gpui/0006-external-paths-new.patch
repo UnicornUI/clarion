@@ -1,7 +1,7 @@
-From 9e843332ca3c969a6e33faa1785f328e1a456eb2 Mon Sep 17 00:00:00 2001
+From dbf44b1d4e771f480f9f2b105a6b41b835659da3 Mon Sep 17 00:00:00 2001
 From: ancion <ancion@github.com>
 Date: Tue, 22 Dec 2026 17:38:00 +0800
-Subject: [PATCH] feat: add ExternalPaths::new
+Subject: [PATCH 6/8] feat: add ExternalPaths::new
 
 Let embedders and tests build a file-drop payload without constructing the
 inner SmallVec directly.
@@ -10,10 +10,10 @@ inner SmallVec directly.
  1 file changed, 5 insertions(+)
 
 diff --git a/crates/gpui/src/interactive.rs b/crates/gpui/src/interactive.rs
-index 918a043..e9049b6 100644
+index 73a133a..6c695cf 100644
 --- a/crates/gpui/src/interactive.rs
 +++ b/crates/gpui/src/interactive.rs
-@@ -824,6 +824,11 @@ impl Deref for MouseExitEvent {
+@@ -852,6 +852,11 @@ impl Deref for MouseExitEvent {
  pub struct ExternalPaths(pub SmallVec<[PathBuf; 2]>);
  
  impl ExternalPaths {
@@ -26,5 +26,5 @@ index 918a043..e9049b6 100644
      pub fn paths(&self) -> &[PathBuf] {
          &self.0
 -- 
-2.56.1
+2.98.0
 

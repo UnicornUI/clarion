@@ -324,11 +324,14 @@ impl ShellView {
         };
         let h = self.host.clone();
         let output = self.output.clone();
+        let anchor = BarAnchor::new();
+        let anchor_click = anchor.clone();
         // The resource rings read larger than the bar glyphs they sit next to.
         let ring = (ring_size * 1.25).round().clamp(18., 30.);
         div()
             .id("menu-resources")
             .debug_selector(|| "menu-resources".into())
+            .relative()
             .h_full()
             .flex()
             .items_center()
@@ -338,6 +341,7 @@ impl ShellView {
             .rounded(px(7.))
             .cursor_pointer()
             .hover(move |style| style.bg(p.line))
+            .child(anchor.measure())
             .child(chip_metric(
                 "resources-chip-cpu",
                 "resources-chip-cpu-ring",
@@ -372,7 +376,7 @@ impl ShellView {
                 cx,
             ))
             .on_click(move |event: &ClickEvent, _, cx| {
-                let x = f32::from(event.position().x);
+                let x = anchor_click.center(f32::from(event.position().x));
                 h.update(cx, |host, cx| {
                     host.handle(
                         Action::on_output(

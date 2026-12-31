@@ -3450,16 +3450,21 @@ impl Clarion {
         #[cfg(feature = "dbus")]
         let a11y = A11y::new(event_loop.clone());
 
+        let mut malloc_trim_ticks = 0u32;
         event_loop
             .insert_source(
                 Timer::from_duration(Duration::from_secs(1)),
-                |_, _, state| {
+                move |_, _, state| {
                     state.clarion.send_frame_callbacks_on_fallback_timer();
                     state.clarion.poll_idle();
                     // Also sweep renderer caches here: with no rendering (idle
                     // desktop, powered-off monitors) imported client buffers
                     // would otherwise accumulate.
                     state.backend.cleanup_texture_cache();
+                    malloc_trim_ticks = malloc_trim_ticks.wrapping_add(1);
+                    if malloc_trim_ticks.is_multiple_of(30) {
+                        crate::utils::allocator::trim_idle();
+                    }
                     TimeoutAction::ToDuration(Duration::from_secs(1))
                 },
             )

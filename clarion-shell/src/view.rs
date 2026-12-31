@@ -185,6 +185,38 @@ struct PowerSwitchAnim {
     /// The settled target, when its burst began, and whether it succeeded.
     burst: Option<(crate::power::PowerProfile, std::time::Instant, bool)>,
 }
+/// Records a bar component's painted centre x (bar-window coordinates) so its
+/// anchored popup centres on the widget instead of the click position.
+#[derive(Clone, Default)]
+struct BarAnchor(std::rc::Rc<std::cell::Cell<f32>>);
+
+impl BarAnchor {
+    fn new() -> Self {
+        Self(std::rc::Rc::new(std::cell::Cell::new(0.)))
+    }
+
+    /// A zero-size paint probe: its prepaint bounds are the parent's bounds.
+    fn measure(&self) -> AnyElement {
+        let cell = self.0.clone();
+        canvas(
+            move |bounds, _, _| cell.set(f32::from(bounds.center().x)),
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .inset_0()
+        .into_any_element()
+    }
+
+    fn center(&self, fallback: f32) -> f32 {
+        let x = self.0.get();
+        if x > 0. {
+            x
+        } else {
+            fallback
+        }
+    }
+}
+
 pub struct ShellView {
     pub host: Entity<Host>,
     pub state: Arc<ViewState>,
@@ -357,6 +389,9 @@ pub struct ShellView {
     /// Child entities owning the bar/media-card waveform animations.
     bar_wave: media::WaveHandle,
     card_wave: media::WaveHandle,
+    /// Whether the pointer rests on the bar's media chip; hover reveals the
+    /// transport buttons in place of the waveform.
+    media_chip_hover: bool,
     cached_snapshot: std::sync::Weak<ViewState>,
     /// Frames painted by this surface. Used by tests that prove unrelated
     /// host updates do not repaint the Dock.
@@ -829,11 +864,10 @@ impl ShellView {
         let bar_wave = media::WaveHandle::new(
             "media-chip-waveform",
             (24. * bar_scale).clamp(18., 28.),
-            3.,
-            2.5,
+            11,
             cx,
         );
-        let card_wave = media::WaveHandle::new("media-card-waveform", 40., 4., 3., cx);
+        let card_wave = media::WaveHandle::new("media-card-waveform", 40., 40, cx);
         Self {
             host,
             state,
@@ -912,6 +946,7 @@ impl ShellView {
             launcher_menu: None,
             bar_wave,
             card_wave,
+            media_chip_hover: false,
             cached_snapshot: Default::default(),
             #[cfg(test)]
             render_count: 0,
@@ -1659,7 +1694,7 @@ impl ShellView {
         p: Palette,
         width: f32,
         window: &mut Window,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         // Menu-bar content sits on the compositor's live backdrop. In particular,
         // do not cover it with the old opaque application-panel background.
@@ -1776,7 +1811,7 @@ impl ShellView {
                     .child(menu_text(appname, FontWeight::SEMIBOLD, p.fg, cx)),
             )
             .when_some(host.system.media.as_ref(), |row, media| {
-                row.child(self.bar_media_chip(media, p, width, scale, cx))
+                row.child(self.bar_media_chip(media, p, width, scale, bar, cx))
             })
             .child(div().flex_1());
         // This is deliberately an activity area, never application-exported
@@ -1860,6 +1895,9 @@ impl ShellView {
                 // The bar exists on every output: a tray popup belongs to the
                 // monitor whose bar was clicked, focused or not.
                 let bar_output = self.output.clone();
+                let anchor = BarAnchor::new();
+                let anchor_left = anchor.clone();
+                let anchor_right = anchor.clone();
                 let icon = if let Some(image) = self.image_cache.get(&format!("tray:{}", item.id)) {
                     img(image.clone())
                         .size(px(glyph))
@@ -1880,6 +1918,7 @@ impl ShellView {
                             let selector = format!("tray-{left_id}");
                             move || selector.clone()
                         })
+                        .relative()
                         .w(px(tile * reveal))
                         .mr(px(reveal))
                         .h_full()
@@ -1891,6 +1930,7 @@ impl ShellView {
                         .rounded(px(4.))
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.line))
+                        .child(anchor.measure())
                         .child(icon)
                         // A menu item opens its popup right under this icon, so
                         // an activation carries the pointer's bar-space x. The
@@ -1898,7 +1938,7 @@ impl ShellView {
                         .on_click(move |event: &ClickEvent, _, cx| {
                             h.update(cx, |h, cx| {
                                 if menu {
-                                    let x = f32::from(event.position().x);
+                                    let x = anchor_left.center(f32::from(event.position().x));
                                     h.handle(
                                         Action::on_output(
                                             bar_output.clone(),
@@ -1922,7 +1962,7 @@ impl ShellView {
                             let h = self.host.clone();
                             let bar_output = self.output.clone();
                             move |event: &MouseDownEvent, _, cx| {
-                                let x = f32::from(event.position.x);
+                                let x = anchor_right.center(f32::from(event.position.x));
                                 h.update(cx, |h, cx| {
                                     h.handle(
                                         Action::on_output(
@@ -1985,9 +2025,12 @@ impl ShellView {
                 let battery_glyph = (glyph * 1.4).round().clamp(18., 30.);
                 let battery_text = (text + 2.).min(24.);
                 let battery_width = 2. * tile + 1.;
+                let anchor = BarAnchor::new();
+                let anchor_click = anchor.clone();
                 let indicator = div()
                     .id("menu-battery")
                     .debug_selector(|| "menu-battery".into())
+                    .relative()
                     .w(px(battery_width))
                     .mr(px(1.))
                     .h_full()
@@ -1999,7 +2042,7 @@ impl ShellView {
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.line))
                     .on_click(move |event: &ClickEvent, _, cx| {
-                        let x = f32::from(event.position().x);
+                        let x = anchor_click.center(f32::from(event.position().x));
                         h.update(cx, |h, cx| {
                             h.handle(
                                 Action::on_output(
@@ -2010,6 +2053,7 @@ impl ShellView {
                             )
                         });
                     })
+                    .child(anchor.measure())
                     .child(
                         div()
                             .text_size(px(battery_text))
@@ -2127,9 +2171,13 @@ impl ShellView {
     ) -> AnyElement {
         let h = self.host.clone();
         let output = self.output.clone();
+        let anchor = BarAnchor::new();
+        let anchor_click = anchor.clone();
         self.status_button_base(id, name, p, tile, icon_size)
+            .relative()
+            .child(anchor.measure())
             .on_click(move |event: &ClickEvent, _, cx| {
-                let x = f32::from(event.position().x);
+                let x = anchor_click.center(f32::from(event.position().x));
                 h.update(cx, |h, cx| {
                     h.handle(
                         Action::on_output(output.clone(), Action::AnchoredPanel(panel.clone(), x)),

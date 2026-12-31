@@ -2305,6 +2305,8 @@ impl Renderer for NativeRenderer {
                 scene
             }
         } else {
+            self.output_scenes
+                .retain(|_, scene| scene.framebuffer.strong_count() != 0);
             actual_target.clone()
         };
         let t = &scene;
