@@ -4,7 +4,7 @@ Clarion does **not** vendor GPUI and does **not** depend on a long-lived fork.
 The build uses upstream [`zed-industries/gpui`](https://github.com/zed-industries/gpui)
 at a pinned revision plus the small patch set in `third_party/gpui/`.
 
-- Upstream rev: `20a819b73dec78cdbbe7cdf08584f929d6a16b77` (main, 2026-12-29; crates.io latest release is still v0.3.0)
+- Upstream rev: `941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f` (main, 2026-12-30; crates.io latest release is still v0.3.0)
 - Branch/patch base record: `third_party/gpui/BASE`
 - Patch files: `third_party/gpui/*.patch`
 - Prepared checkout: `.gpui-src/` (gitignored, produced by the script)
@@ -68,6 +68,23 @@ Repeat for each branch. The fork's `main` must stay identical to upstream. Keep
 PR branches rebased; do not develop on the fork as a downstream.
 
 ## Recent upstream changes
+
+The 2026-12-30 sync (`941d56ef`) folds the hover style layout/paint state into
+GPUI's `window/hover.rs` and removes `ElementHoverState`; hover backgrounds and
+layout colors now stay in step after scrolls, overlays and taps, and
+`group_hover` no longer needs a separate mouse-move listener. The scheduler
+refactor (`00766835`) moves local futures into `!Send` `LocalSession`s and
+`TestDriver`; application task spawning through `App`/`Window`/executors is
+unchanged, but tests must move `BackgroundExecutor::{advance_clock,tick,
+run_until_parked}` calls to `TestAppContext`/`VisualTestContext` (Clarion updated
+three `advance_clock` sites). Cached-view copies now get a distinct
+`ElementId::ViewCopy` identity, `on_drop` guards dropped during an update run
+after it, Wayland keeps its event loop alive during blocking clipboard sends,
+`WindowOptions::icon` is honored on Wayland, long timers no longer overflow,
+and `#[non_exhaustive]` was removed from GPUI public types. The eight local
+patches all remain necessary; `0001`/`0002`/`0008` were rebased onto upstream
+context changes, while `0007` still adds `on_file_drop_ended` (the hover rewrite
+kept `mouse_listeners`). No Clarion image/SVG cache changes were needed.
 
 The 2026-12-29 sync (`20a819b7`) fixed `ObjectFit` bounds, pointer hover
 outside windows, far-edge tooltips, `prompt_for_paths` starting directories,

@@ -137,12 +137,45 @@ Clarion 有多层缓存，升级后要逐项判断是“仍然避免重复工作
 
 | 改动组 | Q1 上游是否更优 | Q2 是否用 GPUI 统一路径 | Q3 缓存是否仍必要 | 状态 |
 | --- | --- | --- | --- | --- |
+| GPUI 同步到 `941d56ef` | 是：hover 布局/绘制统一、缓存视图副本隔离、Wayland 剪贴板与长定时器修复直接惠及 Shell | 是：Shell/Settings 继续走 `img`/`SvgRenderer`/公开 hover API；仅迁移 3 处测试 `advance_clock` | 无变化：`dock_image`、`icons::artwork`、`file_icons`、`view::image_cache` 继续保留（见下文） | 三问已复查，8 个补丁仍全部需要 |
 | GPUI 同步到 `20a819b7` | 部分：SVG atlas 几何限制和公开的 `ParsedSvg::intrinsic_size` 改善图标绘制；尚未迁移到 intrinsic-size 精确尺寸 | 是：Shell/Settings 使用 `App::svg_renderer()`、GPUI `image` 解码 | 上游缓存语义没有变化：`dock_image` 保留、`icons::image` 已删除；`artwork`/`file_icons` 仍待优化 | 三问已复查，剩余为长期优化 |
 | SVG 渲染迁移 | 是：不再自己链接 resvg | 是：`SvgRenderer` + `image` feature | 是：Dock SVG 直接 `RenderImage`、trash 走 `dock_image`，不再维护 `Image` 缓存 | 基本完成 |
 | `image` feature 修复 | 不适用（这是 feature 开关） | 是：使用 GPUI `DefaultImageDecoder` | 不适用 | 已完成，有回归测试 |
 | 台前调度落地时序 | 不适用（合成器无 GPUI） | 不适用（合成器自己的 Animation） | 不适用 | 不在这三个问题的范围内 |
 | Dock tooltip 卡片/箭头 | 不适用（Shell 业务 UI，上游无对应组件） | 部分：使用 GPUI popup/frost 原语，但几何是 Clarion 自有 | 无缓存 | 已按现有统一原语实现 |
 | 备忘与文档 | 不适用 | 不适用 | 不适用 | 已完成 |
+
+### `941d56ef` 的三问结论（2026-12-30）
+
+**Q1：上游新实现是否更优？**
+
+- `941d56ef` / `9a76d93e` 把 hover 样式改为在 `window/hover.rs` 中按命中测试统一维护，
+  移除了 `ElementHoverState` 与额外的鼠标移动监听；滚动、弹层打开、tap 后文字色和背景色
+  不再短暂不一致，Shell 的 `.hover()` / `.group_hover()` 直接受益。
+- `9255e2d1` 给同一缓存视图的多次挂载分配独立 `ElementId::ViewCopy`；Clarion 当前没有用
+  `Entity::cached`，无需改动，若以后缓存子树可避免副本共享状态。
+- `00766835` 的调度器迁移对应用侧任务 API 保持兼容；测试侧移除了
+  `BackgroundExecutor::{advance_clock,tick,run_until_parked}` / `block_test`，Clarion 仅需把
+  3 处 `background_executor().advance_clock(...)` 改为 `TestAppContext::advance_clock(...)`。
+- `1c7044e6`、`4062e1a2`、`020d4714`、`8033604e` 等修复长定时器、Wayland 剪贴板发送、
+  `on_drop` guard 与 `WindowOptions::icon`，属于上游更优的通用修复，不需要 Clarion 包装。
+- 结论：没有必须采用的新高优 API 迁移；补丁上下文随上游重排，8 个补丁仍全部必要。
+
+**Q2：是否用了 GPUI 统一路径？**
+
+- 继续使用 `img()`/`svg()`/`App::svg_renderer()`、GPUI `image` feature、公开 hover API；
+  没有新增平台事件转发或第二套缓存/动画时钟。
+- 8 个补丁复核：`0001`（glass region）、`0002`（text rotation）、`0003`（open_window_sync
+  仍为私有，补丁公开）、`0004`（WindowHandle dispatch）、`0005`（external drag）、
+  `0006`（ExternalPaths::new）、`0007`（on_file_drop_ended，`mouse_listeners` 仍在）、
+  `0008`（dispatcher worker 上限，适配新 `LinuxDispatcher::new`）都未被上游吸收。
+  其中 `0001`/`0002`/`0003`/`0004`/`0005`/`0006`/`0007`/`0008` 已按新基线重生成。
+
+**Q3：旧缓存是否仍必要？**
+
+- 上游本次没有改变 `RenderImage`/`ParsedSvg`/图片解码的缓存语义；`dock_image` 的 8px 桶、
+  `icons::artwork`、`file_icons` 的裁切/圆角/旋转缓存和 `view::image_cache` 仍各有独立职责，
+  不新增也不删除。上游修复了缓存视图副本的 element id，不会与 Clarion 的缓存重复持有像素。
 
 ### `a56be14b` 的三问结论（2026-12-17）
 

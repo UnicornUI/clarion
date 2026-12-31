@@ -47,6 +47,10 @@ reconstructs its scene from the previous encoding. Cache identity includes color
 description and precision, including changes of HDR peak and reference white.
 Scene retention follows framebuffer lifetime and has a 1 GiB allocation budget;
 exhaustion defers a new frame instead of losing live partial-damage history.
+Outputs whose DRM color description is plain default sRGB skip the FP16 output
+scene and render directly into the scanout target, so dual-SDR desktops do not
+keep a full-resolution FP16 scene per KMS swapchain buffer; HDR and non-sRGB
+outputs keep the managed FP16 scene.
 
 HDR and scaled-capture scratch images share a cache keyed by device, dimensions,
 format, alpha, usage and reuse class. Capture/blur images return after GPU

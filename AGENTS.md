@@ -32,7 +32,7 @@ workspace 布局：只有产出二进制的 `clarion`（根包）、`clarion-she
 Shell/Settings 不再 vendoring GPUI，也不长期依赖 fork：
 
 - 固定 upstream `zed-industries/gpui` 的 rev 记在 `third_party/gpui/BASE`
-  （当前 `20a819b73dec78cdbbe7cdf08584f929d6a16b77`，上游 main，2026-12-29；crates.io 最新发布仍是 v0.3.0）。
+  （当前 `941d56ef9da5ae21a2b4b3fb03d7d41d0e530c7f`，上游 main，2026-12-30；crates.io 最新发布仍是 v0.3.0）。
 - 未合并到上游的改动以 `third_party/gpui/*.patch` 保存；`python3 scripts/prepare-gpui.py`
   把 upstream 快照（下载或 `--source`）解到 gitignored 的 `.gpui-src/` 并应用补丁。
   workspace 的 `gpui` / `gpui_platform` 是到 `.gpui-src` 的 path 依赖，所以**首次
@@ -142,11 +142,22 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 - `clarion-shell/src/app.rs`：`Host`（唯一状态机）、`Action`（所有输入的入口）、
   `Panel`（面板种类）、`Host::open()/close()`、面板窗口的创建与输出选择。
 - 顶栏媒体/资源组件：媒体芯片在左侧（应用名之后、flex spacer 之前），仅在
-  `SystemSnapshot.media` 存在时显示：圆形封面、截断标题/艺术家与 9 根律动波形
-  （`view/media.rs` 的 `WaveView` 子实体；播放时约每 800ms 通知子实体，暂停/减少动效
-  时静止并释放 task——GPUI 根视图重绘整条 bar，140ms 会把 CPU 推到 15–20%，800ms
-  在播放媒体时仍保持 ≤5% 空闲预算）；点击发 `AnchoredPanel(Panel::Media, x)` 打开
-  360×320 媒体卡片（封面、标题/艺术家、波形、进度、上一首/播放暂停/下一首）。
+  `SystemSnapshot.media` 存在时显示：整体是占满 bar 高度的半透明胶囊（`h_full`，
+  `fg.opacity(0.08)`，hover 0.16；不再有上下外边距），左右内边距取
+  `inset = (bar_height - art_size) / 2`、间距约 10px，使较小的圆形封面
+  （`22 * scale`，clamp 16–26px）与胶囊左端圆弧同心对齐；内含两行截断标题/艺术家
+  （最大宽度 `width * 0.11`，clamp 64–128px）与铺满尾部槽位的律动波形。波形不能靠
+  逐帧 `notify` 子视图实现：GPUI 会把祖先 `ShellView` 一起标脏，60fps 重绘整条 bar
+  实测约 59% CPU；现在播放态用 11 / 40 根 SVG 竖条（1:8 比例，3px 宽条 + 约 4px 间隙）+
+  `TimedTransformation`（`Easing::EaseInOut`、`alternate`、`with_max_fps(30)`），
+  由 scene 的同步时钟直接更新 GPU sprite、只重呈现场景而不重绘视图（`cfg!(test)`
+  与暂停/reduce-motion 走静态 `WAVE_REST` 高度）。波形根节点直接撑满尾部槽位
+  （宽度按悬停按钮 `2 * button + primary + 2 * gap` 计），hover 时同一尾槽切换为
+  上一首/播放暂停/下一首按钮（间距约 `4 * scale`，点击阻止冒泡，不触发卡片）。
+  点击打开 420×230 媒体卡片：封面右侧的信息列保持两行——标题/艺术家一行、操作按钮
+  单独一行；标题、艺术家和按钮行都在列内水平居中（按钮间距 14px，不再显示
+  「正在播放/已暂停」文字）。中间是整行进度/时间条，波形通过 flex spacer 贴在卡片
+  最底部并铺满宽度。
   资源芯片在右侧状态区（tray 之后、剪贴板之前），始终显示 CPU / MEM / GPU 三组
   细环（尺寸为 bar glyph × 1.25，clamp 18–30px，默认约 28px；线宽 3.4px；track 用
   `fg.opacity(0.24)` 保证低占用时仍可辨认）
@@ -157,9 +168,11 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   图形处理器卡片（负载/sparkline/显存 meter/温度）、CPU/GPU 温度格、存储列表
   （mount · fstype / 用量 / 百分比 / meter）、最耗资源的应用（字母头像、CPU meter、
   CPU%/RSS）。弹窗内容区 pt16/px18/pb24，内部卡片 padding 16；媒体卡片不再套
-  `control_card`（直接画在弹窗表面），媒体芯片文本放大到 14/11px、波形高度约 24px。
+  `control_card`（直接画在弹窗表面），媒体芯片文本 13/10.5px、卡片波形高 40px。
   两个面板 manifest id 为 `media` / `resources`，均在 `PanelZone::Bar`、`PanelView::Popup`，
-  锚定在点击 x 下方并沿用 Battery/Controls 的模态圆角卡片样式。
+  沿用 Battery/Controls 的模态圆角卡片样式。顶栏带弹窗的组件（媒体/资源/tray/电池/
+  控制中心）都用 `BarAnchor` 记录组件自身中心 x 传给 `AnchoredPanel`，弹窗居中对齐
+  组件中心，只在贴近输出左右边缘时由 `placement` 夹到屏幕内。
 - `clarion-shell/src/panel_registry.rs`：内置面板注册表与 manifest（稳定 id、zone、
   惰性 `PanelView` 类别、普通窗口角色、`PanelOpenEffects`、运行时 `enabled`）。
   `Host` 持有 `PanelRegistry`，`Host::open` 在副作用和创建窗口/`ShellView` 之前检查
