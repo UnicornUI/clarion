@@ -29,7 +29,9 @@ pub(crate) mod macos_dock;
 mod macos_launchpad;
 mod macos_notifications;
 mod macos_preferences;
+mod media;
 mod polkit;
+mod resources;
 mod power;
 mod spotlight;
 mod system_menu;
@@ -352,6 +354,8 @@ pub struct ShellView {
     /// An application menu opened from a launcher tile. The card is its own
     /// surface over the launcher; the launcher itself stays open underneath.
     launcher_menu: Option<LauncherMenu>,
+    /// Low-cadence repaint task driving the media waveform only while playing.
+    media_wave_ticker: Option<Task<()>>,
     cached_snapshot: std::sync::Weak<ViewState>,
     /// Frames painted by this surface. Used by tests that prove unrelated
     /// host updates do not repaint the Dock.
@@ -895,6 +899,7 @@ impl ShellView {
             submenu_motion: Default::default(),
             popup_height_motion: None,
             launcher_menu: None,
+            media_wave_ticker: None,
             cached_snapshot: Default::default(),
             #[cfg(test)]
             render_count: 0,
@@ -1758,6 +1763,9 @@ impl ShellView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(menu_text(appname, FontWeight::SEMIBOLD, p.fg, cx)),
             )
+            .when_some(host.system.media.as_ref(), |row, media| {
+                row.child(self.bar_media_chip(media, p, width, scale, cx))
+            })
             .child(div().flex_1());
         // This is deliberately an activity area, never application-exported
         // File/Edit/View menus or a Mission Control/workspace switcher.
@@ -1917,6 +1925,7 @@ impl ShellView {
                 );
             }
         }
+        row = row.child(self.bar_resources_chip(host, p, scale, cx));
         row = row.child(self.status_button(
             "clipboard",
             "clipboard",
@@ -3485,6 +3494,8 @@ impl ShellView {
                 | Panel::DockFolderMenu { .. }
                 | Panel::Controls
                 | Panel::Battery
+                | Panel::Media
+                | Panel::Resources
                 | Panel::Spotlight
                 | Panel::Tray(_)
                 | Panel::System
@@ -3580,7 +3591,11 @@ impl ShellView {
             Panel::Spotlight | Panel::OpenWith { .. } | Panel::About | Panel::Info { .. }
         ) {
             crate::app::panels::SPOTLIGHT_RADIUS
-        } else if panel == Panel::Controls || panel == Panel::Battery {
+        } else if panel == Panel::Controls
+            || panel == Panel::Battery
+            || panel == Panel::Media
+            || panel == Panel::Resources
+        {
             crate::app::panels::CONTROLS_RADIUS
         } else if menu {
             crate::app::panels::DOCK_MENU_RADIUS
@@ -3662,6 +3677,8 @@ impl ShellView {
             Panel::Spotlight => self.spotlight_results(host, p, cx),
             Panel::Controls => self.macos_controls(host, p, controls_width),
             Panel::Battery => self.macos_battery(host, p, window),
+            Panel::Media => self.media_panel(host, p, cx),
+            Panel::Resources => self.resources_panel(host, p, cx),
             Panel::Tray(_) => self.tray_menu(host, p),
             Panel::System => self.system_menu(host, p),
             Panel::About => self.about_card(host, p),
@@ -3694,7 +3711,11 @@ impl ShellView {
             // and the sheet they sit on. The top inset clears the settings tab
             // fused above the sheet.
             body.p(px(crate::app::panels::CONTROLS_PADDING))
-        } else if panel == Panel::Battery || matches!(panel, Panel::Tray(_) | Panel::System) {
+        } else if panel == Panel::Battery
+            || panel == Panel::Media
+            || panel == Panel::Resources
+            || matches!(panel, Panel::Tray(_) | Panel::System)
+        {
             // The battery popup and menus share the compact surface recipe.
             body.p(px(12.))
         } else if panel == Panel::About
@@ -3801,7 +3822,11 @@ impl ShellView {
                 // would make the inner list refuse to move); other bar
                 // dashboards keep the inner scroll so a long list clips
                 // instead of growing the window.
-                if panel == Panel::Battery || matches!(panel, Panel::OpenWith { .. }) {
+                if panel == Panel::Battery
+                    || panel == Panel::Media
+                    || panel == Panel::Resources
+                    || matches!(panel, Panel::OpenWith { .. })
+                {
                     body = body.child(content);
                 } else {
                     let mut scroll = div()
@@ -4384,6 +4409,7 @@ impl Render for ShellView {
         let width = f32::from(window.viewport_size().width);
         let height = f32::from(window.viewport_size().height);
         let (startup_opacity, startup_dx, startup_dy) = self.startup_frame(window);
+        self.ensure_media_wave_animation(host, cx);
         let content = match self.kind {
             Surface::Bar => {
                 // Only the scrimmed bar borrows the compositor frost; a clear
@@ -4446,6 +4472,8 @@ impl Render for ShellView {
                     | Panel::DockFolderMenu { .. }
                     | Panel::Controls
                     | Panel::Battery
+                    | Panel::Media
+                    | Panel::Resources
                     | Panel::Spotlight
                     | Panel::Tray(_)
                     | Panel::System
@@ -4552,7 +4580,13 @@ impl Render for ShellView {
                             | Panel::Info { .. }
                     ) {
                         crate::app::panels::SPOTLIGHT_RADIUS
-                    } else if matches!(panel, Panel::Controls | Panel::Battery) {
+                    } else if matches!(
+                        panel,
+                        Panel::Controls
+                            | Panel::Battery
+                            | Panel::Media
+                            | Panel::Resources
+                    ) {
                         crate::app::panels::CONTROLS_RADIUS
                     } else {
                         POPUP_RADIUS

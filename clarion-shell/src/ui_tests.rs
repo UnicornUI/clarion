@@ -358,6 +358,8 @@ fn every_non_search_panel_has_a_real_escape_dispatch_path(cx: &mut TestAppContex
     for kind in [
         Panel::Controls,
         Panel::Battery,
+        Panel::Media,
+        Panel::Resources,
         Panel::Preferences,
         Panel::Notifications,
         Panel::Screenshot,
@@ -1000,6 +1002,208 @@ fn the_bar_spotlight_button_opens_the_popup_launcher(cx: &mut TestAppContext) {
     host.read_with(cx, |host, _| {
         assert_eq!(host.panel, Some(Panel::Spotlight));
     });
+}
+
+#[gpui::test]
+fn bar_hides_the_media_chip_without_media_and_places_it_on_the_left(cx: &mut TestAppContext) {
+    use crate::services::system::{GpuReading, ResourcesState};
+
+    let (_fixture, host, view, _visual, _window) = panel(cx, Panel::Preferences);
+    host.update(cx, |host, cx| {
+        host.prefs.bar_height = 40.;
+        host.system.resources = ResourcesState {
+            available: true,
+            cpu: 0.25,
+            memory_used: 4 << 30,
+            memory_total: 8 << 30,
+            gpu: Some(GpuReading {
+                name: "Test GPU".into(),
+                utilization: Some(0.1),
+                memory_used: Some(1 << 30),
+                memory_total: Some(4 << 30),
+                temperature_c: Some(45.),
+            }),
+            ..Default::default()
+        };
+        host.changed(cx);
+    });
+    let state = view.read_with(cx, |view, _| view.state.clone());
+    let bar = cx.add_window(|window, cx| {
+        window.resize(gpui::size(px(1200.), px(40.)));
+        ShellView::new(host.clone(), super::Surface::Bar, "test".into(), state, cx)
+    });
+    let mut visual = VisualTestContext::from_window(*bar, cx);
+    visual.run_until_parked_with_frame();
+    assert!(visual.debug_bounds("menu-media").is_none());
+    let resources = visual
+        .debug_bounds("menu-resources")
+        .expect("the resources chip is always on the bar");
+    for id in [
+        "resources-chip-cpu",
+        "resources-chip-mem",
+        "resources-chip-gpu",
+    ] {
+        assert!(visual.debug_bounds(id).is_some(), "bar paints {id}");
+    }
+    assert!(
+        resources.left() > px(600.),
+        "resources belongs on the right side: {resources:?}"
+    );
+    visual.simulate_click(resources.center(), Modifiers::default());
+    visual.run_until_parked_with_frame();
+    host.read_with(cx, |host, _| {
+        assert_eq!(host.panel, Some(Panel::Resources));
+    });
+
+    let (_fixture, host, view, _visual, _window) = panel(cx, Panel::Preferences);
+    host.update(cx, |host, cx| {
+        host.prefs.bar_height = 40.;
+        host.system.media = Some(Box::new(crate::services::system::MediaSnapshot {
+            title: "Midnight City".into(),
+            artist: "M83".into(),
+            playing: true,
+            position: Some(42.0),
+            length: Some(244.0),
+            art_png: None,
+        }));
+        host.changed(cx);
+    });
+    let state = view.read_with(cx, |view, _| view.state.clone());
+    let bar = cx.add_window(|window, cx| {
+        window.resize(gpui::size(px(1200.), px(40.)));
+        ShellView::new(host.clone(), super::Surface::Bar, "test".into(), state, cx)
+    });
+    let mut visual = VisualTestContext::from_window(*bar, cx);
+    visual.run_until_parked_with_frame();
+    let media = visual
+        .debug_bounds("menu-media")
+        .expect("media chip appears with a track");
+    assert!(media.left() < px(600.), "media belongs on the left: {media:?}");
+    assert!(visual.debug_bounds("media-chip-art").is_some());
+    assert!(visual.debug_bounds("media-chip-waveform").is_some());
+    visual.simulate_click(media.center(), Modifiers::default());
+    visual.run_until_parked_with_frame();
+    host.read_with(cx, |host, _| {
+        assert_eq!(host.panel, Some(Panel::Media));
+    });
+}
+
+#[gpui::test]
+fn media_card_shows_the_track_and_sends_transport_controls(cx: &mut TestAppContext) {
+    let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Media);
+    host.update(cx, |host, cx| {
+        host.system.media = Some(Box::new(crate::services::system::MediaSnapshot {
+            title: "Midnight City".into(),
+            artist: "M83".into(),
+            playing: true,
+            position: Some(42.0),
+            length: Some(244.0),
+            art_png: None,
+        }));
+        host.changed(cx);
+    });
+    visual.update(|window, _| {
+        window.resize(size(px(360.), px(320.)));
+        window.refresh();
+    });
+    visual.run_until_parked_with_frame();
+    for id in [
+        "media-card",
+        "media-card-art",
+        "media-card-title",
+        "media-card-artist",
+        "media-card-progress",
+        "media-card-waveform",
+        "media-card-prev",
+        "media-card-play",
+        "media-card-next",
+    ] {
+        assert!(visual.debug_bounds(id).is_some(), "media card paints {id}");
+    }
+    let card = visual.debug_bounds("media-card").expect("media card bounds");
+    assert!(
+        f32::from(card.size.width) <= 336. && f32::from(card.size.height) <= 296.,
+        "the media card fits its popup: {card:?}"
+    );
+    let commands = cx.update(|cx| testing::capture_service(&host, cx));
+    let next = visual
+        .debug_bounds("media-card-next")
+        .expect("next button");
+    visual.simulate_click(next.center(), Modifiers::default());
+    visual.run_until_parked_with_frame();
+    let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(
+        sent.iter().any(|command| matches!(
+            command,
+            services::Command::System(crate::services::system::SystemCommand::Media(
+                crate::services::system::MediaControl::Next
+            ))
+        )),
+        "the media card must send Next: {sent:?}"
+    );
+    host.read_with(cx, |host, _| {
+        assert_eq!(host.panel, Some(Panel::Media));
+    });
+}
+
+#[gpui::test]
+fn resources_card_shows_cpu_memory_gpu_and_system_details(cx: &mut TestAppContext) {
+    let (_fixture, host, _view, mut visual, _window) = panel(cx, Panel::Resources);
+    host.update(cx, |host, cx| {
+        host.system.resources = crate::services::system::ResourcesState {
+            available: true,
+            cpu: 0.37,
+            cpu_history: vec![0.2, 0.37],
+            memory_used: 6 << 30,
+            memory_total: 16 << 30,
+            memory_history: vec![0.25, 0.375],
+            swap_used: 0,
+            swap_total: 2 << 30,
+            load: [1.25, 0.75, 0.50],
+            uptime_secs: 3725,
+            cpu_freq_ghz: Some(4.2),
+            cpu_temp_c: Some(52.),
+            gpu: Some(crate::services::system::GpuReading {
+                name: "Test GPU".into(),
+                utilization: Some(0.07),
+                memory_used: Some(3725 << 20),
+                memory_total: Some(8188 << 20),
+                temperature_c: Some(46.),
+            }),
+            gpu_history: vec![0.02, 0.07],
+        };
+        host.changed(cx);
+    });
+    visual.update(|window, _| {
+        window.resize(size(px(390.), px(330.)));
+        window.refresh();
+    });
+    visual.run_until_parked_with_frame();
+    for id in [
+        "resources-card",
+        "resources-card-cpu",
+        "resources-card-memory",
+        "resources-card-gpu",
+        "resources-card-cpu-sparkline",
+        "resources-card-memory-sparkline",
+        "resources-card-gpu-sparkline",
+        "resources-card-load",
+        "resources-card-uptime",
+    ] {
+        assert!(visual.debug_bounds(id).is_some(), "resources card paints {id}");
+    }
+    let card = visual
+        .debug_bounds("resources-card")
+        .expect("resources card bounds");
+    assert!(
+        f32::from(card.size.width) <= 366. && f32::from(card.size.height) <= 306.,
+        "the resources card fits its popup: {card:?}"
+    );
+    let cpu = visual.debug_bounds("resources-card-cpu").unwrap();
+    let memory = visual.debug_bounds("resources-card-memory").unwrap();
+    let gpu = visual.debug_bounds("resources-card-gpu").unwrap();
+    assert!(cpu.right() <= memory.left() && memory.right() <= gpu.left());
+    assert!((f32::from(cpu.size.width) - f32::from(gpu.size.width)).abs() < 1.);
 }
 
 #[gpui::test]

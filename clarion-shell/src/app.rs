@@ -78,6 +78,10 @@ pub enum Panel {
     Controls,
     /// The standalone battery popup opened from the menu-bar indicator.
     Battery,
+    /// Now-playing popup opened from the bar's media chip.
+    Media,
+    /// CPU/memory/GPU detail popup opened from the bar's resources chip.
+    Resources,
     Preferences,
     Screenshot,
     Tray(String),
@@ -127,6 +131,8 @@ impl Panel {
             Panel::Notifications => "notifications",
             Panel::Controls => "controls",
             Panel::Battery => "battery",
+            Panel::Media => "media",
+            Panel::Resources => "resources",
             Panel::Preferences => "preferences",
             Panel::Screenshot => "screenshot",
             Panel::Tray(_) => "tray",
@@ -832,7 +838,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
                 power_profile_pending: None,
                 battery_charge_limit: None,
                 panel_registry: PanelRegistry::with_builtins(),
-                system_interest: (false, false),
+                system_interest: (true, false),
                 catalog: Arc::new(AppCatalog::default()),
                 launch_history,
                 file_hits: Arc::default(),
@@ -1654,7 +1660,7 @@ impl Host {
             }
             SystemUpdate::Media(_) => {
                 apply(&mut self.system, update);
-                dirty = Dirty::PANELS;
+                dirty = Dirty::BAR.union(Dirty::PANELS);
             }
             SystemUpdate::Clock(_) => {
                 apply(&mut self.system, update);
@@ -1670,6 +1676,10 @@ impl Host {
             SystemUpdate::Facts(facts) => {
                 self.system.facts = facts;
                 dirty = Dirty::PANELS;
+            }
+            SystemUpdate::Resources(_) => {
+                apply(&mut self.system, update);
+                dirty = Dirty::BAR.union(Dirty::PANELS);
             }
         }
         self.changed_only(dirty, cx);
@@ -1727,13 +1737,14 @@ impl Host {
     fn changed_only(&mut self, dirty: Dirty, cx: &mut Context<Self>) {
         self.changed_inner(cx, dirty);
     }
-    /// Network/Bluetooth/MPRIS only feed the control center; outside it the
-    /// actors sleep on their command channel instead of keeping fallback
-    /// timers and D-Bus signal streams active. The control center asks for a
-    /// fresh read immediately when it opens.
+    /// MPRIS feeds both the bar's now-playing chip and the control center, so
+    /// it stays interested for the whole Shell lifetime. Network/Bluetooth
+    /// only feed the control center; outside it those actors sleep on their
+    /// command channel instead of keeping fallback timers and D-Bus signal
+    /// streams active.
     fn sync_system_interest(&mut self) {
-        let active = matches!(self.panel, Some(Panel::Controls));
-        let interest = (active, active);
+        let controls = matches!(self.panel, Some(Panel::Controls));
+        let interest = (true, controls);
         if self.system_interest == interest {
             return;
         }
@@ -5562,6 +5573,8 @@ mod panel_registry_tests {
             Panel::Notifications,
             Panel::Controls,
             Panel::Battery,
+            Panel::Media,
+            Panel::Resources,
             Panel::Preferences,
             Panel::Screenshot,
             Panel::Tray("tray-fixture".into()),
@@ -5598,7 +5611,7 @@ mod panel_registry_tests {
             .iter()
             .map(Panel::manifest_id)
             .collect();
-        assert_eq!(ids.len(), 17);
+        assert_eq!(ids.len(), 19);
         assert_eq!(registry.manifests().count(), ids.len());
         for panel in sample_panels() {
             let id = panel.manifest_id();
@@ -5619,6 +5632,8 @@ mod panel_registry_tests {
             (Panel::Notifications, "notifications", PanelZone::Bar, PanelView::NotificationCenter),
             (Panel::Controls, "controls", PanelZone::Bar, PanelView::Popup),
             (Panel::Battery, "battery", PanelZone::Bar, PanelView::Popup),
+            (Panel::Media, "media", PanelZone::Bar, PanelView::Popup),
+            (Panel::Resources, "resources", PanelZone::Bar, PanelView::Popup),
             (Panel::Preferences, "preferences", PanelZone::Window, PanelView::Window),
             (Panel::Screenshot, "screenshot", PanelZone::Bar, PanelView::Popup),
             (Panel::Tray("id".into()), "tray", PanelZone::Bar, PanelView::Menu),
@@ -5719,7 +5734,7 @@ mod panel_registry_tests {
     }
 
     #[gpui::test]
-    fn control_center_gates_network_bluetooth_and_media_interest(
+    fn control_center_gates_network_interest_while_media_stays_active(
         cx: &mut TestAppContext,
     ) {
         use crate::services::Command as ServiceCommand;
@@ -5731,21 +5746,35 @@ mod panel_registry_tests {
             host.prefs.reduce_motion = true;
             host.open(Panel::Controls, cx);
         });
-        match service.try_recv() {
-            Ok(ServiceCommand::System(SystemCommand::SetInterest {
-                media: true,
-                network: true,
-            })) => {}
-            other => panic!("expected active interest, got {other:?}"),
+        let mut opened = Vec::new();
+        while let Ok(command) = service.try_recv() {
+            opened.push(command);
         }
+        assert!(
+            opened.iter().any(|command| matches!(
+                command,
+                ServiceCommand::System(SystemCommand::SetInterest {
+                    media: true,
+                    network: true,
+                })
+            )),
+            "opening the control center asks for network and media interest: {opened:?}"
+        );
         host.update(cx, |host, cx| host.close(cx));
-        match service.try_recv() {
-            Ok(ServiceCommand::System(SystemCommand::SetInterest {
-                media: false,
-                network: false,
-            })) => {}
-            other => panic!("expected inactive interest, got {other:?}"),
+        let mut closed = Vec::new();
+        while let Ok(command) = service.try_recv() {
+            closed.push(command);
         }
+        assert!(
+            closed.iter().any(|command| matches!(
+                command,
+                ServiceCommand::System(SystemCommand::SetInterest {
+                    media: true,
+                    network: false,
+                })
+            )),
+            "closing the control center stops network interest but keeps media for the bar: {closed:?}"
+        );
     }
 
     #[gpui::test]
@@ -5758,6 +5787,8 @@ mod panel_registry_tests {
                 (Panel::System, "system", PanelView::Menu),
                 (Panel::Spotlight, "spotlight", PanelView::Popup),
                 (Panel::Battery, "battery", PanelView::Popup),
+                (Panel::Media, "media", PanelView::Popup),
+                (Panel::Resources, "resources", PanelView::Popup),
                 (Panel::Preferences, "preferences", PanelView::Window),
             ] {
                 host.open(panel, cx);

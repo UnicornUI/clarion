@@ -30,7 +30,7 @@ pub(crate) fn test_host(
         power_profile_pending: None,
         battery_charge_limit: None,
         panel_registry: PanelRegistry::with_builtins(),
-        system_interest: (false, false),
+        system_interest: (true, false),
         catalog: Arc::new(catalog),
         launch_history: Arc::new(Default::default()),
         file_hits: Arc::default(),

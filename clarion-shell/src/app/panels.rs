@@ -101,6 +101,13 @@ pub(crate) const CONTROLS_SCALE: f32 = 0.9;
 /// The body padding of the control center sheet. It is slightly tighter than a
 /// straight proportional scale, so the rim keeps a slim, modern margin.
 pub(crate) const CONTROLS_PADDING: f32 = 14.;
+/// The media chip's detail card.
+pub(crate) const MEDIA_PANEL_WIDTH: f32 = 360.;
+pub(crate) const MEDIA_PANEL_HEIGHT: f32 = 320.;
+/// The resources chip's detail card.
+pub(crate) const RESOURCES_PANEL_WIDTH: f32 = 390.;
+pub(crate) const RESOURCES_PANEL_HEIGHT: f32 = 330.;
+
 /// The control center's painted corner radius. Its inner cards step down from
 /// this value so the nested surfaces read as one family.
 pub(crate) const CONTROLS_RADIUS: f32 = 27.;
@@ -1186,6 +1193,20 @@ pub(crate) fn placement(state: &ViewState, panel: &Panel, w: f32, h: f32) -> Pla
             });
             return modal_popup(w, h, x, top, width, height);
         }
+        Panel::Media | Panel::Resources => {
+            let ceiling = available.min(h * BAR_POPUP_MAX_HEIGHT_SHARE);
+            let (width, height) = if matches!(panel, Panel::Media) {
+                (MEDIA_PANEL_WIDTH, MEDIA_PANEL_HEIGHT)
+            } else {
+                (RESOURCES_PANEL_WIDTH, RESOURCES_PANEL_HEIGHT)
+            };
+            let width = width.min(w - 24.);
+            let height = height.min(ceiling);
+            let x = state.anchored.map_or(w - width - 12., |x| {
+                (x - width / 2.).clamp(8., (w - width - 8.).max(8.))
+            });
+            return modal_popup(w, h, x, top, width, height);
+        }
         Panel::Tray(_) => {
             // The window fits its menu rows exactly (rows, nested children,
             // the gaps between them, the two borders and the body padding),
@@ -1349,6 +1370,8 @@ pub(crate) fn popup_exit_panel(panel: &Panel) -> bool {
             | Panel::DockOverflow { .. }
             | Panel::Controls
             | Panel::Battery
+            | Panel::Media
+            | Panel::Resources
             | Panel::Spotlight
             | Panel::Apps
             | Panel::Notifications
@@ -1500,6 +1523,8 @@ mod tests {
         for panel in [
             Panel::Controls,
             Panel::Battery,
+            Panel::Media,
+            Panel::Resources,
             Panel::Notifications,
             Panel::Screenshot,
             Panel::Preferences,

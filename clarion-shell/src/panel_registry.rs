@@ -140,6 +140,20 @@ pub(crate) const BUILTIN_MANIFESTS: &[PanelManifest] = &[
         PanelOpenEffects::NONE,
     ),
     PanelManifest::new(
+        "media",
+        PanelZone::Bar,
+        PanelView::Popup,
+        None,
+        PanelOpenEffects::NONE,
+    ),
+    PanelManifest::new(
+        "resources",
+        PanelZone::Bar,
+        PanelView::Popup,
+        None,
+        PanelOpenEffects::NONE,
+    ),
+    PanelManifest::new(
         "preferences",
         PanelZone::Window,
         PanelView::Window,
@@ -322,7 +336,7 @@ mod tests {
         let registry = PanelRegistry::with_builtins();
         let ids: Vec<_> = registry.manifests().map(|manifest| manifest.id).collect();
         let unique: HashSet<_> = ids.iter().copied().collect();
-        assert_eq!(ids.len(), 17);
+        assert_eq!(ids.len(), 19);
         assert_eq!(ids.len(), unique.len());
         assert!(ids.contains(&"preferences"));
         assert!(registry.is_enabled("preferences"));
@@ -363,7 +377,7 @@ mod tests {
             PanelOpenEffects::NONE,
         );
         assert_eq!(registry.register(empty), Err(PanelRegistryError::EmptyId));
-        assert_eq!(registry.manifests().count(), 18);
+        assert_eq!(registry.manifests().count(), 20);
         assert!(registry.is_enabled("new-panel"));
     }
 

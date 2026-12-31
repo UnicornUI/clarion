@@ -107,16 +107,20 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 - `clarion-shell/src/services/`：统一服务 runtime（`runtime.rs`，2 个
   `clarion-svc-*` worker）、actor 契约（`actor.rs` 的 `next_wake`）和系统状态
   actor（`system/` 下的 clock/backlight/audio/power/network/bluetooth/mpris/
-  trash/facts）。系统状态只通过 `SystemUpdate`/`SystemCommand` 进出；不要再恢复
+  resources/trash/facts）。系统状态只通过 `SystemUpdate`/`SystemCommand` 进出；不要再恢复
   `backend::system_worker` 或周期性调用 `wpctl`/`pactl`/`nmcli`/`bluetoothctl`/
   `playerctl`/`brightnessctl`。新增领域时在 `system/mod.rs` 路由并让 Host 的
   `apply_system_update` 处理补丁。阻塞客户端库保留命名线程
   （`clarion-clipboard`、`clarion-audio-*`、`clarion-backlight`）。
-  `network` / `bluetooth` / `mpris` actor 用 `next_wake_when_active` 按 UI 需求休眠：
-  初始读一次快照后停在命令通道，`Host::sync_system_interest` 只在 `Panel::Controls`
-  打开时发 `SystemCommand::SetInterest { media: true, network: true }`，关闭后发
-  `false`；新增显示这些状态的 UI 要同步扩展 interest 条件。`clock` / `audio` /
-  `power` / `backlight` / `trash` 常驻（顶栏、按键 OSD、Dock 废纸篓图标）。
+  `network` / `bluetooth` actor 用 `next_wake_when_active` 按 UI 需求休眠：初始读一次
+  快照后停在命令通道，`Host::sync_system_interest` 只在 `Panel::Controls` 打开时把
+  `network` interest 置为 true，关闭后置回 false；`mpris` 因顶栏正在播放芯片始终
+  interest=true（控制中心打开不改变它），`clock` / `audio` / `power` / `backlight` /
+  `trash` 常驻（顶栏、按键 OSD、Dock 废纸篓图标）。`resources` actor 每 1.5s 读
+  `/proc/stat`、`/proc/meminfo`、load/uptime/cpufreq/hwmon，GPU 每 ≥3s 优先走
+  `nvidia-smi`（后台 `unblock` 线程）或 DRM sysfs；结果经 `SystemUpdate::Resources`
+  进入 `SystemSnapshot.resources`，带 40 个样本的 CPU/内存/GPU 历史；
+  `shell_commands` 的 `state` 也包含 `resources`。
   `mpris` 对空/空白 `xesam:title` 用 `xesam:url` 兜底：本地文件取去掉扩展名的文件名，
   http(s)/rtsp 等取站点 host（不展示 URL path/query）；仍取不到名字时保持原先隐藏
   媒体的行为。
@@ -135,6 +139,16 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   Python CLI 或 backend 再维护第二份命令表，也不要恢复旧 `system_worker`。
 - `clarion-shell/src/app.rs`：`Host`（唯一状态机）、`Action`（所有输入的入口）、
   `Panel`（面板种类）、`Host::open()/close()`、面板窗口的创建与输出选择。
+- 顶栏媒体/资源组件：媒体芯片在左侧（应用名之后、flex spacer 之前），仅在
+  `SystemSnapshot.media` 存在时显示：圆形封面、截断标题/艺术家与 9 根律动波形
+  （`view/media.rs`；播放时由 `media_wave_ticker` 每 140ms 通知重绘，暂停/减少动效
+  时静止并在不可见时释放 task）；点击发 `AnchoredPanel(Panel::Media, x)` 打开
+  360×320 媒体卡片（封面、标题/艺术家、波形、进度、上一首/播放暂停/下一首）。
+  资源芯片在右侧状态区（tray 之后、剪贴板之前），始终显示 CPU / 内存 / GPU 三组
+  细环 + 百分比（`view/resources.rs`；GPU 读取失败显示 `—`），点击打开 390×330
+  资源卡片（三组历史 sparkline、GPU 名称/显存/温度、load、CPU 频温、Swap、运行时间）。
+  两个面板 manifest id 为 `media` / `resources`，均在 `PanelZone::Bar`、`PanelView::Popup`，
+  锚定在点击 x 下方并沿用 Battery/Controls 的模态圆角卡片样式。
 - `clarion-shell/src/panel_registry.rs`：内置面板注册表与 manifest（稳定 id、zone、
   惰性 `PanelView` 类别、普通窗口角色、`PanelOpenEffects`、运行时 `enabled`）。
   `Host` 持有 `PanelRegistry`，`Host::open` 在副作用和创建窗口/`ShellView` 之前检查
@@ -146,7 +160,8 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
 - `clarion-shell/src/app/panels.rs`：每个面板的 `placement()`（尺寸、锚点、arrow、
   frost 轮廓）。弹窗宽度/高度、边缘收拢都在这里。
 - `clarion-shell/src/view.rs`：`ShellView` 渲染各 `Surface`（`Bar`、`Dock`、`Panel`、
-  `Toast`、`DockEdge`）；顶栏、托盘、时钟、状态按钮、面板玻璃区域。托盘最多折叠显示 `TRAY_BAR_SLOTS`（6）个非 Passive 项：超出时在托盘组左侧画一个
+  `Toast`、`DockEdge`）；顶栏、托盘、媒体/资源芯片、时钟、状态按钮、面板玻璃区域；
+  媒体/资源卡片分别在同目录 `view/media.rs`、`view/resources.rs`。托盘最多折叠显示 `TRAY_BAR_SLOTS`（6）个非 Passive 项：超出时在托盘组左侧画一个
   放大的单箭头（`tray-overflow`），折叠时朝右、展开后朝左（`TrayFold` 的 `Motion` 动画，箭头随进度旋转），点它把全部图标直接铺开在
   栏内（`Host.tray_expanded`，不弹面板），再点收回；折叠时只画前 5 个。
 - `clarion-shell/src/view/macos_dock.rs`：Dock 几何、magnifier、拖拽重排、文件夹

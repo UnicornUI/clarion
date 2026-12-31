@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 
 use crate::services::system::{
-    BatteryStatus, MediaSnapshot, SystemSnapshot,
+    BatteryStatus, MediaSnapshot, ResourcesState, SystemSnapshot,
 };
 use crate::system_info::SystemFacts;
 
@@ -457,6 +457,36 @@ pub(crate) fn media_json(media: Option<&MediaSnapshot>) -> Value {
     })
 }
 
+pub(crate) fn resources_json(resources: &ResourcesState) -> Value {
+    let available = resources.available;
+    let gpu = resources.gpu.as_ref().map(|gpu| {
+        json!({
+            "name": gpu.name,
+            "percent": percent(gpu.utilization.map(f64::from)),
+            "memory_used": gpu.memory_used,
+            "memory_total": gpu.memory_total,
+            "temperature_c": finite(gpu.temperature_c.map(f64::from)),
+        })
+    });
+    json!({
+        "available": available,
+        "cpu_percent": percent(available.then_some(f64::from(resources.cpu))),
+        "memory_percent": percent(
+            (available && resources.memory_total > 0)
+                .then(|| f64::from(resources.memory_fraction()))
+        ),
+        "memory_used": resources.memory_used,
+        "memory_total": resources.memory_total,
+        "swap_used": resources.swap_used,
+        "swap_total": resources.swap_total,
+        "load": resources.load,
+        "uptime_seconds": resources.uptime_secs,
+        "cpu_freq_ghz": finite(resources.cpu_freq_ghz.map(f64::from)),
+        "cpu_temp_c": finite(resources.cpu_temp_c.map(f64::from)),
+        "gpu": gpu.unwrap_or(Value::Null),
+    })
+}
+
 fn battery_status(status: BatteryStatus) -> &'static str {
     match status {
         BatteryStatus::Unknown => "unknown",
@@ -522,6 +552,7 @@ pub(crate) fn state_payload(
         "power": power_json(snapshot, charge_limit),
         "trash": trash_json(snapshot.trash_full),
         "facts": facts_json(&snapshot.facts),
+        "resources": resources_json(&snapshot.resources),
         "network": {
             "network": snapshot.network.network,
             "wireless": snapshot.network.wireless,
@@ -636,7 +667,8 @@ mod tests {
     use super::*;
     use crate::power::PowerProfile;
     use crate::services::system::{
-        BatteryStatus, MediaSnapshot, NetworkSnapshot, SystemSnapshot,
+        BatteryStatus, GpuReading, MediaSnapshot, NetworkSnapshot, ResourcesState,
+        SystemSnapshot,
     };
     use crate::system_info::SystemFacts;
 
@@ -833,6 +865,45 @@ mod tests {
     }
 
     #[test]
+    fn resources_view_reports_percentages_used_memory_and_gpu() {
+        let resources = ResourcesState {
+            available: true,
+            cpu: 0.37,
+            memory_used: 6 << 30,
+            memory_total: 16 << 30,
+            swap_used: 1 << 30,
+            swap_total: 2 << 30,
+            load: [1.25, 0.75, 0.5],
+            uptime_secs: 3725,
+            cpu_freq_ghz: Some(4.2),
+            cpu_temp_c: Some(52.),
+            gpu: Some(GpuReading {
+                name: "Test GPU".into(),
+                utilization: Some(0.07),
+                memory_used: Some(3725 << 20),
+                memory_total: Some(8188 << 20),
+                temperature_c: Some(46.),
+            }),
+            ..Default::default()
+        };
+        let value = resources_json(&resources);
+        assert_eq!(value["available"], true);
+        assert_eq!(value["cpu_percent"], 37.0);
+        assert_eq!(value["memory_percent"], 37.5);
+        assert_eq!(value["memory_used"], (6u64 << 30));
+        assert_eq!(value["memory_total"], (16u64 << 30));
+        assert_eq!(value["load"], serde_json::json!([1.25, 0.75, 0.5]));
+        assert_eq!(value["gpu"]["name"], "Test GPU");
+        assert_eq!(value["gpu"]["percent"], 7.0);
+        assert_eq!(value["gpu"]["memory_used"], (3725u64 << 20));
+        assert_eq!(value["gpu"]["temperature_c"], 46.0);
+        let empty = resources_json(&ResourcesState::default());
+        assert_eq!(empty["available"], false);
+        assert!(empty["cpu_percent"].is_null());
+        assert!(empty["gpu"].is_null());
+    }
+
+    #[test]
     fn power_and_state_views_include_battery_profiles_and_clock() {
         let mut snapshot = SystemSnapshot {
             volume: Some(0.5),
@@ -859,6 +930,7 @@ mod tests {
                 wireless: true,
                 bluetooth: Some("耳机".into()),
             }),
+            resources: Default::default(),
         };
         let power = power_json(&snapshot, Some(0.8));
         assert_eq!(power["available"], true);

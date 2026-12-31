@@ -35,6 +35,51 @@ pub struct SystemSnapshot {
     pub media: Option<Box<MediaSnapshot>>,
     /// The active network/Bluetooth connection.
     pub network: Box<NetworkSnapshot>,
+    /// Latest system resource sample (CPU, memory, GPU).
+    pub resources: ResourcesState,
+}
+
+/// One GPU's latest reading. Memory values are bytes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GpuReading {
+    pub name: String,
+    pub utilization: Option<f32>,
+    pub memory_used: Option<u64>,
+    pub memory_total: Option<u64>,
+    pub temperature_c: Option<f32>,
+}
+
+/// The latest resource sample plus short histories for the bar and detail card.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ResourcesState {
+    pub available: bool,
+    pub cpu: f32,
+    pub cpu_history: Vec<f32>,
+    pub memory_used: u64,
+    pub memory_total: u64,
+    pub memory_history: Vec<f32>,
+    pub swap_used: u64,
+    pub swap_total: u64,
+    pub load: [f32; 3],
+    pub uptime_secs: u64,
+    pub cpu_freq_ghz: Option<f32>,
+    pub cpu_temp_c: Option<f32>,
+    pub gpu: Option<GpuReading>,
+    pub gpu_history: Vec<f32>,
+}
+
+impl ResourcesState {
+    pub fn memory_fraction(&self) -> f32 {
+        if self.memory_total == 0 {
+            0.
+        } else {
+            (self.memory_used as f64 / self.memory_total as f64).clamp(0., 1.) as f32
+        }
+    }
+
+    pub fn gpu_fraction(&self) -> Option<f32> {
+        self.gpu.as_ref().and_then(|gpu| gpu.utilization)
+    }
 }
 
 /// The two connectivity rows at the top of the Control Center.
@@ -86,6 +131,7 @@ pub enum SystemUpdate {
     Clock(ClockState),
     Trash(bool),
     Facts(SystemFacts),
+    Resources(ResourcesState),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -211,6 +257,7 @@ pub fn apply(snapshot: &mut SystemSnapshot, update: SystemUpdate) -> bool {
         }
         SystemUpdate::Trash(full) => snapshot.trash_full = full,
         SystemUpdate::Facts(facts) => snapshot.facts = facts,
+        SystemUpdate::Resources(resources) => snapshot.resources = resources,
     }
     *snapshot != before
 }
@@ -300,5 +347,34 @@ mod tests {
         let facts = SystemFacts::default();
         apply(&mut snapshot, SystemUpdate::Facts(facts.clone()));
         assert_eq!(snapshot.facts, facts);
+    }
+
+    #[test]
+    fn resources_update_replaces_the_sample_and_reports_changes() {
+        let mut snapshot = SystemSnapshot::default();
+        let resources = ResourcesState {
+            available: true,
+            cpu: 0.25,
+            cpu_history: vec![0.1, 0.25],
+            memory_used: 4,
+            memory_total: 8,
+            memory_history: vec![0.5],
+            gpu: Some(GpuReading {
+                name: "GPU".into(),
+                utilization: Some(0.4),
+                memory_used: Some(2),
+                memory_total: Some(4),
+                temperature_c: Some(50.),
+            }),
+            ..Default::default()
+        };
+        assert_eq!(resources.memory_fraction(), 0.5);
+        assert_eq!(resources.gpu_fraction(), Some(0.4));
+        assert!(apply(
+            &mut snapshot,
+            SystemUpdate::Resources(resources.clone())
+        ));
+        assert_eq!(snapshot.resources, resources);
+        assert!(!apply(&mut snapshot, SystemUpdate::Resources(resources)));
     }
 }

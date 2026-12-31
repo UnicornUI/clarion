@@ -64,9 +64,9 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
 
 `clarion-shell/src/panel_registry.rs` 是所有内置面板的单一 manifest 表：
 `Panel::manifest_id()` 返回稳定 id（`apps`、`spotlight`、`notifications`、
-`controls`、`battery`、`preferences`、`screenshot`、`tray`、`dock`、`dock-trash`、
-`dock-folder`、`dock-folder-menu`、`dock-overflow`、`system`、`about`、`info`、
-`open-with`），manifest 记录 `zone`（Launcher/Bar/Dock/Desktop/Window）、惰性
+`controls`、`battery`、`media`、`resources`、`preferences`、`screenshot`、`tray`、
+`dock`、`dock-trash`、`dock-folder`、`dock-folder-menu`、`dock-overflow`、`system`、
+`about`、`info`、`open-with`），manifest 记录 `zone`（Launcher/Bar/Dock/Desktop/Window）、惰性
 `view` 类别（Launchpad/Window/NotificationCenter/Menu/Popup）、可选的普通窗口角色
 （目前只有 Preferences 的标题与 `app_id`）以及 `PanelOpenEffects`（刷新目录、确保
 剪贴板、刷新机器信息、通知已读、托盘菜单请求、Dock 最近文档）。内置 manifest 与后
@@ -94,8 +94,11 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
 - `actor.rs`：统一的 `next_wake`（命令 / 去抖信号 / 低频 fallback）和
   `signals_from` / `drain_signals` / `proxy` 辅助。
 - `system/`：`clock`、`backlight`、`audio`、`power`、`network`、`bluetooth`、
-  `mpris`、`trash`、`facts` 各一个 actor；`state.rs` 定义领域状态、
-  `SystemUpdate` 与 `SystemCommand`，`mod.rs` 是唯一路由。
+  `mpris`、`resources`、`trash`、`facts` 各一个 actor；`state.rs` 定义领域状态、
+  `SystemUpdate` 与 `SystemCommand`，`mod.rs` 是唯一路由。`resources` 每 1.5s 采样
+  CPU/内存/load/uptime/频温并维护 40 个样本历史，GPU 每 ≥3s 优先读取 `nvidia-smi`
+  （`unblock` 线程）或 DRM sysfs，写入 `SystemSnapshot.resources`；`state` JSON 同步
+  暴露 `resources`（CPU/内存/GPU 百分比、显存、温度、负载与 uptime）。
 
 约束：
 
@@ -109,11 +112,16 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
   `SystemUpdate`（包括 `Dirty` 位）。不要在 backend 里恢复 `system_worker`。
 - `SystemSnapshot` 仍是 UI 合并视图；领域补丁不能绕过 `SystemUpdate` 直接改 GPU/UI。
 - `mpris` 的标题为空时用 `xesam:url` 兜底：本地文件显示去掉扩展名的文件名，网络流只
-  显示站点 host，不泄露 URL path/query；仍没有名字才隐藏媒体条目。
-- `network` / `bluetooth` / `mpris` 只有在控制中心（`Panel::Controls`）打开时才保持
-  fallback 和信号唤醒；其它时候停在命令通道，Host 通过 `SystemCommand::SetInterest`
-  开关，打开控制中心会立即触发一次读取。`clock` / `audio` / `power` / `backlight` /
-  `trash` 常驻以维持顶栏、硬件按键 OSD 和 Dock 废纸篓图标。
+  显示站点 host，不泄露 URL path/query；仍没有名字才隐藏媒体条目。顶栏的正在播放
+  芯片需要实时 MPRIS 状态，所以 `mpris` 始终 interest=true；`network` / `bluetooth`
+  仍只在控制中心（`Panel::Controls`）打开时保持 fallback/信号唤醒。Host 通过
+  `SystemCommand::SetInterest` 开关（初始 `(media: true, network: false)`），打开
+  控制中心会立即触发一次网络读取。`clock` / `audio` / `power` / `backlight` /
+  `resources` / `trash` 常驻以维持顶栏、媒体芯片、硬件按键 OSD 和 Dock 废纸篓图标。
+- 顶栏左侧媒体芯片只在有媒体条目时显示（圆形封面、截断标题/艺术家、9 根律动波形；
+  播放时低频率推进、暂停/减少动效时静止），点击打开 `Panel::Media` 卡片；右侧资源
+  芯片始终显示 CPU/内存/GPU 细环与百分比（不可用显示 `—`），点击打开 `Panel::Resources`
+  卡片，含三组历史 sparkline、GPU 名称/显存/温度、负载、CPU 频温、Swap 与运行时间。
 - 信号订阅必须走 `actor::signals_from`：它先把 well-known name 解析成当前 owner 的
   unique name 再建 match rule。zbus 的客户端匹配无法比较 well-known sender，而同一个
   连接上的每个订阅都会收到「为别的订阅投递」的消息；用 well-known rule 订阅会让

@@ -8,6 +8,7 @@ mod facts;
 mod mpris;
 mod network;
 mod power;
+mod resources;
 mod trash;
 pub mod state;
 
@@ -30,11 +31,12 @@ pub(crate) fn start(events: Sender<Event>, options: &ServiceOptions) -> Sender<S
     let mpris = mpris::start(events.clone(), options.environment.clone());
     let trash = trash::start(events.clone(), options.environment.clone());
     let facts = facts::start(events.clone(), options.environment.clone());
+    let resources = resources::start(events.clone());
     runtime::spawn(
         "system-router",
         route(
             incoming, clock, backlight, audio, power, network, bluetooth, mpris, trash,
-            facts,
+            facts, resources,
         ),
     );
     commands
@@ -52,6 +54,7 @@ async fn route(
     mpris: Sender<SystemCommand>,
     trash: Sender<SystemCommand>,
     facts: Sender<SystemCommand>,
+    resources: Sender<SystemCommand>,
 ) {
     while let Ok(command) = commands.recv().await {
         let closing = matches!(command, SystemCommand::Shutdown);
@@ -63,6 +66,7 @@ async fn route(
                 let _ = clock.send(ClockCommand::Shutdown).await;
                 for sender in [
                     &backlight, &audio, &power, &network, &bluetooth, &mpris, &trash, &facts,
+                    &resources,
                 ] {
                     let _ = sender.send(SystemCommand::Shutdown).await;
                 }
@@ -118,6 +122,7 @@ mod tests {
             let (mpris_tx, _mpris_rx) = async_channel::bounded(4);
             let (trash_tx, trash_rx) = async_channel::bounded(4);
             let (facts_tx, facts_rx) = async_channel::bounded(4);
+            let (resources_tx, _resources_rx) = async_channel::bounded(4);
             let (commands, rx) = async_channel::bounded(4);
             runtime::spawn(
                 "test-router",
@@ -132,6 +137,7 @@ mod tests {
                     mpris_tx,
                     trash_tx,
                     facts_tx,
+                    resources_tx,
                 ),
             );
             commands

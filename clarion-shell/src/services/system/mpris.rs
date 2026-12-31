@@ -214,7 +214,9 @@ async fn run(events: Sender<Event>, commands: Receiver<SystemCommand>, environme
     let mut signals = signal_stream().await;
     let mut last: Option<MediaState> = None;
     let mut art_cache = None;
-    let mut active = false;
+    // The bar's now-playing chip needs live MPRIS updates even when the
+    // control center is closed.
+    let mut active = true;
     loop {
         let connection = runtime::session().await.ok();
         let state = read_state(connection.as_ref(), &environment, &mut art_cache).await;
