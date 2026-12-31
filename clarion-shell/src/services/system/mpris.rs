@@ -35,6 +35,39 @@ fn artists(map: &HashMap<String, OwnedValue>) -> String {
         .join(", ")
 }
 
+/// What to call untitled media at `url`: a local file's name without its
+/// extension, or a web address's site (never its path or query, which can
+/// hold a private link).
+fn name_from_url(url: &str) -> Option<String> {
+    let name = match url.split_once("://") {
+        None | Some(("file", _)) => {
+            let path = percent_decode(url.strip_prefix("file://").unwrap_or(url));
+            std::path::Path::new(&path)
+                .file_stem()?
+                .to_string_lossy()
+                .into_owned()
+        }
+        Some(("http" | "https" | "rtsp" | "rtmp" | "mms", rest)) => {
+            let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+            let host = if host.starts_with('[') {
+                host
+            } else {
+                host.split(':').next()?
+            };
+            host.strip_prefix("www.").unwrap_or(host).to_owned()
+        }
+        Some(_) => return None,
+    };
+    (!name.trim().is_empty()).then_some(name)
+}
+
+fn media_title(map: &HashMap<String, OwnedValue>) -> String {
+    string(map, "xesam:title")
+        .filter(|title| !title.trim().is_empty())
+        .or_else(|| string(map, "xesam:url").and_then(|url| name_from_url(&url)))
+        .unwrap_or_default()
+}
+
 fn seconds(map: &HashMap<String, OwnedValue>, key: &str) -> Option<f64> {
     map.get(key)
         .and_then(|value| i64::try_from(value).ok())
@@ -96,7 +129,7 @@ async fn read_state(
         .get_property("Metadata")
         .await
         .unwrap_or_default();
-    let title = string(&metadata, "xesam:title").unwrap_or_default();
+    let title = media_title(&metadata);
     if title.is_empty() {
         return MediaState {
             media: None,
@@ -315,6 +348,50 @@ mod tests {
         assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
         assert!(media_art("ftp://example.com/cover.png", &environment).is_none());
         assert!(media_art("file:///missing/cover.png", &environment).is_none());
+    }
+
+    #[test]
+    fn untitled_media_uses_a_safe_file_or_site_name() {
+        let title = |title: Option<&str>, url: Option<&str>| {
+            let mut map = HashMap::new();
+            if let Some(url) = url {
+                map.insert(
+                    "xesam:url".into(),
+                    zbus::zvariant::Value::from(url).try_to_owned().unwrap(),
+                );
+            }
+            if let Some(title) = title {
+                map.insert(
+                    "xesam:title".into(),
+                    zbus::zvariant::Value::from(title).try_to_owned().unwrap(),
+                );
+            }
+            media_title(&map)
+        };
+        assert_eq!(
+            title(None, Some("file:///home/u/Videos/Montaza%20at%20dusk.mkv")),
+            "Montaza at dusk"
+        );
+        assert_eq!(title(Some(" "), Some("/home/u/Videos/ميناء.webm")), "ميناء");
+        assert_eq!(
+            title(None, Some("https://www.example.org/watch?v=1&token=secret")),
+            "example.org"
+        );
+        assert_eq!(
+            title(None, Some("http://user:pw@example.org:8080/live")),
+            "example.org"
+        );
+        assert_eq!(title(Some("The sea"), Some("file:///tmp/a.mkv")), "The sea");
+        for nothing in [
+            Some(""),
+            Some("file:///"),
+            Some("https://"),
+            Some("fd://3"),
+            Some("/"),
+            None,
+        ] {
+            assert_eq!(title(None, nothing), "", "{nothing:?}");
+        }
     }
 
     #[test]
