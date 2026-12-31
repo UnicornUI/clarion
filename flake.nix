@@ -166,6 +166,7 @@
               install -Dm755 target/''${cargoBuildType:-release}/clarion-settings $out/bin/clarion-settings
               install -Dm644 clarion-settings/assets/clarion-settings.png $out/share/icons/hicolor/256x256/apps/clarion-settings.png
               install -Dm755 target/''${cargoBuildType:-release}/clarion-shell $out/bin/clarion-shell
+              install -Dm755 target/''${cargoBuildType:-release}/clarion-shell-msg $out/bin/clarion-shell-msg
               wrapProgram $out/bin/clarion-shell \
                 --prefix PATH : "${lib.makeBinPath ([ glib ] ++ lib.optional withSystemd systemd)}:$out/bin"
               install -Dm644 resources/clarion-shell.service -t $out/lib/systemd/user
@@ -177,9 +178,6 @@
               install -dm755 $out/share/clarion-shell/icons
               cp clarion-shell/assets/icons/* $out/share/clarion-shell/icons/
               install -Dm755 resources/clarion-session $out/bin/clarion-session
-              install -Dm755 resources/clarion-shell-msg $out/bin/clarion-shell-msg
-              substituteInPlace $out/bin/clarion-shell-msg \
-                --replace-fail '#!/usr/bin/env python3' '#!${python3}/bin/python3'
               for legacy in realand realand-session realand-settings realand-shell realand-shell-msg; do
                 install -Dm755 resources/compat/$legacy $out/bin/$legacy
               done

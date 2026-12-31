@@ -8,7 +8,7 @@ if [[ -z "$staging_root" && $EUID -ne 0 ]]; then
     echo "Run with sudo: sudo bash $repo_dir/scripts/install-session.sh" >&2
     exit 1
 fi
-for binary in clarion clarion-settings clarion-shell; do
+for binary in clarion clarion-settings clarion-shell clarion-shell-msg; do
     [[ -x "$build_dir/$binary" ]] || { echo "Build $binary first." >&2; exit 1; }
 done
 scratch_dir=$(mktemp -d)
@@ -40,9 +40,9 @@ install_file() {
 install_file "$build_dir/clarion" /usr/local/bin/clarion 755
 install_file "$build_dir/clarion-settings" /usr/local/bin/clarion-settings 755
 install_file "$build_dir/clarion-shell" /usr/local/bin/clarion-shell 755
+install_file "$build_dir/clarion-shell-msg" /usr/local/bin/clarion-shell-msg 755
 install_file "$repo_dir/resources/clarion-session" /usr/local/bin/clarion-session 755
 install_file "$repo_dir/scripts/desktop-health.py" /usr/local/bin/clarion-doctor 755
-install_file "$repo_dir/resources/clarion-shell-msg" /usr/local/bin/clarion-shell-msg 755
 install_file "$repo_dir/clarion-settings/assets/clarion-settings.png" /usr/local/share/icons/hicolor/256x256/apps/clarion-settings.png 644
 for legacy in realand realand-session realand-settings realand-shell realand-shell-msg; do
     install_file "$repo_dir/resources/compat/$legacy" "/usr/local/bin/$legacy" 755

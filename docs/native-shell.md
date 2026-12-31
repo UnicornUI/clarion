@@ -17,7 +17,8 @@ Shell 通过 Clarion IPC 接收桌面快照并发送动作，通过 layer-shell 
 
 `--preview` / `--demo` 使用普通窗口和示例数据，不连接真实剪贴板、桌面 IPC 或 D-Bus。
 正式桌面的全局命令继续发送到 `$XDG_RUNTIME_DIR/clarion-shell.sock`，兼容旧 Realand 名称。
-`resources/clarion-shell-msg` 保留裸行命令协议；安装器不会自动启动第二个 Shell 来执行命令。
+`clarion-shell-msg` 是同仓库的原生 Rust 客户端（`clarion-shell/src/bin/clarion-shell-msg.rs`，
+随 `clarion-shell` 包一起构建），保留裸行命令协议；安装器不会自动启动第二个 Shell 来执行命令。
 
 命令目录和参数解析由 Rust 侧 `shell_commands.rs` 统一生成：`clarion-shell-msg commands`
 返回带 `protocol: 1` 的 JSON 目录（每条命令含 `name`、`aliases`、`kind`、`usage`、参数类型

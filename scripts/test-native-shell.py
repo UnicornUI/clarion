@@ -669,7 +669,7 @@ def exercise(args):
                     if window.get("app_id") == "io.github.clarion.DesktopPreferences" and window.get("pid") == shell.pid]
 
         def send(command):
-            run([sys.executable, str(ROOT / "resources/clarion-shell-msg"), command], env)
+            run([str(args.shell_msg_bin), command], env)
 
         confirmed_desktop = None
         report["surface_size_readiness"] = {}
@@ -900,6 +900,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clarion-bin", type=Path, default=ROOT / "target/debug/clarion")
     parser.add_argument("--shell-bin", type=Path, default=ROOT / "target/debug/clarion-shell")
+    parser.add_argument("--shell-msg-bin", type=Path, default=ROOT / "target/debug/clarion-shell-msg")
     parser.add_argument("--artifacts", type=Path, required=True)
     parser.add_argument("--renderer", choices=("vulkan", "gles"), default="gles")
     parser.add_argument("--theme", choices=("dark", "light"), default="dark")
@@ -912,7 +913,7 @@ def main():
     parser.add_argument("--worker-root", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     require(3 <= args.timeout <= 120, "Timeout must be between 3 and 120 seconds")
-    for attribute in ("clarion_bin", "shell_bin"):
+    for attribute in ("clarion_bin", "shell_bin", "shell_msg_bin"):
         path = getattr(args, attribute).resolve(strict=True)
         require(path.is_file() and os.access(path, os.X_OK), f"Not an executable: {path}")
         setattr(args, attribute, path)
@@ -948,6 +949,7 @@ def main():
         command = ["dbus-run-session", f"--config-file={config}", "--", sys.executable,
                    str(Path(__file__).resolve()), "--worker-root", str(private),
                    "--clarion-bin", str(args.clarion_bin), "--shell-bin", str(args.shell_bin),
+                   "--shell-msg-bin", str(args.shell_msg_bin),
                    "--artifacts", str(args.artifacts), "--renderer", args.renderer, "--theme", args.theme,
                    "--timeout", str(args.timeout)]
         if args.capture:

@@ -76,6 +76,16 @@ def checked_inputs(binary, assets):
     return binary, assets, files
 
 
+def checked_message_binary(path):
+    try:
+        path = path.resolve(strict=True)
+    except OSError:
+        raise ValueError("Build an executable clarion-shell-msg alongside clarion-shell")
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise ValueError("Build an executable clarion-shell-msg alongside clarion-shell")
+    return path
+
+
 def replace_link(path, target, tag):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}-{tag}")
@@ -103,6 +113,8 @@ def public_paths(prefix, config):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release/clarion-shell")
+    parser.add_argument("--msg-binary", type=Path,
+                        help="Native clarion-shell-msg client; defaults to the sibling of --binary")
     parser.add_argument("--assets", type=Path, default=ROOT / "clarion-shell/assets/icons",
                         help="Open icon directory containing LICENSE; never the old private artwork folder")
     parser.add_argument("--prefix", type=Path, default=Path.home() / ".local")
@@ -111,6 +123,8 @@ def main():
     arguments = parser.parse_args()
     try:
         binary, assets, asset_files = checked_inputs(arguments.binary, arguments.assets)
+        msg_binary = checked_message_binary(
+            arguments.msg_binary or binary.with_name("clarion-shell-msg"))
     except (OSError, ValueError) as error:
         parser.error(str(error))
     prefix = arguments.prefix.resolve()
@@ -122,8 +136,10 @@ def main():
         if path.exists() and not path.is_symlink() and not path.is_file():
             parser.error(f"Refusing to replace an unmanaged directory or special file: {path}")
     source_hash = file_sha256(binary)
+    msg_hash = file_sha256(msg_binary)
     if arguments.check_only:
         print(json.dumps({"status": "checked", "binary": str(binary), "sha256": source_hash,
+                          "msg_binary": str(msg_binary), "msg_sha256": msg_hash,
                           "assets": len(asset_files), "existing_shell_changed": False}, indent=2))
         return
 
@@ -154,7 +170,7 @@ def main():
             (staging / "bin").mkdir()
             shutil.copy2(binary, staging / "bin/clarion-shell")
             (staging / "bin/clarion-shell").chmod(0o755)
-            shutil.copy2(ROOT / "resources/clarion-shell-msg", staging / "bin/clarion-shell-msg")
+            shutil.copy2(msg_binary, staging / "bin/clarion-shell-msg")
             (staging / "bin/clarion-shell-msg").chmod(0o755)
             for relative, expected_hash in asset_files:
                 destination = staging / "assets/icons" / relative
@@ -165,7 +181,10 @@ def main():
                     raise ValueError(f"Icon changed during installation: {relative}")
             if file_sha256(staging / "bin/clarion-shell") != source_hash:
                 raise ValueError("Shell binary changed during installation")
+            if file_sha256(staging / "bin/clarion-shell-msg") != msg_hash:
+                raise ValueError("clarion-shell-msg binary changed during installation")
             manifest = {"toolkit": "gpui", "binary_sha256": source_hash,
+                        "msg_binary_sha256": msg_hash,
                         "icons": {str(path): digest for path, digest in asset_files}}
             atomic_text(staging / "manifest.json", json.dumps(manifest, indent=2) + "\n")
             for path in staging.rglob("*"):
@@ -204,6 +223,7 @@ def main():
                 "status": "installed", "toolkit": "gpui", "release": str(release),
                 "backup": str(backup), "previous": previous,
                 "sha256": file_sha256(release / "bin/clarion-shell"),
+                "msg_sha256": file_sha256(release / "bin/clarion-shell-msg"),
                 "assets": len(asset_files), "standalone_launcher_installed": False,
                 "service_enabled_or_started": False, "existing_shell_changed": False,
                 "preferences_changed": False,

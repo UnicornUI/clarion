@@ -94,7 +94,6 @@ Requires:       vulkan-loader
 Requires:       libwayland-client
 Requires:       libxkbcommon
 Requires:       glib2
-Requires:       python3
 
 # Loaded through dlopen
 Requires:       libwayland-server
@@ -152,7 +151,7 @@ target/rpm/clarion completions zsh > ./_clarion
 
 %install
 %cargo_install
-install -Dm755 -t %{buildroot}%{_bindir} target/rpm/clarion-settings target/rpm/clarion-shell
+install -Dm755 -t %{buildroot}%{_bindir} target/rpm/clarion-settings target/rpm/clarion-shell target/rpm/clarion-shell-msg
 install -Dm644 clarion-settings/assets/clarion-settings.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/clarion-settings.png
 
 install -Dm755 -t %{buildroot}%{_bindir} ./resources/clarion-session
@@ -162,7 +161,6 @@ install -Dm644 -t %{buildroot}%{_userunitdir} ./resources/clarion.service ./reso
 install -Dm644 -t %{buildroot}%{_datadir}/applications ./resources/clarion-shell.desktop
 install -dm755 %{buildroot}%{_datadir}/clarion-shell/icons
 install -m644 clarion-shell/assets/icons/* %{buildroot}%{_datadir}/clarion-shell/icons/
-install -Dm755 ./resources/clarion-shell-msg %{buildroot}%{_bindir}/clarion-shell-msg
 install -Dm755 ./resources/compat/realand-shell %{buildroot}%{_bindir}/realand-shell
 install -Dm755 ./resources/compat/realand-shell-msg %{buildroot}%{_bindir}/realand-shell-msg
 install -Dm644 -t %{buildroot}%{_userunitdir} ./resources/clarion-shutdown.target

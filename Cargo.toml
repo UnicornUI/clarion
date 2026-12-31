@@ -211,17 +211,16 @@ assets = [
     { source = "resources/compat/realand-session", dest = "/usr/bin/realand-session", mode = "755" },
     { source = "resources/compat/realand-settings", dest = "/usr/bin/realand-settings", mode = "755" },
     { source = "resources/compat/realand-shell", dest = "/usr/bin/realand-shell", mode = "755" },
-    { source = "resources/clarion-shell-msg", dest = "/usr/bin/clarion-shell-msg", mode = "755" },
+    { source = "target/release/clarion-shell-msg", dest = "/usr/bin/clarion-shell-msg", mode = "755" },
     { source = "resources/compat/realand-shell-msg", dest = "/usr/bin/realand-shell-msg", mode = "755" },
 ]
 [package.metadata.generate-rpm.requires]
 alacritty = "*"
 fuzzel = "*"
-python3 = "*"
 glib2 = "*"
 
 [package.metadata.deb]
-depends = "alacritty, fuzzel, python3, libglib2.0-bin"
+depends = "alacritty, fuzzel, libglib2.0-bin"
 assets = [
     ["target/release/clarion", "usr/bin/", "755"],
     ["target/release/clarion-settings", "usr/bin/", "755"],
@@ -239,7 +238,7 @@ assets = [
     ["resources/compat/realand-session", "usr/bin/realand-session", "755"],
     ["resources/compat/realand-settings", "usr/bin/realand-settings", "755"],
     ["resources/compat/realand-shell", "usr/bin/realand-shell", "755"],
-    ["resources/clarion-shell-msg", "usr/bin/clarion-shell-msg", "755"],
+    ["target/release/clarion-shell-msg", "usr/bin/clarion-shell-msg", "755"],
     ["resources/compat/realand-shell-msg", "usr/bin/realand-shell-msg", "755"],
 ]
 

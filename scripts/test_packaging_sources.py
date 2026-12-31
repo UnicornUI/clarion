@@ -182,6 +182,10 @@ class NativeShellPackagingClosureTests(unittest.TestCase):
         deb = manifest["package"]["metadata"]["deb"]["assets"]
         self.assertTrue(any(asset["source"] == "target/release/clarion-shell" for asset in rpm))
         self.assertTrue(any(asset[0] == "target/release/clarion-shell" for asset in deb))
+        self.assertTrue(any(asset["source"] == "target/release/clarion-shell-msg" for asset in rpm))
+        self.assertTrue(any(asset[0] == "target/release/clarion-shell-msg" for asset in deb))
+        self.assertFalse(any("resources/clarion-shell-msg" in str(asset) for asset in rpm))
+        self.assertFalse(any("resources/clarion-shell-msg" in str(asset) for asset in deb))
         self.assertFalse(any(asset["source"] == "target/release/clarion-launcher" for asset in rpm))
         self.assertFalse(any(asset[0] == "target/release/clarion-launcher" for asset in deb))
         for resource in ("resources/clarion-shell.service", "resources/clarion-shell.desktop",
@@ -191,15 +195,18 @@ class NativeShellPackagingClosureTests(unittest.TestCase):
         spec = (ROOT / "clarion.spec.rpkg").read_text()
         self.assertIn("--package clarion-shell", spec)
         self.assertIn("target/rpm/clarion-shell", spec)
+        self.assertIn("target/rpm/clarion-shell-msg", spec)
         self.assertIn("%{_bindir}/clarion-shell", spec)
+        self.assertNotIn("resources/clarion-shell-msg", spec)
 
-    def test_session_installer_stages_all_three_binaries_without_executing_them(self):
+    def test_session_installer_stages_all_binaries_without_executing_them(self):
         with tempfile.TemporaryDirectory(prefix="clarion session package ") as temporary:
             root = Path(temporary)
             built = root / "built"
             built.mkdir()
             marker = root / "unexpected-execution"
-            for binary in ("clarion", "clarion-settings", "clarion-shell"):
+            binaries = ("clarion", "clarion-settings", "clarion-shell", "clarion-shell-msg")
+            for binary in binaries:
                 path = built / binary
                 path.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
                 path.chmod(0o755)
@@ -207,7 +214,7 @@ class NativeShellPackagingClosureTests(unittest.TestCase):
             subprocess.run(["bash", str(ROOT / "scripts/install-session.sh"), str(built)],
                            env={**os.environ, "DESTDIR": str(stage)}, check=True,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-            for binary in ("clarion", "clarion-settings", "clarion-shell"):
+            for binary in binaries:
                 self.assertEqual((stage / "usr/local/bin" / binary).read_bytes(), (built / binary).read_bytes())
                 self.assertTrue(os.access(stage / "usr/local/bin" / binary, os.X_OK))
             self.assertFalse(marker.exists())
@@ -356,9 +363,14 @@ class NativeShellSmokeIsolationTests(unittest.TestCase):
 class ShellGenerationTests(unittest.TestCase):
     @staticmethod
     def fixture(root, revision):
-        binary = root / ("shell-" + revision)
+        build = root / ("build-" + revision)
+        build.mkdir()
+        binary = build / "clarion-shell"
         binary.write_text("shell-" + revision)
         binary.chmod(0o755)
+        msg = build / "clarion-shell-msg"
+        msg.write_text("msg-" + revision)
+        msg.chmod(0o755)
         icons = root / ("icons-" + revision)
         icons.mkdir()
         (icons / "LICENSE").write_text("open fixture license\n")
@@ -385,12 +397,18 @@ class ShellGenerationTests(unittest.TestCase):
             self.assertEqual((release1 / "bin/clarion-shell").read_bytes(), binary1.read_bytes())
             self.assertEqual((release1 / "assets/icons/app.svg").read_bytes(), (icons1 / "app.svg").read_bytes())
             self.assertEqual(first["sha256"], hashlib.sha256(binary1.read_bytes()).hexdigest())
+            self.assertEqual((release1 / "bin/clarion-shell-msg").read_bytes(),
+                             (binary1.parent / "clarion-shell-msg").read_bytes())
+            self.assertEqual(first["msg_sha256"],
+                             hashlib.sha256((binary1.parent / "clarion-shell-msg").read_bytes()).hexdigest())
             binary2, icons2 = self.fixture(root, "two")
             second = self.install(root, binary2, icons2)
             release2 = Path(second["release"])
             self.assertNotEqual(release1, release2)
             self.assertEqual((root / "prefix/bin/clarion-shell").resolve(), release2 / "bin/clarion-shell")
             self.assertEqual((root / "prefix/bin/clarion-shell-msg").resolve(), release2 / "bin/clarion-shell-msg")
+            self.assertEqual((release2 / "bin/clarion-shell-msg").read_bytes(),
+                             (binary2.parent / "clarion-shell-msg").read_bytes())
             self.assertEqual((release1 / "bin/clarion-shell").read_bytes(), binary1.read_bytes())
             self.assertFalse((root / "prefix/bin/clarion-launcher").exists())
             self.assertFalse(second["standalone_launcher_installed"])
@@ -433,6 +451,16 @@ class ShellGenerationTests(unittest.TestCase):
             self.assertFalse((root / "prefix").exists())
             self.assertFalse((root / "config").exists())
             self.assertFalse(marker.exists())
+
+    def test_missing_message_binary_is_rejected_before_install(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            binary, icons = self.fixture(root, "one")
+            (binary.parent / "clarion-shell-msg").unlink()
+            result = subprocess.run(self.command(root, binary, icons), capture_output=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"Build an executable clarion-shell-msg alongside clarion-shell", result.stderr)
+            self.assertFalse((root / "prefix").exists())
 
     def test_install_never_overwrites_preferences_or_unrelated_legacy_launcher(self):
         with tempfile.TemporaryDirectory() as temporary:

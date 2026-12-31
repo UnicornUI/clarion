@@ -116,6 +116,10 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   打开时发 `SystemCommand::SetInterest { media: true, network: true }`，关闭后发
   `false`；新增显示这些状态的 UI 要同步扩展 interest 条件。`clock` / `audio` /
   `power` / `backlight` / `trash` 常驻（顶栏、按键 OSD、Dock 废纸篓图标）。
+- `clarion-shell/src/bin/clarion-shell-msg.rs`：原生 Rust 命令客户端（随
+  `clarion-shell` 包构建，安装器复制同目录的 `clarion-shell-msg`）。保留旧 Python 客户端的
+  裸行协议、`--json`/未指定命令默认 `spotlight`、legacy `realand-shell.sock` 回退和
+  `ok` 静默确认；`--help` 只描述用法，命令目录仍由 Shell 的 `shell_commands.rs` 生成。
 - `clarion-shell/src/shell_commands.rs`：命令 socket 的单一命令目录、参数解析与 JSON
   视图（`commands`、`state`、`views`、`watchdog`、`config get/set`、
   `volume`/`brightness`/`media`/`power`/`trash`/`facts`；旧面板命令、
