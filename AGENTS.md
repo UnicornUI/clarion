@@ -147,8 +147,9 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   时静止并释放 task——GPUI 根视图重绘整条 bar，140ms 会把 CPU 推到 15–20%，800ms
   在播放媒体时仍保持 ≤5% 空闲预算）；点击发 `AnchoredPanel(Panel::Media, x)` 打开
   360×320 媒体卡片（封面、标题/艺术家、波形、进度、上一首/播放暂停/下一首）。
-  资源芯片在右侧状态区（tray 之后、剪贴板之前），始终显示 CPU / 内存 / GPU 三组
-  与 bar 图标同尺寸的细环（默认 22px / 2.6px，track 用 `fg.opacity(0.24)` 保证低占用时仍可辨认）
+  资源芯片在右侧状态区（tray 之后、剪贴板之前），始终显示 CPU / MEM / GPU 三组
+  细环（尺寸为 bar glyph × 1.25，clamp 18–30px，默认约 28px；线宽 3.4px；track 用
+  `fg.opacity(0.24)` 保证低占用时仍可辨认）
   + 两行 11 / 13.5px 文本列（标签在上、百分比在下，固定 44px 列宽；`view/resources.rs`；
   GPU 读取失败显示 `—`），
   点击打开 420×760 可滚动资源卡片：沿用 Mandara 的信息架构并改成 Clarion 卡片配色——

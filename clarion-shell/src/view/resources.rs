@@ -3,7 +3,7 @@
 use super::*;
 use crate::services::system::{DiskReading, GpuReading, ResourcesState, TopAppReading};
 
-const CHIP_RING_STROKE: f32 = 2.6;
+const CHIP_RING_STROKE: f32 = 3.4;
 const TILE_H: f32 = 138.;
 const TILE_RADIUS: f32 = 18.;
 const CARD_PAD: f32 = 16.;
@@ -324,6 +324,8 @@ impl ShellView {
         };
         let h = self.host.clone();
         let output = self.output.clone();
+        // The resource rings read larger than the bar glyphs they sit next to.
+        let ring = (ring_size * 1.25).round().clamp(18., 30.);
         div()
             .id("menu-resources")
             .debug_selector(|| "menu-resources".into())
@@ -343,18 +345,18 @@ impl ShellView {
                 cpu,
                 p.accent,
                 0.85,
-                ring_size,
+                ring,
                 p,
                 cx,
             ))
             .child(chip_metric(
                 "resources-chip-mem",
                 "resources-chip-mem-ring",
-                "内存",
+                "MEM",
                 memory,
                 memory_color(),
                 0.90,
-                ring_size,
+                ring,
                 p,
                 cx,
             ))
@@ -365,7 +367,7 @@ impl ShellView {
                 gpu,
                 gpu_color(),
                 0.90,
-                ring_size,
+                ring,
                 p,
                 cx,
             ))
