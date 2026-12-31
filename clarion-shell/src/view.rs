@@ -1925,7 +1925,7 @@ impl ShellView {
                 );
             }
         }
-        row = row.child(self.bar_resources_chip(host, p, scale, cx));
+        row = row.child(self.bar_resources_chip(host, p, scale, glyph, cx));
         row = row.child(self.status_button(
             "clipboard",
             "clipboard",
@@ -3711,11 +3711,11 @@ impl ShellView {
             // and the sheet they sit on. The top inset clears the settings tab
             // fused above the sheet.
             body.p(px(crate::app::panels::CONTROLS_PADDING))
-        } else if panel == Panel::Battery
-            || panel == Panel::Media
-            || panel == Panel::Resources
-            || matches!(panel, Panel::Tray(_) | Panel::System)
-        {
+        } else if panel == Panel::Media || panel == Panel::Resources {
+            // The media/resources cards sit directly on the popup surface;
+            // give their content air, especially below the last card.
+            body.pt(px(16.)).px(px(18.)).pb(px(24.))
+        } else if panel == Panel::Battery || matches!(panel, Panel::Tray(_) | Panel::System) {
             // The battery popup and menus share the compact surface recipe.
             body.p(px(12.))
         } else if panel == Panel::About

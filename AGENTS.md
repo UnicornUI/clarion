@@ -147,12 +147,15 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   时静止并在不可见时释放 task）；点击发 `AnchoredPanel(Panel::Media, x)` 打开
   360×320 媒体卡片（封面、标题/艺术家、波形、进度、上一首/播放暂停/下一首）。
   资源芯片在右侧状态区（tray 之后、剪贴板之前），始终显示 CPU / 内存 / GPU 三组
-  20px / 3px 细环 + 12–13.5px 百分比（`view/resources.rs`；GPU 读取失败显示 `—`），
+  与 bar 图标同尺寸的细环（默认 22px / 2.6px，track 用 `fg.opacity(0.24)` 保证低占用时仍可辨认）
+  + 两行 11 / 13.5px 文本列（标签在上、百分比在下，固定 44px 列宽；`view/resources.rs`；
+  GPU 读取失败显示 `—`），
   点击打开 420×760 可滚动资源卡片：沿用 Mandara 的信息架构并改成 Clarion 卡片配色——
   系统头（hostname/kernel + uptime pill）、CPU/内存大号百分比 + 细节 + sparkline、
   图形处理器卡片（负载/sparkline/显存 meter/温度）、CPU/GPU 温度格、存储列表
   （mount · fstype / 用量 / 百分比 / meter）、最耗资源的应用（字母头像、CPU meter、
-  CPU%/RSS）。
+  CPU%/RSS）。弹窗内容区 pt16/px18/pb24，内部卡片 padding 16；媒体卡片不再套
+  `control_card`（直接画在弹窗表面），媒体芯片文本放大到 14/11px、波形高度约 24px。
   两个面板 manifest id 为 `media` / `resources`，均在 `PanelZone::Bar`、`PanelView::Popup`，
   锚定在点击 x 下方并沿用 Battery/Controls 的模态圆角卡片样式。
 - `clarion-shell/src/panel_registry.rs`：内置面板注册表与 manifest（稳定 id、zone、

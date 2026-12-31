@@ -3,10 +3,10 @@
 use super::*;
 use crate::services::system::{DiskReading, GpuReading, ResourcesState, TopAppReading};
 
-const CHIP_RING_SIZE: f32 = 20.;
-const CHIP_RING_STROKE: f32 = 3.;
+const CHIP_RING_STROKE: f32 = 2.6;
 const TILE_H: f32 = 138.;
 const TILE_RADIUS: f32 = 18.;
+const CARD_PAD: f32 = 16.;
 
 fn text(value: String, size: f32, weight: FontWeight, color: Hsla, cx: &App) -> AnyElement {
     div()
@@ -70,6 +70,7 @@ fn ring_meter(value: Option<f32>, color: Hsla, track: Hsla, size: f32, stroke: f
                 }
             },
         ))
+        .size_full()
         .into_any_element()
 }
 
@@ -131,6 +132,7 @@ fn sparkline(history: &[f32], color: Hsla, height: f32) -> AnyElement {
                 }
             },
         ))
+        .size_full()
         .into_any_element()
 }
 
@@ -221,6 +223,7 @@ fn disk_label(mount: &str) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn chip_metric(
     id: &'static str,
     ring_id: &'static str,
@@ -228,6 +231,7 @@ fn chip_metric(
     value: Option<f32>,
     color: Hsla,
     hot: f32,
+    ring_size: f32,
     p: Palette,
     cx: &App,
 ) -> AnyElement {
@@ -236,33 +240,37 @@ fn chip_metric(
         .debug_selector(move || id.into())
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(7.))
         .child(
             div()
                 .debug_selector(move || ring_id.into())
                 .flex()
+                .flex_none()
                 .items_center()
                 .justify_center()
+                .size(px(ring_size))
                 .child(ring_meter(
                     value,
                     color,
-                    p.line.opacity(0.55),
-                    CHIP_RING_SIZE,
+                    p.fg.opacity(0.24),
+                    ring_size,
                     CHIP_RING_STROKE,
                 )),
         )
         .child(
             div()
+                .w(px(44.))
                 .flex()
-                .items_baseline()
-                .gap(px(4.))
-                .child(text(name.into(), 12., FontWeight::SEMIBOLD, p.muted, cx))
+                .flex_col()
+                .items_center()
+                .gap(px(0.))
+                .child(text(name.into(), 11., FontWeight::SEMIBOLD, p.muted, cx))
                 .child(text(
                     value
                         .map(|value| format!("{}%", (value.clamp(0., 1.) * 100.).round() as i32))
                         .unwrap_or_else(|| "—".into()),
                     13.5,
-                    FontWeight::MEDIUM,
+                    FontWeight::SEMIBOLD,
                     ink,
                     cx,
                 )),
@@ -288,6 +296,7 @@ impl ShellView {
         host: &ViewState,
         p: Palette,
         scale: f32,
+        ring_size: f32,
         cx: &App,
     ) -> AnyElement {
         let resources = &host.system.resources;
@@ -314,8 +323,8 @@ impl ShellView {
             .h_full()
             .flex()
             .items_center()
-            .gap(px((14. * scale).round().clamp(12., 18.)))
-            .px(px((10. * scale).round().clamp(8., 14.)))
+            .gap(px((12. * scale).round().clamp(10., 15.)))
+            .px(px((9. * scale).round().clamp(7., 12.)))
             .mr(px(1.))
             .rounded(px(7.))
             .cursor_pointer()
@@ -327,6 +336,7 @@ impl ShellView {
                 cpu,
                 p.accent,
                 0.85,
+                ring_size,
                 p,
                 cx,
             ))
@@ -337,6 +347,7 @@ impl ShellView {
                 memory,
                 memory_color(),
                 0.90,
+                ring_size,
                 p,
                 cx,
             ))
@@ -347,6 +358,7 @@ impl ShellView {
                 gpu,
                 gpu_color(),
                 0.90,
+                ring_size,
                 p,
                 cx,
             ))
@@ -417,7 +429,7 @@ impl ShellView {
             .flex_1()
             .min_w_0()
             .h(px(TILE_H))
-            .p(px(14.))
+            .p(px(CARD_PAD))
             .flex()
             .flex_col()
             .child(
@@ -471,7 +483,7 @@ impl ShellView {
             return card(p)
                 .debug_selector(|| "resources-card-gpu".into())
                 .w_full()
-                .p(px(14.))
+                .p(px(CARD_PAD))
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -544,7 +556,7 @@ impl ShellView {
         let mut card = card(p)
             .debug_selector(|| "resources-card-gpu".into())
             .w_full()
-            .p(px(14.))
+            .p(px(CARD_PAD))
             .flex()
             .flex_col()
             .child(
@@ -658,7 +670,7 @@ impl ShellView {
             .debug_selector(move || id.into())
             .flex_1()
             .min_w_0()
-            .p(px(10.))
+            .p(px(12.))
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -1039,6 +1051,7 @@ impl ShellView {
             .flex()
             .flex_col()
             .gap(px(14.))
+            .pb(px(6.))
             .child(header)
             .child(
                 div()

@@ -180,8 +180,8 @@ impl ShellView {
         let playing = media.playing;
         let reduced = self.state.prefs.reduce_motion;
         let phase = self.popup_epoch.elapsed().as_secs_f32();
-        let art_size = (27. * scale).round().clamp(22., 32.);
-        let title_max = (width * 0.18).clamp(96., 220.);
+        let art_size = (30. * scale).round().clamp(24., 36.);
+        let title_max = (width * 0.19).clamp(112., 250.);
         let art = self.cached_media_art(media);
         let mut info = div().flex().flex_col().min_w_0().gap(px(0.));
         info = info.child(
@@ -193,7 +193,7 @@ impl ShellView {
                 .text_ellipsis()
                 .child(label(
                     media.title.clone(),
-                    (12.5 * scale).clamp(11., 14.),
+                    (14. * scale).clamp(12.5, 16.),
                     FontWeight::SEMIBOLD,
                     p.fg,
                     cx,
@@ -209,7 +209,7 @@ impl ShellView {
                     .text_ellipsis()
                     .child(label(
                         media.artist.clone(),
-                        (9.5 * scale).clamp(9., 11.),
+                        (11. * scale).clamp(10., 12.5),
                         FontWeight::NORMAL,
                         p.muted,
                         cx,
@@ -221,9 +221,9 @@ impl ShellView {
         let art = Self::media_art(art, art_size, p, cx);
         let wave = media_waveform(
             "media-chip-waveform",
-            (16. * scale).clamp(12., 20.),
+            (24. * scale).clamp(18., 28.),
+            3.,
             2.5,
-            2.,
             phase,
             playing,
             reduced,
@@ -312,14 +312,13 @@ impl ShellView {
         let playing = media.is_some_and(|media| media.playing);
         let reduced = host.prefs.reduce_motion;
         let phase = self.popup_epoch.elapsed().as_secs_f32();
-        let mut card = macos_controls::control_card(p)
+        let mut card = div()
             .debug_selector(|| "media-card".into())
             .w_full()
             .h_full()
-            .p(px(14.))
             .flex()
             .flex_col()
-            .gap(px(10.));
+            .gap(px(11.));
         let Some(media) = media else {
             return card
                 .items_center()
@@ -432,7 +431,7 @@ impl ShellView {
         card = card.child(
             div().px(px(2.)).child(media_waveform(
                 "media-card-waveform",
-                36.,
+                40.,
                 4.,
                 3.,
                 phase,

@@ -120,7 +120,8 @@ socket 线程向 GPUI 主线程发送 `Event::ShellCommand` 并等待一次性�
   `resources` / `trash` 常驻以维持顶栏、媒体芯片、硬件按键 OSD 和 Dock 废纸篓图标。
 - 顶栏左侧媒体芯片只在有媒体条目时显示（圆形封面、截断标题/艺术家、9 根律动波形；
   播放时低频率推进、暂停/减少动效时静止），点击打开 `Panel::Media` 卡片；右侧资源
-  芯片始终显示 20px/3px 的 CPU/内存/GPU 细环与 12–13.5px 百分比（不可用显示 `—`），
+  芯片始终显示与 bar 图标同尺寸的 CPU/内存/GPU 细环（默认 22px/2.6px，track 可见）
+  与双行文本列（11px 标签在上、13.5px 百分比在下；不可用显示 `—`），
   点击打开 420×760 可滚动 `Panel::Resources` 卡片：系统头 + uptime pill、CPU/内存
   大号百分比 tile 与 sparkline、GPU 卡片（负载/显存/温度/时钟）、CPU/GPU 温度格、
   存储列表（用量/meter）、最耗资源应用（字母头像/CPU meter/CPU%/RSS）。
