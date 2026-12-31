@@ -228,6 +228,9 @@ struct Transition {
     duration: Duration,
     width: u32,
     height: u32,
+    /// Reused output frame buffer; CPU transitions no longer allocate a full
+    /// screen image every 25 ms.
+    frame: Vec<u8>,
 }
 
 struct State {
@@ -507,6 +510,7 @@ impl State {
                     duration: job.duration,
                     width: job.width,
                     height: job.height,
+                    frame: Vec::new(),
                 });
             }
             self.render_transition(job.surface_id);
@@ -586,6 +590,7 @@ impl State {
                 duration,
                 width,
                 height,
+                frame: Vec::new(),
             });
         }
         self.render_transition(surface_id);
@@ -813,34 +818,38 @@ impl State {
     }
 
     fn render_transition(&mut self, surface_id: u32) {
-        let Some(layer) = self.layers.get(&surface_id) else {
+        let Some(layer) = self.layers.get_mut(&surface_id) else {
             return;
         };
-        let Some(transition) = &layer.transition else {
+        let Some(transition) = layer.transition.as_mut() else {
             return;
         };
         let progress = (transition.started.elapsed().as_secs_f32()
             / transition.duration.as_secs_f32().max(0.001))
         .clamp(0., 1.);
-        let pixels = compose_frame(
-            &transition.old,
-            &transition.new,
-            transition.kind,
-            progress,
-            transition.width,
-            transition.height,
-        );
+        let old = Arc::clone(&transition.old);
+        let new = Arc::clone(&transition.new);
+        let kind = transition.kind;
         let width = transition.width;
         let height = transition.height;
         let done = progress >= 1.;
-        self.attach_pixels(surface_id, width, height, &pixels);
-        drop(pixels);
+        let mut frame = std::mem::take(&mut transition.frame);
+        compose_frame_into(&mut frame, &old, &new, kind, progress, width, height);
+        drop(old);
+        drop(new);
+        self.attach_pixels(surface_id, width, height, &frame);
         if done {
             if let Some(layer) = self.layers.get_mut(&surface_id) {
                 layer.transition = None;
             }
             self.update_ready();
             trim_allocator();
+        } else if let Some(transition) = self
+            .layers
+            .get_mut(&surface_id)
+            .and_then(|layer| layer.transition.as_mut())
+        {
+            transition.frame = frame;
         }
     }
 
@@ -1143,16 +1152,20 @@ fn black_pixels(width: u32, height: u32) -> Vec<u8> {
     pixels
 }
 
-fn compose_frame(
+fn compose_frame_into(
+    out: &mut Vec<u8>,
     old: &[u8],
     new: &[u8],
     kind: WallpaperTransition,
     progress: f32,
     width: u32,
     height: u32,
-) -> Vec<u8> {
+) {
     let progress = progress.clamp(0., 1.);
-    let mut out = old.to_vec();
+    if out.len() != old.len() {
+        out.resize(old.len(), 0);
+    }
+    out.copy_from_slice(old);
     let kind = resolved_transition(kind, new.len());
     match kind {
         WallpaperTransition::None => out.copy_from_slice(new),
@@ -1197,7 +1210,7 @@ fn compose_frame(
                 let target_width = (width as f32 * progress).max(1.) as u32;
                 let target_height = (height as f32 * progress).max(1.) as u32;
                 let Some(source) = image::RgbaImage::from_raw(width, height, new.to_vec()) else {
-                    return out;
+                    return;
                 };
                 let resized = image::imageops::resize(
                     &source,
@@ -1217,7 +1230,6 @@ fn compose_frame(
         }
         WallpaperTransition::Random => unreachable!(),
     }
-    out
 }
 
 fn run(
@@ -1614,6 +1626,37 @@ wayland_client::delegate_noop!(State: ignore wp_fractional_scale_manager_v1::WpF
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_transition_reuses_the_frame_buffer() {
+        let old = vec![10u8; 4 * 4 * 4];
+        let new = vec![200u8; 4 * 4 * 4];
+        let mut frame = Vec::with_capacity(old.len());
+        compose_frame_into(
+            &mut frame,
+            &old,
+            &new,
+            WallpaperTransition::Left,
+            0.5,
+            4,
+            4,
+        );
+        let capacity = frame.capacity();
+        let ptr = frame.as_ptr();
+        compose_frame_into(
+            &mut frame,
+            &old,
+            &new,
+            WallpaperTransition::Left,
+            0.75,
+            4,
+            4,
+        );
+        assert_eq!(frame.capacity(), capacity);
+        assert_eq!(frame.as_ptr(), ptr, "the frame buffer allocation is reused");
+        assert!(frame.iter().any(|pixel| *pixel == 10));
+        assert!(frame.iter().any(|pixel| *pixel == 200));
+    }
 
     #[test]
     fn viewport_fractional_scale_and_integer_fallback_sizes() {

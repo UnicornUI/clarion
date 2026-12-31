@@ -287,7 +287,8 @@ sha256sum ~/.local/lib/clarion-shell/current/bin/clarion-shell
   preferred_scale 事件只更新状态、等 layer-shell configure 重绘，configure 时先用
   viewport 把旧 buffer 拉伸到新逻辑尺寸，避免缩放窗口期只覆盖部分屏幕。其他过渡
   （wipe/滑动/grow）或对方合成器不支持 alpha-modifier 时仍走 CPU `compose_frame`，
-  首次启动从黑色过渡。`WallpaperSurface::ready()` 只在所有输出都提交了
+  首次启动从黑色过渡；CPU 过渡复用 `Transition.frame` 输出缓冲，不每帧分配整屏 Vec。
+  `WallpaperSurface::ready()` 只在所有输出都提交了
   非过渡帧后才为真；Bar/Dock 必须等这个状态。合成器的 reduced-motion 初始化在输出
   建立时发送，不能放到 Host Ready 的首个 Dock 帧之后，否则会多一次全屏重绘。
 - `clarion-shell/src/desktop_icons.rs`：随包 PNG 图标（含 PNG 旋转）；`assets/icons/` 是
